@@ -157,6 +157,11 @@ pub(super) fn verify_schema(connection: &Connection) -> Result<(), StorageError>
 }
 
 pub(super) enum Command {
+    LoadSettings {
+        target: RideDisplayTarget,
+        vehicle_kind: VehicleKind,
+        reply: Reply<(RideDisplayPreferences, HorizonScenePreferences)>,
+    },
     LoadForDevice {
         target: RideDisplayTarget,
         vehicle_kind: VehicleKind,
@@ -181,6 +186,13 @@ pub(super) enum Command {
 
 pub(super) fn dispatch(connection: &mut Connection, command: Command) {
     match command {
+        Command::LoadSettings {
+            target,
+            vehicle_kind,
+            reply,
+        } => {
+            let _ = reply.send(load_settings(connection, &target, vehicle_kind));
+        }
         Command::LoadForDevice {
             target,
             vehicle_kind,
@@ -212,6 +224,18 @@ pub(super) fn dispatch(connection: &mut Connection, command: Command) {
             let _ = reply.send(save_scene_for_device(connection, &target, preferences));
         }
     }
+}
+
+fn load_settings(
+    connection: &mut Connection,
+    target: &RideDisplayTarget,
+    kind: VehicleKind,
+) -> Result<(RideDisplayPreferences, HorizonScenePreferences), StorageError> {
+    let transaction = connection.transaction()?;
+    let display = load_for_device(&transaction, target, kind)?;
+    let scene = load_scene_for_device(&transaction, target)?;
+    transaction.commit()?;
+    Ok((display, scene))
 }
 
 fn load_scene_for_device(

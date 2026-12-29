@@ -61,15 +61,17 @@ final class CutoutAppModel {
     var isDemoParked: Bool { demoDriver?.isParked ?? false }
     var isDemoCharging: Bool { demoDriver?.isCharging ?? false }
     var demoSupportsCharging: Bool { demoDriver?.supportsCharging ?? false }
-    private(set) var rideDisplayPreferences: MobileRideDisplayPreferencesDto
-    private(set) var horizonScenePreferences = MobileHorizonScenePreferencesDto(season: .summer, skyTime: .sunset)
+    private let displayStore: MobileRideDisplayStore
+    private var displayView: MobileRideDisplayView
+    var rideDisplayPreferences: MobileRideDisplayPreferencesDto { displayView.display }
+    var horizonScenePreferences: MobileHorizonScenePreferencesDto { displayView.scene }
+    var isRideDisplayPreferencesLoading: Bool { displayView.loading }
+    var rideDisplayPreferencesLoadError: String? { displayView.loadError }
+    var rideDisplayPreferencesError: String? { displayView.saveError }
     let rideEfficiencyTracker = MobileRideEfficiencyTrackerHandle()
     let horizonOperatingTracker = MobileHorizonOperatingTrackerHandle()
     @ObservationIgnored private var lastHorizonOperatingInput: MobileHorizonOperatingInputDto?
     @ObservationIgnored private(set) var horizonOperatingProjection: MobileHorizonOperatingProjectionDto?
-    private(set) var isRideDisplayPreferencesLoading = false
-    private(set) var rideDisplayPreferencesLoadError: String?
-    private(set) var rideDisplayPreferencesError: String?
     private static let logger = Logger(subsystem: "lol.cutout.app", category: "battery-estimator")
 
     private(set) var batterySetup: MobileBatterySetupDto?
@@ -105,17 +107,7 @@ final class CutoutAppModel {
         let bmsSeriesGroups: Int
         let movingBySpeed: Bool?
     }
-    @ObservationIgnored private var rideDisplayPreferencesLoadTask: Task<Void, Never>?
-    @ObservationIgnored private var rideDisplayPreferencesSaveTask: Task<Void, Never>?
-    @ObservationIgnored private var horizonScenePreferencesSaveTask: Task<Void, Never>?
-    @ObservationIgnored private var horizonScenePreferencesSaveGenerations: [String: UInt64] = [:]
-    @ObservationIgnored private var pendingHorizonScenes: [String: MobileHorizonScenePreferencesDto] = [:]
-    @ObservationIgnored private var committedHorizonScenes: [String: MobileHorizonScenePreferencesDto] = [:]
-    @ObservationIgnored private var rideDisplayPreferencesSavingIdentity: String?
-    @ObservationIgnored private var committedRideDisplayPreferencesByIdentity:
-        [String: MobileRideDisplayPreferencesDto] = [:]
-    @ObservationIgnored private var rideDisplayPreferencesGeneration: UInt64 = 0
-    @ObservationIgnored private var rideDisplayPreferencesSaveGenerations: [String: UInt64] = [:]
+    @ObservationIgnored private var displayWorker: Task<Void, Never>?
 
     private let garageOwner: MobileGarageOwner
     private var garageView: MobileGarageViewDto
@@ -999,20 +991,13 @@ final class CutoutAppModel {
             protocolFamily: protocolFamily
         )
 
-        rideDisplayPreferencesLoadTask?.cancel()
-        rideDisplayPreferencesLoadTask = nil
-        rideDisplayPreferencesSaveTask?.cancel()
-        rideDisplayPreferencesSaveTask = nil
-        isRideDisplayPreferencesLoading = false
-        rideDisplayPreferencesLoadError = nil
-        rideDisplayPreferencesError = nil
+        _ = displayStore.select(identity: driver.token.platformIdentifier, kind: kind, persistent: false)
+        displayView = displayStore.snapshot()
         _ = driver.rideSessionStateHandle.selectCockpitScope(
             identity: driver.token.platformIdentifier, lookup: kind, presentation: kind)
         rideEfficiencyTracker.reset()
         resetHorizonOperatingState()
         resetBatteryEstimatorState()
-        horizonScenePreferences = .init(season: .summer, skyTime: .sunset)
-        rideDisplayPreferences = defaultPreferences
 
         device.refreshFaultHistory()
         _ = driver.rideSessionStateHandle.observeLink(
@@ -1117,153 +1102,43 @@ final class CutoutAppModel {
         _ preferences: MobileHorizonScenePreferencesDto,
         expectedDeviceIdentity: String? = nil
     ) {
-        let identity = effectiveRideDisplayDeviceIdentity
-        guard expectedDeviceIdentity == nil || expectedDeviceIdentity == identity else { return }
-        horizonScenePreferences = preferences
-        guard !isDemoActive else { return }
-        let generation = (horizonScenePreferencesSaveGenerations[identity] ?? 0) &+ 1
-        horizonScenePreferencesSaveGenerations[identity] = generation
-        pendingHorizonScenes[identity] = preferences
-        let priorSave = horizonScenePreferencesSaveTask
-        let databaseOverride = garageDatabaseOverride
-        let usesDefaultStore = usesDefaultPersistenceStore
-        let saveTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            _ = await priorSave?.value
-            guard !Task.isCancelled, self.horizonScenePreferencesSaveGenerations[identity] == generation else { return }
-            do {
-                let database: RideDatabaseHandle?
-                if let databaseOverride {
-                    database = databaseOverride
-                } else if usesDefaultStore {
-                    database = try await RustPersistenceStore.open()
-                } else {
-                    database = nil
-                }
-                guard let database else {
-                    self.pendingHorizonScenes[identity] = nil
-                    return
-                }
-                let saved = try await Task.detached(priority: .userInitiated) {
-                    try database.saveHorizonScenePreferences(deviceIdentity: identity, preferences: preferences)
-                }.value
-                self.committedHorizonScenes[identity] = saved
-                guard self.horizonScenePreferencesSaveGenerations[identity] == generation else { return }
-                self.pendingHorizonScenes[identity] = nil
-                guard !self.isDemoActive, self.effectiveRideDisplayDeviceIdentity == identity,
-                    self.horizonScenePreferencesSaveGenerations[identity] == generation
-                else { return }
-                self.horizonScenePreferences = saved
-            } catch {
-                guard self.horizonScenePreferencesSaveGenerations[identity] == generation else { return }
-                self.pendingHorizonScenes[identity] = nil
-                guard !self.isDemoActive, self.effectiveRideDisplayDeviceIdentity == identity else { return }
-                self.horizonScenePreferences =
-                    self.committedHorizonScenes[identity]
-                    ?? .init(season: .summer, skyTime: .sunset)
-                self.rideDisplayPreferencesError = error.localizedDescription
-            }
-        }
-        horizonScenePreferencesSaveTask = saveTask
+        editDisplay(expected: expectedDeviceIdentity, scene: preferences)
     }
 
     func saveRideDisplayPreferences(
         _ preferences: MobileRideDisplayPreferencesDto,
         expectedDeviceIdentity: String?
     ) {
-        let identity = effectiveRideDisplayDeviceIdentity
-        if let expectedDeviceIdentity {
-            guard expectedDeviceIdentity == identity, !isRideDisplayPreferencesLoading else {
-                return
-            }
-        }
-        let normalized = mobileNormalizeRideDisplayPreferences(preferences: preferences)
-        rideDisplayPreferences = normalized
-        isRideDisplayPreferencesLoading = false
-        rideDisplayPreferencesError = nil
-        rideDisplayPreferencesLoadError = nil
-        if let demoDriver {
-            demoDriver.alarmHeadroomPermille = normalized.alarmHeadroomPermille
-            #if os(iOS)
-                watch?.publish(force: true)
-            #endif
-            return
-        }
-        rideDisplayPreferencesLoadTask?.cancel()
-        rideDisplayPreferencesLoadTask = nil
-        rideDisplayPreferencesGeneration &+= 1
-        let saveGeneration = (rideDisplayPreferencesSaveGenerations[identity] ?? 0) &+ 1
-        rideDisplayPreferencesSaveGenerations[identity] = saveGeneration
-        _ = core.rideSessionStateHandle.selectCockpitScope(
-            identity: identity, lookup: rideDisplayPreferenceLookupVehicleKind, presentation: nil)
-        rideDisplayPreferencesSavingIdentity = identity
-        let vehicleKindAtSave = rideDisplayPreferenceLookupVehicleKind
-        let overrideDatabase = garageDatabaseOverride
-        let usesDefaultStore = usesDefaultPersistenceStore
+        editDisplay(expected: expectedDeviceIdentity, display: preferences)
+    }
 
-        let priorSave = rideDisplayPreferencesSaveTask
-        let saveTask = Task { @MainActor [weak self] in
-            // Serialize persistence writes so rapid customization taps commit in order without
-            // allowing edits on a different vehicle to drop an already-queued save.
-            _ = await priorSave?.value
-            guard let self, !Task.isCancelled,
-                self.rideDisplayPreferencesSaveGenerations[identity] == saveGeneration
-            else {
-                return
-            }
-            do {
-                let database: RideDatabaseHandle?
-                if let overrideDatabase {
-                    database = overrideDatabase
-                } else if usesDefaultStore {
-                    database = try await RustPersistenceStore.open()
-                } else {
-                    database = nil
-                }
-                guard let database else {
-                    #if os(iOS)
-                        watch?.publish(force: true)
-                    #endif
-                    return
-                }
-                let saved = try await Task.detached(priority: .userInitiated) {
-                    try database.saveRideDisplayPreferences(
-                        deviceIdentity: identity,
-                        preferences: normalized
-                    )
-                }.value
-                self.committedRideDisplayPreferencesByIdentity[identity] = saved
-                guard !Task.isCancelled,
-                    self.effectiveRideDisplayDeviceIdentity == identity,
-                    self.rideDisplayPreferencesSaveGenerations[identity] == saveGeneration
-                else { return }
-                self.rideDisplayPreferences = saved
-                self.rideDisplayPreferencesError = nil
-                #if os(iOS)
-                    watch?.publish(force: true)
-                #endif
-            } catch {
-                guard !Task.isCancelled,
-                    self.effectiveRideDisplayDeviceIdentity == identity,
-                    self.rideDisplayPreferencesSaveGenerations[identity] == saveGeneration
-                else { return }
-                // Restore the last committed durable value rather than an intermediate optimistic edit.
-                self.rideDisplayPreferences =
-                    self.committedRideDisplayPreferencesByIdentity[identity]
-                    ?? mobileDefaultRideDisplayPreferences(vehicleKind: vehicleKindAtSave)
-                self.rideDisplayPreferencesError = error.localizedDescription
-                #if os(iOS)
-                    watch?.publish(force: true)
-                #endif
-            }
-        }
-        rideDisplayPreferencesSaveTask = saveTask
-        Task { @MainActor [weak self] in
-            await saveTask.value
-            if let self, self.rideDisplayPreferencesSaveTask == saveTask {
-                self.rideDisplayPreferencesSaveTask = nil
-                self.rideDisplayPreferencesSavingIdentity = nil
-            }
+    private func editDisplay(
+        expected: String?,
+        display: MobileRideDisplayPreferencesDto? = nil,
+        scene: MobileHorizonScenePreferencesDto? = nil
+    ) {
+        let persistent = !isDemoActive && (garageDatabaseOverride != nil || usesDefaultPersistenceStore)
+        guard displayStore.edit(expected: expected, display: display, scene: scene, persist: persistent) else { return }
+        publishDisplay()
+        if persistent { runDisplayWorker() }
+    }
+
+    private func publishDisplay() {
+        displayView = displayStore.snapshot()
+        demoDriver?.alarmHeadroomPermille = displayView.display.alarmHeadroomPermille
+        #if os(iOS)
+            watch?.publish(force: true)
+        #endif
+    }
+
+    private func runDisplayWorker() {
+        let store = displayStore
+        let override = garageDatabaseOverride
+        displayWorker = Task { @MainActor [weak self] in
+            let database: RideDatabaseHandle?
+            if let override { database = override } else { database = try? await RustPersistenceStore.open() }
+            await Task.detached(priority: .userInitiated) { store.flush(database: database) }.value
+            self?.publishDisplay()
         }
     }
 
@@ -1272,111 +1147,24 @@ final class CutoutAppModel {
     }
 
     func waitForRideDisplayPreferences() async {
-        await rideDisplayPreferencesSaveTask?.value
-        await horizonScenePreferencesSaveTask?.value
-        await rideDisplayPreferencesLoadTask?.value
+        await displayWorker?.value
     }
 
     private func refreshRideDisplayPreferencesForActiveDevice(force: Bool = false) {
-        guard !isDemoActive else {
-            isRideDisplayPreferencesLoading = false
-            return
-        }
+        guard !isDemoActive else { return }
         let identity = effectiveRideDisplayDeviceIdentity
         let kind = rideDisplayPreferenceLookupVehicleKind
-        let presentationKind = currentCockpitVehicleKind
         let scope = core.rideSessionStateHandle.selectCockpitScope(
-            identity: identity, lookup: kind, presentation: presentationKind)
-        guard force || scope.changed else { return }
-        let identityChanged = scope.identityChanged
+            identity: identity, lookup: kind, presentation: currentCockpitVehicleKind)
+        guard force || scope.changed || displayView.identity != identity else { return }
         if scope.changed {
             rideEfficiencyTracker.reset()
             resetHorizonOperatingState()
         }
-
-        if !identityChanged,
-            rideDisplayPreferencesSaveTask != nil,
-            rideDisplayPreferencesSavingIdentity == identity,
-            rideDisplayPreferencesLoadTask == nil
-        {
-            // Preserve the user's in-flight edit for this same vehicle while kind metadata finishes settling.
-            return
-        }
-
-        let overrideDatabase = garageDatabaseOverride
-        let usesDefaultStore = usesDefaultPersistenceStore
-        if identityChanged {
-            rideDisplayPreferences =
-                committedRideDisplayPreferencesByIdentity[identity]
-                ?? mobileDefaultRideDisplayPreferences(vehicleKind: kind)
-            horizonScenePreferences =
-                pendingHorizonScenes[identity] ?? committedHorizonScenes[identity]
-                ?? .init(season: .summer, skyTime: .sunset)
-        }
-        rideDisplayPreferencesError = nil
-        rideDisplayPreferencesLoadError = nil
-        rideDisplayPreferencesLoadTask?.cancel()
-        rideDisplayPreferencesLoadTask = nil
-        rideDisplayPreferencesGeneration &+= 1
-        let generation = rideDisplayPreferencesGeneration
-        let pendingSave = rideDisplayPreferencesSaveTask
-        let pendingSceneSave = horizonScenePreferencesSaveTask
-        let sceneGeneration = horizonScenePreferencesSaveGenerations[identity]
-        guard overrideDatabase != nil || usesDefaultStore else {
-            isRideDisplayPreferencesLoading = false
-            return
-        }
-        isRideDisplayPreferencesLoading = true
-
-        rideDisplayPreferencesLoadTask = Task { @MainActor [weak self] in
-            // Commit any queued pre-connection ("default") edit before resolving the active device.
-            _ = await pendingSave?.value
-            _ = await pendingSceneSave?.value
-            guard let self, !Task.isCancelled, self.rideDisplayPreferencesGeneration == generation else {
-                return
-            }
-            defer {
-                if self.rideDisplayPreferencesGeneration == generation {
-                    self.rideDisplayPreferencesLoadTask = nil
-                }
-            }
-            do {
-                let database: RideDatabaseHandle
-                if let overrideDatabase {
-                    database = overrideDatabase
-                } else {
-                    database = try await RustPersistenceStore.open()
-                }
-                let loaded = try await Task.detached(priority: .userInitiated) {
-                    try database.rideDisplayPreferences(
-                        deviceIdentity: identity,
-                        vehicleKind: kind
-                    )
-                }.value
-                let loadedScene = try await Task.detached(priority: .userInitiated) {
-                    try database.horizonScenePreferences(deviceIdentity: identity)
-                }.value
-                guard !Task.isCancelled,
-                    self.rideDisplayPreferencesGeneration == generation,
-                    self.core.rideSessionStateHandle.cockpitScopeMatches(identity: identity, lookup: kind)
-                else { return }
-                self.committedRideDisplayPreferencesByIdentity[identity] = loaded
-                self.rideDisplayPreferences = loaded
-                if self.horizonScenePreferencesSaveGenerations[identity] == sceneGeneration,
-                    self.pendingHorizonScenes[identity] == nil
-                {
-                    self.committedHorizonScenes[identity] = loadedScene
-                    self.horizonScenePreferences = loadedScene
-                }
-                self.rideDisplayPreferencesError = nil
-                self.rideDisplayPreferencesLoadError = nil
-                self.isRideDisplayPreferencesLoading = false
-            } catch {
-                guard !Task.isCancelled, self.rideDisplayPreferencesGeneration == generation else { return }
-                self.isRideDisplayPreferencesLoading = false
-                self.rideDisplayPreferencesLoadError = error.localizedDescription
-            }
-        }
+        let persistent = garageDatabaseOverride != nil || usesDefaultPersistenceStore
+        _ = displayStore.select(identity: identity, kind: kind, persistent: persistent)
+        displayView = displayStore.snapshot()
+        if persistent { runDisplayWorker() }
     }
 
     func resetHorizonOperatingState() {
@@ -1812,8 +1600,6 @@ final class CutoutAppModel {
         rideMapRestoreTask?.cancel()
         musicHistoryRestoreTask?.cancel()
         restorationMarkerLoadTask?.cancel()
-        rideDisplayPreferencesLoadTask?.cancel()
-        rideDisplayPreferencesSaveTask?.cancel()
         websiteScreenshotRideFeed?.cancel()
         stopMusicMonitoring()
     }
@@ -1993,7 +1779,10 @@ final class CutoutAppModel {
             ?? Self.defaultRideDisplayDeviceIdentity
         _ = core.rideSessionStateHandle.selectCockpitScope(
             identity: initialCockpitIdentity, lookup: initialVehicleKind, presentation: nil)
-        rideDisplayPreferences = mobileDefaultRideDisplayPreferences(vehicleKind: initialVehicleKind)
+        let displayStore = MobileRideDisplayStore()
+        _ = displayStore.select(identity: initialCockpitIdentity, kind: initialVehicleKind, persistent: false)
+        self.displayStore = displayStore
+        displayView = displayStore.snapshot()
         self.rideHistory = rideHistory
         self.selectedDeviceStore = selectedDeviceStore
         core.rideSessionStateHandle.configureLink(

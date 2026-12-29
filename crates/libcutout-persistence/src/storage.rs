@@ -4068,6 +4068,31 @@ impl RideDatabase {
         })
     }
 
+    /// Read the instruments and scene from the same SQLite snapshot.
+    ///
+    /// # Errors
+    /// Returns a storage error for invalid targets, corrupt rows, or failed reads.
+    pub fn ride_display_settings(
+        &self,
+        target: cutout_core::RideDisplayTarget,
+        vehicle_kind: cutout_core::VehicleKind,
+    ) -> Result<
+        (
+            cutout_core::RideDisplayPreferences,
+            cutout_core::HorizonScenePreferences,
+        ),
+        StorageError,
+    > {
+        let target = normalize_ride_display_target(target)?;
+        self.request(|reply| {
+            Command::RideDisplay(ride_display::Command::LoadSettings {
+                target,
+                vehicle_kind,
+                reply,
+            })
+        })
+    }
+
     /// Atomically persists normalized per-device ride display preferences and returns the
     /// stored normalized configuration.
     ///

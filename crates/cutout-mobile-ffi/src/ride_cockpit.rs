@@ -1,6 +1,9 @@
 //! `UniFFI` bindings for configurable Ride cockpit preferences, rolling headroom trace,
 //! and live session peaks.
 
+mod preferences;
+pub use preferences::*;
+
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cutout_core::{
