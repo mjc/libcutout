@@ -5130,7 +5130,12 @@ extension CutoutAppModelTests {
             lastOdometerMm: nil, batteryObservedAtMs: 1)
         for garageFirst in [true, false] {
             let driver = SessionDriverSpy(rows: [row])
-            let model = CutoutAppModel(core: driver, permitsStoredDeviceAutoPairing: false)
+            let suite = "CutoutAppModelTests.entryPoints.\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let model = CutoutAppModel(
+                core: driver, selectedDeviceStore: DevicePickerSelectionStore(defaults: defaults),
+                rideSessionMarkerStore: RideSessionMarkerStore(defaults: defaults))
             model.start()
             if garageFirst {
                 XCTAssertTrue(model.connectGarageVehicle(vehicle))
