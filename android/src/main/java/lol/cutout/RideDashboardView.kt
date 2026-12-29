@@ -38,8 +38,6 @@ import uniffi.cutout_mobile_ffi.MobileDurationDto
 import uniffi.cutout_mobile_ffi.MobileEstimateConfidenceDto
 import uniffi.cutout_mobile_ffi.MobileEstimateKindDto
 import uniffi.cutout_mobile_ffi.MobileFootpadAdcReadingDto
-import uniffi.cutout_mobile_ffi.MobileFootpadContactState
-import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
 import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryV2Dto
 import uniffi.cutout_mobile_ffi.MobileHorizonBatterySampleDto
 import uniffi.cutout_mobile_ffi.MobileHorizonConnectionConditionDto
@@ -86,7 +84,6 @@ import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileRideSessionPeaksDto
 import uniffi.cutout_mobile_ffi.MobileRideTelemetryTileKindDto
 import uniffi.cutout_mobile_ffi.MobileRideTemperatureComponentDto
-import uniffi.cutout_mobile_ffi.MobileRideTemperatureInputDto
 import uniffi.cutout_mobile_ffi.MobileRiderAccelerationGuidanceDto
 import uniffi.cutout_mobile_ffi.MobileRiderDashboardMetricDescriptorDto
 import uniffi.cutout_mobile_ffi.MobileRiderDashboardProjectionDto
@@ -94,7 +91,6 @@ import uniffi.cutout_mobile_ffi.MobileRiderHeadroomValueDto
 import uniffi.cutout_mobile_ffi.MobileRiderSafetyMetricDescriptorDto
 import uniffi.cutout_mobile_ffi.MobileRiderThermalReadbackDto
 import uniffi.cutout_mobile_ffi.MobileTelemetrySnapshotDto
-import uniffi.cutout_mobile_ffi.MobileValueQualityDto
 import uniffi.cutout_mobile_ffi.MobileValueSourceDto
 import uniffi.cutout_mobile_ffi.MobileVehicleClassificationRequirementDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
@@ -102,8 +98,6 @@ import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
 import uniffi.cutout_mobile_ffi.MobileVescApplicationQueryStateDto
 import uniffi.cutout_mobile_ffi.VescBatteryType
 import uniffi.cutout_mobile_ffi.MobileVescRideOperatingModeDto
-import uniffi.cutout_mobile_ffi.MobileVescRideStopReasonDto
-import uniffi.cutout_mobile_ffi.MobileVescRideWarningDto
 import uniffi.cutout_mobile_ffi.RideOperatingState
 import uniffi.cutout_mobile_ffi.mobileDefaultRideDisplayPreferences
 import uniffi.cutout_mobile_ffi.mobileNormalizeRideDisplayPreferences
@@ -115,9 +109,10 @@ import uniffi.cutout_mobile_ffi.mobileResolveHorizonRideLayout
 import uniffi.cutout_mobile_ffi.mobileResolveHorizonVehicleKind
 import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import uniffi.cutout_mobile_ffi.mobileProjectHorizonPowerFlow
-import uniffi.cutout_mobile_ffi.mobileProjectRideTemperature
 import uniffi.cutout_mobile_ffi.mobileProjectHorizonFootpadRidgeTimed
-import uniffi.cutout_mobile_ffi.mobileRideShowsFootpadStop
+import uniffi.cutout_mobile_ffi.mobileRideFrame
+import uniffi.cutout_mobile_ffi.MobileRideFrameDto
+import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeDto
 import uniffi.cutout_mobile_ffi.recordingMatchesConnectedVehicle
 import uniffi.cutout_mobile_ffi.rideAngleDisplay
 import uniffi.cutout_mobile_ffi.rideCurrentDisplay
@@ -626,29 +621,30 @@ class RideDashboardView(
             }
             MobileProtocolFamilyDto.BACKFIRE, null -> DisplayKind.UNKNOWN
         }
-        val telemetryFresh: Boolean
         val traceProjection: MobileHeadroomTraceProjectionDto
         val sessionPeaks: MobileRideSessionPeaksDto
-        val isStaleTelemetry: Boolean
         val headroomStale: Boolean
         val nowMs = activeDemo?.monotonicNowMs
             ?: SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+        val frame = mobileRideFrame(
+            snapshot = snapshot,
+            nowMs = nowMs,
+            isVesc = identity?.protocol == MobileProtocolFamilyDto.VESC,
+            demoDropout = activeDemo?.inDropout,
+            demoWarningActive = activeDemo?.frame?.warningActive == true,
+        )
+        val isStaleTelemetry = frame.stale
+        val liveTelemetryFresh = frame.live
         val charging = snapshot?.operatingState == RideOperatingState.CHARGING ||
             snapshot?.chargeMode?.value == MobileChargeModeDto.CHARGING
         if (activeDemo != null) {
-            telemetryFresh = !activeDemo.inDropout
             traceProjection = activeDemo.traceProjection
             sessionPeaks = activeDemo.sessionPeaks
-            isStaleTelemetry = activeDemo.inDropout
             headroomStale = activeDemo.inDropout || (displayKind != DisplayKind.UNKNOWN && traceProjection.isStale)
         } else {
-            telemetryFresh = telemetrySampleIsFresh(
-                snapshot?.atMs?.milliseconds,
-                nowMs,
-            )
             if (verified &&
                 snapshot != null &&
-                telemetryFresh &&
+                liveTelemetryFresh &&
                 !detachedAfterAttach &&
                 active &&
                 token != null
@@ -664,29 +660,25 @@ class RideDashboardView(
                 val sessionHandle = resolveSessionState()
                 traceProjection = sessionHandle?.deviceCockpitHeadroomSummary(
                     nowMs,
-                    TELEMETRY_STALE_AFTER_MS,
+                    frame.staleAfterMs,
                     displayPreferences.alarmHeadroomPermille,
                 ) ?: emptyTraceProjection(displayPreferences.alarmHeadroomPermille)
                 sessionPeaks = sessionHandle?.deviceCockpitSessionPeaks() ?: EMPTY_SESSION_PEAKS
             } else {
                 traceProjection = tracker?.projectHeadroomTrace(
                     nowMs,
-                    TELEMETRY_STALE_AFTER_MS,
+                    frame.staleAfterMs,
                     displayPreferences.alarmHeadroomPermille,
                 ) ?: emptyTraceProjection(displayPreferences.alarmHeadroomPermille)
                 sessionPeaks = tracker?.sessionPeaks() ?: EMPTY_SESSION_PEAKS
             }
-            isStaleTelemetry = snapshot != null && !telemetryFresh
-            headroomStale = snapshot != null && (!telemetryFresh || traceProjection.isStale)
+            headroomStale = !liveTelemetryFresh || traceProjection.isStale
         }
-        val liveTelemetryFresh = !isStaleTelemetry && telemetryFresh
         val headroomFresh = liveTelemetryFresh && !headroomStale
         val liveSnapshot = snapshot.takeIf { liveTelemetryFresh }
         val batterySample = liveSnapshot?.horizonBattery(nowMs)
         val liveBms = value.bms.takeIf { verified && liveTelemetryFresh }
-        val speedObservedAt = liveSnapshot?.speedObservedAtMs?.milliseconds
-        val speedFresh = liveSnapshot?.speed != null &&
-            speedObservedAt?.let { telemetrySampleIsFresh(it, nowMs) } == true
+        val speedFresh = frame.speedMmPerS != null
 
         val flowSnapshot = snapshot
         val footpadSnapshot = flowSnapshot.takeIf { activeDemo?.inDropout != true }
@@ -712,54 +704,13 @@ class RideDashboardView(
             efficiencyTrackerForFrame?.pause()
             mobileProjectHorizonPowerFlow(powerInput)
         }
-        if (activeDemo == null && active && verified && flowSnapshot != null) {
-            val expirationDeadlines = mutableListOf<ULong>()
-            fun addFreshDeadline(observedAtMs: ULong?, maxAgeMs: ULong) {
-                observedAtMs ?: return
-                if (observedAtMs <= nowMs && nowMs - observedAtMs <= maxAgeMs) {
-                    expirationDeadlines += observedAtMs + maxAgeMs + 1UL
-                }
-            }
-            addFreshDeadline(flowSnapshot.atMs?.milliseconds, TELEMETRY_STALE_AFTER_MS)
-            addFreshDeadline(flowSnapshot.speedObservedAtMs?.milliseconds, TELEMETRY_STALE_AFTER_MS)
-            addFreshDeadline(flowSnapshot.controllerTemperatureObservedAtMs?.milliseconds, TELEMETRY_STALE_AFTER_MS)
-            addFreshDeadline(flowSnapshot.motorTemperatureObservedAtMs?.milliseconds, TELEMETRY_STALE_AFTER_MS)
-            addFreshDeadline(flowSnapshot.batteryTemperatureObservedAtMs?.milliseconds, TELEMETRY_STALE_AFTER_MS)
-            addFreshDeadline(flowSnapshot.ebikeAssistLevelObservedAtMs?.milliseconds, TELEMETRY_STALE_AFTER_MS)
-            addFreshDeadline(batterySample?.observedAtMs, TELEMETRY_STALE_AFTER_MS)
-            addFreshDeadline(flowSnapshot.footpadContactObservedAtMs?.milliseconds, TELEMETRY_STALE_AFTER_MS)
-            addFreshDeadline(flowSnapshot.footpadAdc1ObservedAtMs?.milliseconds, TELEMETRY_STALE_AFTER_MS)
-            addFreshDeadline(flowSnapshot.footpadAdc2ObservedAtMs?.milliseconds, TELEMETRY_STALE_AFTER_MS)
-            addFreshDeadline(flowSnapshot.pwmObservedAtMs?.milliseconds, TELEMETRY_STALE_AFTER_MS)
-            addFreshDeadline(flowSnapshot.powerObservedAtMs?.milliseconds, POWER_FLOW_FRESHNESS_MS)
-            addFreshDeadline(flowSnapshot.batteryCurrentObservedAtMs?.milliseconds, POWER_FLOW_FRESHNESS_MS)
-            addFreshDeadline(flowSnapshot.voltageObservedAtMs?.milliseconds, POWER_FLOW_FRESHNESS_MS)
-            val nextExpiration = expirationDeadlines.minOrNull()
-            if (nextExpiration != null) scheduleStalenessRefreshAt(nextExpiration, nowMs)
-            else cancelStalenessRefresh()
-        } else {
-            cancelStalenessRefresh()
-        }
+        val deadline = frame.refreshAtMs
+        if (active && verified && deadline != null) scheduleStalenessRefreshAt(deadline, nowMs)
+        else cancelStalenessRefresh()
 
-        // Confirmed VESC faults are available before application discovery has
-        // resolved Refloat versus standard VESC. Keep warning eligibility tied
-        // to the protocol identity; `displayKind == VESC` is reserved for
-        // Refloat-specific instruments and controls.
-        val activeVescWarning = if (identity?.protocol == MobileProtocolFamilyDto.VESC && liveSnapshot != null) {
-            val isFootpadStop = liveSnapshot.vescWarning == MobileVescRideWarningDto.NONE &&
-                liveSnapshot.vescStopReason in setOf(
-                    MobileVescRideStopReasonDto.SWITCH_HALF,
-                    MobileVescRideStopReasonDto.SWITCH_FULL,
-                )
-            if (isFootpadStop && !mobileRideShowsFootpadStop(
-                    liveSnapshot.operatingState,
-                    liveSnapshot.speed?.value?.value,
-                )
-            ) null else vescWarningTitle(liveSnapshot)
-        } else null
+        val activeVescWarning = frame.warning?.let { ui.label(it.titleKey) }
         val activeRideWarningSeverity = activeVescWarning?.let { flowSnapshot?.rideWarningSeverity }
-        warningStatus = activeVescWarning != null || isStaleTelemetry ||
-            (activeDemo != null && !activeDemo.inDropout && activeDemo.frame.warningActive)
+        warningStatus = frame.warningActive
 
         val progress = rideLink.progress
         statusText = when {
@@ -774,7 +725,7 @@ class RideDashboardView(
                 context.getString(R.string.ride_cockpit_telemetry_lost)
             verified && liveSnapshot != null -> when (displayKind) {
                 DisplayKind.EUC, DisplayKind.STANDARD_VESC, DisplayKind.UNKNOWN -> eucStatus(liveSnapshot.operatingState)
-                DisplayKind.VESC -> vescStatus(liveSnapshot)
+                DisplayKind.VESC -> activeVescWarning ?: vescStatus(liveSnapshot)
             }
             verified -> ui.label("euc.status.connected")
             readiness == MobileConnectionReadinessDto.RECORD_ONLY -> context.getString(R.string.record_only)
@@ -840,7 +791,7 @@ class RideDashboardView(
 
         val useMetricUnits = displayPreferences.useMetricUnits
         val rideSpeedUnit = RideMetricFormatting.rideSpeedUnit(context, useMetricUnits)
-        val speedMmPerSecond = liveSnapshot?.speed?.takeIf { speedFresh }?.value?.value?.toLong()
+        val speedMmPerSecond = frame.speedMmPerS?.toLong()
         val speed = speedMmPerSecond?.let { RideMetricFormatting.rideSpeed(it.rideDisplaySpeed(identity), useMetricUnits) } ?: "—"
         val batteryText = batterySample?.let { (if (it.isEstimated) "≈" else "") + it.percent }
             ?: context.getString(R.string.unavailable)
@@ -848,23 +799,7 @@ class RideDashboardView(
         val voltageText = voltage?.let { rideVoltageDisplay(it.value).let { d -> "${d.text} ${d.unitSymbol}" } } ?: unavailable
         val powerText = power?.let { RideMetricFormatting.power(context, it.value) } ?: unavailable
         val thermalText = thermal?.maximum?.let { rideTemperatureDisplay(it.value).let { d -> "${d.text} ${d.unitSymbol}" } } ?: unavailable
-        val temperatureProjection = mobileProjectRideTemperature(
-            MobileRideTemperatureInputDto(
-                warning = liveSnapshot?.vescWarning,
-                hasTypedTelemetry = liveSnapshot != null,
-                controllerTemperature = liveSnapshot?.controllerTemperature,
-                controllerTemperatureObservedAtMs = liveSnapshot?.controllerTemperatureObservedAtMs,
-                motorTemperature = liveSnapshot?.motorTemperature,
-                motorTemperatureObservedAtMs = liveSnapshot?.motorTemperatureObservedAtMs,
-                batteryTemperature = liveSnapshot?.batteryTemperature,
-                batteryTemperatureObservedAtMs = liveSnapshot?.batteryTemperatureObservedAtMs,
-                legacyControllerTemperatureMillicelsius = null,
-                legacyMotorTemperatureMillicelsius = null,
-                legacyObservedAtMs = null,
-            ),
-            isStale = !liveTelemetryFresh,
-            nowMs = nowMs,
-        )
+        val temperatureProjection = frame.temperature
         val promotedTemperatureLabel = when (temperatureProjection.component) {
             MobileRideTemperatureComponentDto.MOTOR -> ui.label("vesc.metric.motor_temperature")
             MobileRideTemperatureComponentDto.CONTROLLER -> ui.label("vesc.metric.controller_temperature")
@@ -885,17 +820,33 @@ class RideDashboardView(
         val boardAngleText = liveSnapshot?.pitch?.value?.value?.let {
             rideAngleDisplay(it).let { d -> "${d.text}${d.unitSymbol}" }
         } ?: unavailable
-        val vescTemperatureText = liveSnapshot?.controllerTemperature?.value?.value?.let {
+        val vescTemperatureText = frame.controllerMillicelsius?.let {
             rideTemperatureDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" }
         } ?: unavailable
-        val footpadTelemetry = footpadSnapshot?.footpad
-        val footpadContactFresh = footpadTelemetry != null &&
-            footpadSnapshot.footpadContactObservedAtMs?.milliseconds?.let { telemetrySampleIsFresh(it, nowMs) } == true
-        val footpadText = when {
-            footpadTelemetry == null -> ""
-            footpadContactFresh && footpadTelemetry.contactState != null -> footpadText(footpadTelemetry)
-            else -> context.getString(R.string.ride_footpad_contact_unavailable)
+        val footpadTelemetry = footpadSnapshot?.footpad.takeIf { rideLayout.showsFootpad }
+        val ridgeFootpad = footpadTelemetry?.let { telemetry ->
+            MobileFootpadTelemetryV2Dto(
+                state = telemetry.state,
+                contactState = telemetry.contactState,
+                adc1 = telemetry.adc1Milliunits?.let { milliunits ->
+                    MobileFootpadAdcReadingDto(milliunits, telemetry.adc1ScaleMaxMilliunits)
+                },
+                adc2 = telemetry.adc2Milliunits?.let { milliunits ->
+                    MobileFootpadAdcReadingDto(milliunits, telemetry.adc2ScaleMaxMilliunits)
+                },
+            )
         }
+        val ridgeProjection = mobileProjectHorizonFootpadRidgeTimed(
+            MobileHorizonFootpadRidgeInputDto(
+                vehicleKind = resolvedVehicleKind,
+                footpad = ridgeFootpad,
+                contactObservedAtMs = footpadSnapshot?.footpadContactObservedAtMs?.milliseconds,
+                adc1ObservedAtMs = footpadSnapshot?.footpadAdc1ObservedAtMs?.milliseconds,
+                adc2ObservedAtMs = footpadSnapshot?.footpadAdc2ObservedAtMs?.milliseconds,
+                nowMs = nowMs,
+            ),
+        )
+        val footpadText = if (footpadTelemetry == null) "" else horizonFootpadContactLabel(ridgeProjection.contactSummary)
         val vescMotorConfiguration = value.vescMotorConfiguration.takeIf {
             displayKind in setOf(DisplayKind.VESC, DisplayKind.STANDARD_VESC) && value.session?.connection?.token != null &&
                 verified
@@ -943,8 +894,8 @@ class RideDashboardView(
         ) {
             ui.label("euc.warning.reduce_acceleration")
         } else null
-        val demoWarning = if (activeDemo != null && !isStaleTelemetry && activeDemo.frame.warningActive) {
-            val raw = activeDemo.frame.warningMessage?.takeIf(String::isNotBlank)
+        val demoWarning = if (frame.demoWarning) {
+            val raw = activeDemo?.frame?.warningMessage?.takeIf(String::isNotBlank)
             if (raw == null || raw == "Reduce acceleration") ui.label("euc.warning.reduce_acceleration") else raw
         } else null
         val bannerWarning = activeVescWarning ?: guidanceWarning ?: demoWarning
@@ -1108,11 +1059,11 @@ class RideDashboardView(
         updateSurface(
             palette = palette,
             snapshot = liveSnapshot,
-            footpadSnapshot = footpadSnapshot,
+            ridgeProjection = ridgeProjection,
             powerFlow = powerFlow,
             bms = liveBms,
             speed = speed,
-            speedFresh = speedFresh,
+            frame = frame,
             powerAvailable = powerFresh,
             telemetryFresh = liveTelemetryFresh,
             headroomFresh = headroomFresh,
@@ -1124,7 +1075,6 @@ class RideDashboardView(
             thermalText = thermalText,
             batterySample = batterySample,
             vescVoltage = vescVoltageText,
-            nowMs = nowMs,
             bannerWarning = bannerWarning,
             activeRideWarningSeverity = activeRideWarningSeverity,
             contextVehicleKind = contextVehicleKind,
@@ -1241,46 +1191,8 @@ class RideDashboardView(
         syncHorizonAnimator()
         if (demoState != null) return
         val current = latestPresentation ?: return
-        if (cockpitTracker == null) {
-            render(current, latestChargeEstimate)
-            return
-        }
-        if (active && lastObservedAtMs != null) {
-            val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
-            val snapshot = current.telemetry.takeIf {
-                current.rideLink().verified
-            }
-            val atMs = snapshot?.atMs?.milliseconds ?: lastObservedAtMs
-            val normalTimestamps = listOfNotNull(
-                atMs,
-                snapshot?.speedObservedAtMs?.milliseconds,
-                snapshot?.controllerTemperatureObservedAtMs?.milliseconds,
-                snapshot?.motorTemperatureObservedAtMs?.milliseconds,
-                snapshot?.batteryTemperatureObservedAtMs?.milliseconds,
-                snapshot?.ebikeAssistLevelObservedAtMs?.milliseconds,
-                // Either source may have expired while this view was detached.
-                snapshot?.batteryLevelReportedObservedAtMs?.milliseconds,
-                snapshot?.batteryLevelEstimatedObservedAtMs?.milliseconds,
-                snapshot?.pwmObservedAtMs?.milliseconds,
-                snapshot?.footpadContactObservedAtMs?.milliseconds,
-                snapshot?.footpadAdc1ObservedAtMs?.milliseconds,
-                snapshot?.footpadAdc2ObservedAtMs?.milliseconds,
-            )
-            val powerTimestamps = listOfNotNull(
-                snapshot?.powerObservedAtMs?.milliseconds,
-                snapshot?.batteryCurrentObservedAtMs?.milliseconds,
-                snapshot?.voltageObservedAtMs?.milliseconds,
-            )
-            val anyExpired = normalTimestamps.any { !telemetrySampleIsFresh(it, nowMs) } ||
-                powerTimestamps.any { !powerFlowSampleIsFresh(it, nowMs) }
-            if (anyExpired) {
-                render(current, latestChargeEstimate)
-            } else {
-                val nextExpiration = normalTimestamps.map { it + TELEMETRY_STALE_AFTER_MS + 1UL } +
-                    powerTimestamps.map { it + POWER_FLOW_FRESHNESS_MS + 1UL }
-                nextExpiration.minOrNull()?.let { scheduleStalenessRefreshAt(it, nowMs) }
-            }
-        }
+        // Re-project with the current clock after any time spent detached.
+        render(current, latestChargeEstimate)
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
@@ -1317,9 +1229,6 @@ class RideDashboardView(
         val delayMs = if (staleAtMs > nowMs) (staleAtMs - nowMs).toLong() else 1L
         stalenessHandler.postDelayed(stalenessRefreshRunnable, delayMs)
     }
-
-    private fun powerFlowSampleIsFresh(observedAtMs: ULong, nowMs: ULong): Boolean =
-        observedAtMs <= nowMs && nowMs - observedAtMs <= POWER_FLOW_FRESHNESS_MS
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -1417,7 +1326,6 @@ class RideDashboardView(
     }
 
     private fun vescStatus(snapshot: MobileTelemetrySnapshotDto): String {
-        vescWarningTitle(snapshot)?.let { return it }
         when (snapshot.vescOperatingMode) {
             MobileVescRideOperatingModeDto.DARKRIDE -> return ui.label("vesc.mode.darkride")
             MobileVescRideOperatingModeDto.HANDTEST -> return ui.label("vesc.mode.handtest")
@@ -1436,37 +1344,6 @@ class RideDashboardView(
         }
     }
 
-    /** Mirrors Swift's warning title selection from the Rust-decoded warning/stop enums. */
-    private fun vescWarningTitle(snapshot: MobileTelemetrySnapshotDto): String? = when (snapshot.vescWarning) {
-        MobileVescRideWarningDto.LOW_VOLTAGE -> ui.label("vesc.warning.low_voltage")
-        MobileVescRideWarningDto.HIGH_VOLTAGE -> ui.label("vesc.warning.high_voltage")
-        MobileVescRideWarningDto.MOSFET_TEMPERATURE -> ui.label("vesc.warning.mosfet_temperature")
-        MobileVescRideWarningDto.MOTOR_TEMPERATURE -> ui.label("vesc.warning.motor_temperature")
-        MobileVescRideWarningDto.CURRENT -> ui.label("vesc.warning.current")
-        MobileVescRideWarningDto.DUTY_PUSHBACK, MobileVescRideWarningDto.SPEED_PUSHBACK -> ui.label("vesc.warning.duty_pushback")
-        MobileVescRideWarningDto.TEMPERATURE_PUSHBACK -> ui.label("vesc.warning.temperature_pushback")
-        MobileVescRideWarningDto.WHEELSLIP -> ui.label("vesc.warning.wheelslip")
-        MobileVescRideWarningDto.SENSORS -> ui.label("vesc.warning.sensors")
-        MobileVescRideWarningDto.LOW_BATTERY -> ui.label("vesc.warning.low_battery")
-        MobileVescRideWarningDto.ERROR, MobileVescRideWarningDto.BMS_CONNECTION -> ui.label("vesc.warning.error")
-        MobileVescRideWarningDto.NONE -> when (snapshot.vescStopReason) {
-            MobileVescRideStopReasonDto.PITCH -> ui.label("vesc.stop.pitch")
-            MobileVescRideStopReasonDto.ROLL -> ui.label("vesc.stop.roll")
-            MobileVescRideStopReasonDto.SWITCH_HALF -> ui.label("vesc.stop.switch_half")
-            MobileVescRideStopReasonDto.SWITCH_FULL -> ui.label("vesc.stop.switch_full")
-            MobileVescRideStopReasonDto.REVERSE -> ui.label("vesc.stop.reverse")
-            MobileVescRideStopReasonDto.QUICK_STOP -> ui.label("vesc.stop.quick_stop")
-            MobileVescRideStopReasonDto.NONE,
-            null,
-            -> null
-        }
-        MobileVescRideWarningDto.UNKNOWN,
-        null,
-        -> null
-    }
-
-    private fun footpadText(footpad: MobileFootpadTelemetryDto): String = TelemetryValueFormatting.footpad(ui, footpad)
-
     private fun horizonFootpadContactLabel(summary: MobileHorizonFootpadContactSummaryDto): String = when (summary) {
         MobileHorizonFootpadContactSummaryDto.BOTH_ACTIVE -> ui.label("footpad.contact.both")
         MobileHorizonFootpadContactSummaryDto.LEFT_ONLY -> ui.label("footpad.contact.left")
@@ -1475,18 +1352,7 @@ class RideDashboardView(
         MobileHorizonFootpadContactSummaryDto.UNAVAILABLE -> context.getString(R.string.ride_footpad_contact_unavailable)
     }
 
-    private fun footpadChannelDescription(
-        milliunits: Int?,
-        scaleMaxMilliunits: UShort?,
-        observedAtMs: ULong?,
-        nowMs: ULong,
-        normalizedPermille: UShort,
-        mode: MobileHorizonFootpadRidgeModeDto,
-    ): String {
-        val available = mode == MobileHorizonFootpadRidgeModeDto.ANALOG &&
-            milliunits != null &&
-            scaleMaxMilliunits?.let { it > 0.toUShort() } == true &&
-            observedAtMs?.let { telemetrySampleIsFresh(it, nowMs) } == true
+    private fun footpadChannelDescription(available: Boolean, normalizedPermille: UShort): String {
         if (!available) return context.getString(R.string.ride_footpad_channel_unavailable)
         if (normalizedPermille == 0.toUShort()) {
             return context.getString(R.string.ride_footpad_channel_zero)
@@ -2270,11 +2136,11 @@ class RideDashboardView(
     private fun updateSurface(
         palette: RideCockpitPalette,
         snapshot: MobileTelemetrySnapshotDto?,
-        footpadSnapshot: MobileTelemetrySnapshotDto?,
+        ridgeProjection: MobileHorizonFootpadRidgeDto,
         powerFlow: MobileHorizonPowerFlowDto,
         bms: MobileBmsSnapshotDto?,
         speed: String,
-        speedFresh: Boolean,
+        frame: MobileRideFrameDto,
         powerAvailable: Boolean,
         telemetryFresh: Boolean,
         headroomFresh: Boolean,
@@ -2286,7 +2152,6 @@ class RideDashboardView(
         thermalText: String,
         batterySample: MobileHorizonBatterySampleDto?,
         vescVoltage: String,
-        nowMs: ULong,
         bannerWarning: String?,
         activeRideWarningSeverity: MobileHorizonWarningSeverityDto?,
         contextVehicleKind: MobileVehicleKindDto?,
@@ -2318,21 +2183,6 @@ class RideDashboardView(
         val isBalanceMode = horizonRideLayoutProjection?.allowsHeadroomWarnings == true
         val condition = latestPresentation.rideLink(demoState?.inDropout, !telemetryFresh, latestPresentation?.telemetry).condition
         val batteryPercent = batterySample?.percent?.toInt()
-        // The caller gates this sample on a verified link and no dropout. Rust
-        // expires contact and each ADC independently of the aggregate timestamp.
-        val footpadTelemetry = footpadSnapshot?.footpad.takeIf { horizonRideLayoutProjection?.showsFootpad == true }
-        val footpadContactFresh = footpadSnapshot?.footpadContactObservedAtMs?.milliseconds
-            ?.let { telemetrySampleIsFresh(it, nowMs) } == true
-        val footpadContact = footpadTelemetry?.contactState.takeIf { footpadContactFresh }
-        val footpadActive = when (footpadContact) {
-            MobileFootpadContactState.LEFT,
-            MobileFootpadContactState.RIGHT,
-            MobileFootpadContactState.BOTH,
-            -> true
-            MobileFootpadContactState.NONE,
-            null,
-            -> false
-        }
         val operatingPowerMw = if (powerFlow.powerFreshness != MobileHorizonPowerFlowFreshnessDto.FRESH) {
             null
         } else {
@@ -2354,12 +2204,12 @@ class RideDashboardView(
             vehicleKind = resolvedVehicleKind,
             operatingState = snapshot?.operatingState,
             chargeMode = snapshot?.chargeMode?.value,
-            speedMmPerS = snapshot?.speed?.takeIf { speedFresh }?.value?.value?.toLong()
+            speedMmPerS = frame.speedMmPerS?.toLong()
                 ?.let { kotlin.math.abs(it).toUInt() },
             powerMilliwatts = operatingPowerMw,
             batteryPercent = batterySample?.percent,
             isRefloatPackage = displayKind == DisplayKind.VESC,
-            footpadActive = footpadActive,
+            footpadActive = ridgeProjection.leftContact || ridgeProjection.rightContact,
         )
         val tracker = operatingTracker ?: MobileHorizonOperatingTrackerHandle().also { operatingTracker = it }
         val opProjection = if (lastOperatingInput == opInput && lastOperatingProjection != null) {
@@ -2452,32 +2302,13 @@ class RideDashboardView(
             if (effectiveMissing) opProjection.displayText else "  ·  ${opProjection.displayText}",
         )
         speedView.setTextIfChanged(speed)
-        val controllerTemperature = snapshot?.controllerTemperature?.takeIf { reading ->
-            reading.source == MobileValueSourceDto.REPORTED &&
-                reading.quality == MobileValueQualityDto.KNOWN &&
-                snapshot.controllerTemperatureObservedAtMs?.milliseconds
-                    ?.let { observed -> telemetrySampleIsFresh(observed, nowMs) } == true
-        }
-        val motorTemperature = snapshot?.motorTemperature?.takeIf { reading ->
-            reading.source == MobileValueSourceDto.REPORTED &&
-                reading.quality == MobileValueQualityDto.KNOWN &&
-                snapshot.motorTemperatureObservedAtMs?.milliseconds
-                    ?.let { observed -> telemetrySampleIsFresh(observed, nowMs) } == true
-        }
-        val controllerTemperatureText = controllerTemperature?.value?.value?.let {
+        val controllerTemperatureText = frame.controllerMillicelsius?.let {
             rideTemperatureDisplay(it).let { d -> "Controller ${d.text}${d.unitSymbol}" }
         }
-        val motorTemperatureText = motorTemperature?.value?.value?.let {
+        val motorTemperatureText = frame.motorMillicelsius?.let {
             rideTemperatureDisplay(it).let { d -> "Motor ${d.text}${d.unitSymbol}" }
         }
-        val ebikeAssistLevel = if (contextVehicleKind == MobileVehicleKindDto.EBIKE) {
-            snapshot?.ebikeAssistLevel?.takeIf { reading ->
-                reading.source == MobileValueSourceDto.REPORTED &&
-                    reading.quality == MobileValueQualityDto.KNOWN &&
-                    snapshot.ebikeAssistLevelObservedAtMs?.milliseconds
-                        ?.let { observed -> telemetrySampleIsFresh(observed, nowMs) } == true
-            }?.value?.value?.toInt()
-        } else null
+        val ebikeAssistLevel = frame.assistLevel?.toInt()
         val contextText = when {
             effectiveMissing -> null
             warning != null -> null
@@ -2543,44 +2374,12 @@ class RideDashboardView(
             ),
         )
 
-        val ridgeFootpad = footpadTelemetry?.let { telemetry ->
-            MobileFootpadTelemetryV2Dto(
-                state = telemetry.state,
-                contactState = telemetry.contactState,
-                adc1 = telemetry.adc1Milliunits?.let { milliunits ->
-                    MobileFootpadAdcReadingDto(milliunits, telemetry.adc1ScaleMaxMilliunits)
-                },
-                adc2 = telemetry.adc2Milliunits?.let { milliunits ->
-                    MobileFootpadAdcReadingDto(milliunits, telemetry.adc2ScaleMaxMilliunits)
-                },
-            )
-        }
-        val ridgeProjection = mobileProjectHorizonFootpadRidgeTimed(
-            MobileHorizonFootpadRidgeInputDto(
-                vehicleKind = resolvedVehicleKind,
-                footpad = ridgeFootpad,
-                contactObservedAtMs = footpadSnapshot?.footpadContactObservedAtMs?.milliseconds,
-                adc1ObservedAtMs = footpadSnapshot?.footpadAdc1ObservedAtMs?.milliseconds,
-                adc2ObservedAtMs = footpadSnapshot?.footpadAdc2ObservedAtMs?.milliseconds,
-                nowMs = nowMs,
-            ),
-        )
         val footpadContactLabel = horizonFootpadContactLabel(ridgeProjection.contactSummary)
         val leftChannelDescription = footpadChannelDescription(
-            footpadTelemetry?.adc1Milliunits,
-            footpadTelemetry?.adc1ScaleMaxMilliunits,
-            footpadSnapshot?.footpadAdc1ObservedAtMs?.milliseconds,
-            nowMs,
-            ridgeProjection.leftGlowPermille,
-            ridgeProjection.mode,
+            ridgeProjection.leftChannelAvailable, ridgeProjection.leftGlowPermille,
         )
         val rightChannelDescription = footpadChannelDescription(
-            footpadTelemetry?.adc2Milliunits,
-            footpadTelemetry?.adc2ScaleMaxMilliunits,
-            footpadSnapshot?.footpadAdc2ObservedAtMs?.milliseconds,
-            nowMs,
-            ridgeProjection.rightGlowPermille,
-            ridgeProjection.mode,
+            ridgeProjection.rightChannelAvailable, ridgeProjection.rightGlowPermille,
         )
         horizonBackdropAccessibilityHost?.contentDescription = if (
             ridgeProjection.mode == MobileHorizonFootpadRidgeModeDto.HIDDEN
@@ -2882,9 +2681,6 @@ class RideDashboardView(
     private fun preciseFormat(value: Double): String = format(value, 3).trimEnd('0').trimEnd('.', ',')
 
     companion object {
-        internal const val TELEMETRY_STALE_AFTER_MS = 2_000UL
-        // Keep in sync with Rust's CONNECTED_WHEEL_MOTION_FRESHNESS_MS.
-        private const val POWER_FLOW_FRESHNESS_MS = 5_000UL
         private const val HORIZON_TEXT_SHADOW = 0x99161023.toInt()
         private fun emptyTraceProjection(alarmThresholdPermille: UShort) = MobileHeadroomTraceProjectionDto(
             windowMs = 10_000u,
