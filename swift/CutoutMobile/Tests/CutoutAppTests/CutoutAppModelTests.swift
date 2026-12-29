@@ -4659,7 +4659,9 @@ private final class SessionDriverSpy: CutoutSessionDriving {
         if let fixtureSession, fixtureSession.connection == view.session.connection {
             view.session = fixtureSession
         }
-        if view.stage == .retrying, let retry = fixtureRetry, view.platformIdentifier == retry.platformIdentifier {
+        if let retry = fixtureRetry, view.platformIdentifier == retry.platformIdentifier {
+            view.stage = .retrying
+            view.diagnostic = retry.failure.linkDiagnostic
             view.retry = MobileConnectionRetryDto(
                 token: 0, attempt: UInt32(retry.attempt),
                 platformIdentifier: retry.platformIdentifier, deadlineMs: retry.deadline.rawValue)
@@ -4688,6 +4690,7 @@ private final class SessionDriverSpy: CutoutSessionDriving {
     func beginNearbyScan() { nearbyScanCount += 1 }
 
     func emitPhase(_ phase: SessionConnectionPhase) {
+        fixtureRetry = nil
         onPhaseChange?(
             SessionConnectionPresentation(
                 phase: phase, isRecordOnly: isRecordOnlyConnection, connection: connectionSnapshot))

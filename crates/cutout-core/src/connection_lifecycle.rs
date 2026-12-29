@@ -1,7 +1,9 @@
 //! Attempt identity and terminal detection state shared by mobile transports.
 
+mod mobile;
 mod presentation;
 mod restoration;
+pub use mobile::*;
 pub use presentation::*;
 pub use restoration::*;
 

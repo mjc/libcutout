@@ -62,6 +62,9 @@ impl From<MobileLinkStageDto> for LinkStage {
 /// Inputs to the shared attempt owner. Presentation never supplies verified identity.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileLinkEventDto {
+    Drain {
+        replace: bool,
+    },
     Select {
         identifier: String,
     },
@@ -75,7 +78,7 @@ pub enum MobileLinkEventDto {
         identifier: String,
     },
     Retry {
-        identifier: String,
+        token: u64,
     },
     Clear,
     RestorationStarted,
@@ -91,11 +94,18 @@ pub enum MobileLinkEventDto {
 impl From<MobileLinkEventDto> for LinkEvent {
     fn from(event: MobileLinkEventDto) -> Self {
         match event {
+            MobileLinkEventDto::Drain { replace } => Self::Drain(if replace {
+                cutout_core::DrainAction::Replace
+            } else {
+                cutout_core::DrainAction::Stop
+            }),
             MobileLinkEventDto::Select { identifier } => Self::Select { identifier },
             MobileLinkEventDto::QueueSaved { identifier } => Self::QueueSaved(identifier),
             MobileLinkEventDto::CancelSaved { revision } => Self::CancelSaved(revision),
             MobileLinkEventDto::Identify { identifier } => Self::Identify(identifier),
-            MobileLinkEventDto::Retry { identifier } => Self::Retry(identifier),
+            MobileLinkEventDto::Retry { token } => {
+                Self::Retry(cutout_core::ConnectionRetryToken::new(token))
+            }
             MobileLinkEventDto::Clear => Self::Clear,
             MobileLinkEventDto::RestorationStarted => Self::RestorationStarted,
             MobileLinkEventDto::RestorationFinished => Self::RestorationFinished,
@@ -279,6 +289,7 @@ pub struct MobileLinkViewDto {
     pub stage: MobileLinkStageDto,
     pub platform_identifier: Option<String>,
     pub can_auto_pair: bool,
+    pub draining: bool,
     pub selection_revision: u64,
     pub pending_saved_identifier: Option<String>,
     pub label: Option<MobileLinkLabelDto>,
@@ -297,6 +308,7 @@ impl MobileLinkViewDto {
         let view = inner.session_state().link_view();
         Self {
             stage: view.stage.into(),
+            draining: view.drain.is_some(),
             selection_revision: inner.session_state().connection.selection_revision(),
             pending_saved_identifier: inner
                 .session_state()
@@ -353,8 +365,111 @@ impl CutoutSessionStateHandle {
         self.lock_inner().link_preferences_mut().auto_connect = enabled;
     }
 
-    pub fn set_saved_link(&self, identifier: Option<String>) {
-        self.lock_inner().link_preferences_mut().saved_identifier = identifier;
+    /// Retire the old decoder and retain the last admitted target under one lock.
+    pub fn finish_transport_drain(&self) -> Option<String> {
+        self.clear_bms_snapshot();
+        let target = {
+            let mut inner = self.lock_inner();
+            let view = inner.session_state().connection.link_view();
+            let replacement = if view.drain == Some(cutout_core::DrainAction::Replace) {
+                view.platform_identifier.clone()
+            } else {
+                None
+            };
+            inner.disconnect();
+            if let Some(identifier) = replacement.as_ref() {
+                inner.observe_link(
+                    LinkEvent::Select {
+                        identifier: identifier.clone(),
+                    },
+                    None,
+                    None,
+                );
+            }
+            replacement
+        };
+        self.signal_battery_estimator_projection_changed();
+        target
+    }
+
+    pub fn set_saved_link(&self, identifier: Option<String>) -> u64 {
+        let mut inner = self.lock_inner();
+        let prefs = inner.link_preferences_mut();
+        prefs.saved_identifier = identifier;
+        prefs.selection.replace()
+    }
+
+    pub fn saved_link_write_is_current(&self, revision: u64) -> bool {
+        self.lock_inner()
+            .session_state()
+            .connection
+            .preferences()
+            .selection
+            .current(revision)
+    }
+
+    pub fn begin_saved_link_load(&self) -> Option<u64> {
+        self.lock_inner().link_preferences_mut().selection.begin()
+    }
+
+    pub fn complete_saved_link_load(
+        &self,
+        revision: u64,
+        success: bool,
+        identifier: Option<String>,
+    ) -> bool {
+        let mut inner = self.lock_inner();
+        let prefs = inner.link_preferences_mut();
+        if !prefs.selection.complete(revision, success) {
+            return false;
+        }
+        if success {
+            prefs.saved_identifier = identifier;
+        }
+        true
+    }
+
+    pub fn select_cockpit_scope(
+        &self,
+        identity: String,
+        lookup: crate::MobileVehicleKindDto,
+        presentation: Option<crate::MobileVehicleKindDto>,
+    ) -> MobileCockpitScopeChangeDto {
+        let (identity_changed, changed) = self.lock_inner().link_preferences_mut().cockpit.select(
+            identity,
+            lookup.into(),
+            presentation.map(Into::into),
+        );
+        MobileCockpitScopeChangeDto {
+            identity_changed,
+            changed,
+        }
+    }
+
+    pub fn cockpit_scope_matches(
+        &self,
+        identity: String,
+        lookup: crate::MobileVehicleKindDto,
+    ) -> bool {
+        self.lock_inner()
+            .session_state()
+            .connection
+            .preferences()
+            .cockpit
+            .matches(&identity, lookup.into())
+    }
+
+    pub fn admit_garage_observation(
+        &self,
+        observation: crate::MobileGarageSnapshotObservationDto,
+    ) -> bool {
+        self.lock_inner().link_preferences_mut().garage.admit(
+            observation.platform_identifier,
+            observation.battery_percent,
+            observation.voltage_mv,
+            observation.connected,
+            observation.monotonic_now_ms,
+        )
     }
 
     pub fn remember_link_name(&self, identifier: String, name: String) {
@@ -404,5 +519,41 @@ impl CutoutSessionStateHandle {
     /// Return the result for this event before any subsequent callback can intervene.
     pub fn apply_link_event(&self, event: MobileLinkEventDto) -> MobileLinkViewDto {
         self.observe_link(event, None, None)
+    }
+}
+
+/// Preference reload and reset decisions taken atomically with the active cockpit scope.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileCockpitScopeChangeDto {
+    pub identity_changed: bool,
+    pub changed: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn transport_drain_preserves_only_the_latest_explicit_target() {
+        let session = CutoutSessionStateHandle::new();
+        for stop in [true, false] {
+            session.begin_connection_attempt("old".into(), 1);
+            for device in ["next", "final"] {
+                assert!(
+                    session
+                        .apply_link_event(MobileLinkEventDto::Select {
+                            identifier: device.into()
+                        })
+                        .accepted
+                );
+                session.apply_link_event(MobileLinkEventDto::Drain { replace: true });
+            }
+            if stop {
+                session.apply_link_event(MobileLinkEventDto::Drain { replace: false });
+            }
+            let expected = (!stop).then_some("final");
+            assert_eq!(session.finish_transport_drain().as_deref(), expected);
+            assert_eq!(session.link_view().platform_identifier.as_deref(), expected);
+            assert!(!session.link_view().draining);
+        }
     }
 }

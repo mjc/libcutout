@@ -193,11 +193,7 @@ class AndroidBleClient(
     private val found = linkedMapOf<String, Pair<BluetoothDevice, NearbyPev>>()
     private var connection: Connection? = null
     // Post-drain transport handoff target while an existing GATT connection drains.
-    private var pendingConnectId: String? = null
     private var cancelRetryTimer: (() -> Unit)? = null
-    private var selectionLoaded = false
-    private var selectionLoadInFlight = false
-    private var selectionRevision = 0L
     private var batteryEstimatorPreferenceRevision = 0L
     private var scanCallback: ScanCallback? = null
     private var stopScanTimer: (() -> Unit)? = null
@@ -458,18 +454,16 @@ class AndroidBleClient(
             publish()
             return@postOnOwner
         }
-        val previousRetry = state.linkView().retry
         if (!selectTarget(id)) return@postOnOwner
-        cancelPendingRetryOnOwner(previousRetry)
-        state.setSavedLink(id)
-        selectionRevision += 1
-        val revision = selectionRevision
+        cancelRetryTimer?.invoke()
+        cancelRetryTimer = null
+        val revision = state.setSavedLink(id)
         (context.applicationContext as CutoutApplication).rides.withDatabase({ database ->
             database.saveSelectedDevice(id, System.currentTimeMillis().coerceAtLeast(0L).toULong())
         }) { result ->
             owner.post {
                 if (closed) return@post
-                if (revision == selectionRevision && result.isFailure) {
+                if (result.isFailure && state.savedLinkWriteIsCurrent(revision)) {
                     Log.w("CutoutBle", "Saved Bluetooth selection could not be persisted", result.exceptionOrNull())
                     view = view.copy(problem = true)
                     publish()
@@ -478,10 +472,9 @@ class AndroidBleClient(
         }
         val existing = connection
         if (existing == null) {
-            pendingConnectId = null
             startTargetConnection(id, DeviceConnectionIntentDto.USE)
         } else {
-            pendingConnectId = id
+            state.applyLinkEvent(MobileLinkEventDto.Drain(true))
             existing.finishTransport(failed = false)
         }
     }
@@ -494,11 +487,8 @@ class AndroidBleClient(
         runCatching { manager.adapter?.getRemoteDevice(id) }.getOrNull()
     }
 
-    private fun connectPendingOnOwner(intent: DeviceConnectionIntentDto = DeviceConnectionIntentDto.USE) {
-        if (closing) return
-        val id = pendingConnectId ?: return
-        pendingConnectId = null
-        startTargetConnection(id, intent)
+    private fun connectPendingOnOwner(replacement: String?) {
+        if (!closing && replacement != null) startTargetConnection(replacement, DeviceConnectionIntentDto.USE)
     }
 
     private fun startTargetConnection(id: String, intent: DeviceConnectionIntentDto) {
@@ -543,7 +533,6 @@ class AndroidBleClient(
     }
 
     fun disconnect() = postOnOwner {
-        pendingConnectId = null
         cancelPendingRetryOnOwner()
         state.setDeviceConnectionIntent(DeviceConnectionIntentDto.USE)
         val existing = connection
@@ -610,7 +599,6 @@ class AndroidBleClient(
             return@postOnOwner
         }
         cancelPendingRetryOnOwner()
-        pendingConnectId = null
         stopScanOnOwner()
         state.setDeviceConnectionIntent(DeviceConnectionIntentDto.RECORD_ONLY)
         state.selectDiscoveredPlatform(platformId)
@@ -660,7 +648,6 @@ class AndroidBleClient(
             closing = true
             cancelBatteryEstimatorObservationsOnOwner()
             batteryEstimatorObserverScope.cancel()
-            pendingConnectId = null
             try {
                 cancelPendingRetryOnOwner()
             } catch (error: Exception) {
@@ -712,9 +699,9 @@ class AndroidBleClient(
     /** Restore only the exact platform identifier explicitly selected by the user. The new
      * transport still passes through fresh service discovery, GATT validation, and Rust detection. */
     private fun tryRestoreSelectedDeviceOnOwner(): Boolean {
-        if (closing || closed || connection != null || pendingConnectId != null || !isEnabled()) return false
+        if (closing || closed || connection != null || !isEnabled()) return false
         val link = state.linkView()
-        if (link.retry != null || link.stage == MobileLinkStageDto.RETRYING) return false
+        if (link.draining || link.retry != null) return false
         val saved = link.savedIdentifier ?: return false
         val id = state.automaticLinkTarget(listOf(saved)) ?: return false
         if (!selectTarget(id)) return false
@@ -724,24 +711,17 @@ class AndroidBleClient(
 
     /** Load the exact persisted platform identifier from the shared Rust database owner. */
     private fun loadSavedSelectionOnOwner() {
-        if (selectionLoaded || selectionLoadInFlight) return
-        selectionLoadInFlight = true
-        val revision = selectionRevision
+        val revision = state.beginSavedLinkLoad() ?: return
         (context.applicationContext as CutoutApplication).rides.withDatabase(
             work = { database -> database.selectedDevice() },
         ) { result ->
             owner.post {
                 if (closed) return@post
-                selectionLoadInFlight = false
-                if (revision != selectionRevision) return@post
-                selectionLoaded = result.isSuccess
-                result.fold(
-                    onSuccess = { state.setSavedLink(it) },
-                    onFailure = {
-                        Log.w("CutoutBle", "Saved Bluetooth selection could not be loaded", it)
-                        view = view.copy(problem = true)
-                    },
-                )
+                if (!state.completeSavedLinkLoad(revision, result.isSuccess, result.getOrNull())) return@post
+                result.onFailure {
+                    Log.w("CutoutBle", "Saved Bluetooth selection could not be loaded", it)
+                    view = view.copy(problem = true)
+                }
                 tryRestoreSelectedDeviceOnOwner()
                 publish()
             }
@@ -786,9 +766,6 @@ class AndroidBleClient(
             val device = resolveBluetoothDevice(activeRetry.platformIdentifier)
             if (device == null) {
                 state.cancelConnectionRetry(activeRetry.token)
-                state.applyLinkEvent(
-                    MobileLinkEventDto.Progress(state.connectionAttemptSnapshot(), MobileLinkStageDto.FAILED),
-                )
                 view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
                     telemetry = null, vescMotorConfiguration = null, batterySetup = null,
                     batteryEstimatorPreferences = null, settings = null, bms = null, problem = true)
@@ -810,9 +787,9 @@ class AndroidBleClient(
         }
     }
 
-    private fun cancelPendingRetryOnOwner(captured: MobileConnectionRetryDto? = null) {
+    private fun cancelPendingRetryOnOwner() {
         cancelRetryTimer?.invoke(); cancelRetryTimer = null
-        val retry = captured ?: state.linkView().retry
+        val retry = state.linkView().retry
         retry?.let { state.cancelConnectionRetry(it.token) }
     }
 
@@ -1154,8 +1131,7 @@ class AndroidBleClient(
         private var ending = false
         private var draining = false
         // Drain-time fence set when disconnect/close supersedes this specific transport handle.
-        private var recoverySuppressed = false
-        fun suppressRecovery() { recoverySuppressed = true }
+        fun suppressRecovery() { state.applyLinkEvent(MobileLinkEventDto.Drain(false)) }
         private val afterDrainCallbacks = mutableListOf<() -> Unit>()
         private val callbackOverflow = AtomicBoolean()
         private var cancelWakeup: (() -> Unit)? = null
@@ -1526,14 +1502,14 @@ class AndroidBleClient(
                     if (snapshot.connection.transport == MobileConnectionTransportStateDto.CONNECTED) {
                         Unit
                     } else {
-                        state.disconnectConnectionAttempt()
+                        val replacement = state.finishTransportDrain()
                         retire(invalidate = false)
                         connection = null
                         view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
                             telemetry = null, vescMotorConfiguration = null, batterySetup = null,
                             batteryEstimatorPreferences = null, settings = null, bms = null, problem = true)
                         publish()
-                        connectPendingOnOwner()
+                        connectPendingOnOwner(replacement)
                     }
                 }
             }
@@ -1561,8 +1537,11 @@ class AndroidBleClient(
                     val schedule = {
                         // connect, disconnect, and close during the drain store their
                         // follow-up here. A retry must not replace that request.
-                        val replaced = pendingConnectId != null || recoverySuppressed || closing
-                        if (replaced) state.disconnectConnectionAttempt() else state.connectionLinkDown(retryToken)
+                        val replaced = state.linkView().draining || closing
+                        val replacement = if (replaced) state.finishTransportDrain() else {
+                            state.connectionLinkDown(retryToken)
+                            null
+                        }
                         retire(invalidate = false)
                         connection = null
                         view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
@@ -1571,7 +1550,7 @@ class AndroidBleClient(
                             settings = null, bms = null, problem = !replaced)
                         if (!replaced) scheduleRustRetry(retryToken)
                         publish()
-                        connectPendingOnOwner()
+                        connectPendingOnOwner(replacement)
                         runAfterDrainCallbacks()
                     }
                     if (diagnostics.hasWriter(retryToken)) {
@@ -1687,7 +1666,8 @@ class AndroidBleClient(
             if (retired || connection !== this) return
             draining = false
             val wasVerified = state.deviceSessionSnapshot().connection.readiness == MobileConnectionReadinessDto.VERIFIED
-            val replaced = pendingConnectId != null || recoverySuppressed || closing
+            val replaced = state.linkView().draining || closing
+            var replacement: String? = null
             if (failed && wasVerified && !replaced) {
                 state.connectionLinkDown(token)
                 retire(invalidate = false)
@@ -1698,7 +1678,7 @@ class AndroidBleClient(
                     settings = null, bms = null, problem = true)
                 scheduleRustRetry(token)
             } else {
-                if (failed && !replaced) state.connectionTransportFailed(token) else state.disconnectConnectionAttempt()
+                if (failed && !replaced) state.connectionTransportFailed(token) else replacement = state.finishTransportDrain()
                 retire(invalidate = false)
                 connection = null
                 view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
@@ -1707,7 +1687,7 @@ class AndroidBleClient(
                     settings = null, bms = null, problem = failed && !replaced)
             }
             publish()
-            connectPendingOnOwner()
+            connectPendingOnOwner(replacement)
             runAfterDrainCallbacks()
         }
 

@@ -21,7 +21,7 @@ final class DevicePresentationModel {
     var savedPlatformIdentifier: String? { link.savedIdentifier }
     var hasSavedDevice: Bool { savedPlatformIdentifier != nil }
     private func setSavedIdentifier(_ identifier: String?) {
-        session.setSavedLink(identifier: identifier)
+        _ = session.setSavedLink(identifier: identifier)
         refreshLink()
     }
 
@@ -31,7 +31,6 @@ final class DevicePresentationModel {
     @ObservationIgnored private var namePersistenceTask: Task<Void, Never>?
     @ObservationIgnored private var pendingNamePersistence: (identity: String, name: String)?
     @ObservationIgnored private var activeNamePersistenceCompletion: DispatchSemaphore?
-    private var selectionRestored: Bool
 
     var protocolIdentityCandidate: DevicePickerDiscoveryCandidate? {
         access(keyPath: \.protocolIdentityCandidate)
@@ -52,8 +51,9 @@ final class DevicePresentationModel {
         self.source = source
         self.selectedDeviceStore = selectedDeviceStore
         let selection = restoredSelection ?? selectedDeviceStore.immediateSelection
-        selectionRestored = restoredSelection != nil || !selectedDeviceStore.requiresDatabaseLoad
-        session.setSavedLink(identifier: selection.platformIdentifier)
+        if restoredSelection != nil || !selectedDeviceStore.requiresDatabaseLoad {
+            _ = session.setSavedLink(identifier: selection.platformIdentifier)
+        }
         if let identity = selection.platformIdentifier, let name = selection.displayName {
             session.rememberLinkName(identifier: identity, name: name)
         }
@@ -67,15 +67,19 @@ final class DevicePresentationModel {
 
     @discardableResult
     func restoreSavedSelection(onRestored: @escaping @MainActor () -> Void = {}) -> Task<Void, Never>? {
-        guard !selectionRestored else { return nil }
         if let selectionRestoreTask { return selectionRestoreTask }
+        guard let revision = session.beginSavedLinkLoad() else { return nil }
         let store = selectedDeviceStore
         let task = Task { [weak self, store] in
             let selection = await store.load()
             guard let self, !Task.isCancelled else { return }
             selectionRestoreTask = nil
-            selectionRestored = true
-            setSavedIdentifier(selection.platformIdentifier)
+            guard
+                session.completeSavedLinkLoad(
+                    revision: revision, success: true, identifier: selection.platformIdentifier
+                )
+            else { return }
+            refreshLink()
             if let identity = selection.platformIdentifier, let name = selection.displayName,
                 session.linkName(identifier: identity) == nil
             {
@@ -340,13 +344,6 @@ final class DevicePresentationModel {
         if view.stage != .live { settings = nil }
     }
 
-    func scheduleRetry(_ retry: SessionConnectionRetry) {
-        present(
-            session.observeLink(
-                event: .retry(identifier: retry.platformIdentifier),
-                label: nil, diagnostic: retry.failure.linkDiagnostic))
-    }
-
     func pair(
         platformIdentifier: String,
         persistAcceptedSelection: Bool = true,
@@ -501,7 +498,7 @@ final class DevicePresentationModel {
         }
         selectionRestoreTask?.cancel()
         selectionRestoreTask = nil
-        selectionRestored = true
+        _ = session.setSavedLink(identifier: savedPlatformIdentifier)
     }
 
     private func rememberProtocolVehicleName(_ name: String, for identity: String) {

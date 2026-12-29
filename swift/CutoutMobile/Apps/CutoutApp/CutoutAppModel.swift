@@ -116,9 +116,6 @@ final class CutoutAppModel {
         [String: MobileRideDisplayPreferencesDto] = [:]
     @ObservationIgnored private var rideDisplayPreferencesGeneration: UInt64 = 0
     @ObservationIgnored private var rideDisplayPreferencesSaveGenerations: [String: UInt64] = [:]
-    @ObservationIgnored private var activeCockpitDeviceIdentity: String?
-    @ObservationIgnored private var activeCockpitVehicleKind: MobileVehicleKindDto = .unknown
-    @ObservationIgnored private var activeCockpitPresentationVehicleKind: MobileVehicleKindDto = .unknown
 
     private(set) var garageVehicles: [MobileGarageVehicleDto] = []
     private(set) var garageError: String?
@@ -127,11 +124,6 @@ final class CutoutAppModel {
     @ObservationIgnored private var garageTask: Task<Void, Never>?
     @ObservationIgnored private var garageGeneration: UInt64 = 0
     @ObservationIgnored private var garageSnapshotRecorder: MobileGarageSnapshotRecorder?
-    @ObservationIgnored private var lastGarageObservationAtMs: UInt64 = 0
-    @ObservationIgnored private var lastGarageObservationBattery: UInt8?
-    @ObservationIgnored private var lastGarageObservationVoltage: UInt32?
-    @ObservationIgnored private var lastGarageObservationIdentifier: String?
-    @ObservationIgnored private var lastGarageObservationConnected = false
 
     func garageNickname(for platformIdentifier: String?) -> String? {
         guard let platformIdentifier else { return nil }
@@ -1015,9 +1007,8 @@ final class CutoutAppModel {
         isRideDisplayPreferencesLoading = false
         rideDisplayPreferencesLoadError = nil
         rideDisplayPreferencesError = nil
-        activeCockpitDeviceIdentity = driver.token.platformIdentifier
-        activeCockpitVehicleKind = kind
-        activeCockpitPresentationVehicleKind = kind
+        _ = driver.rideSessionStateHandle.selectCockpitScope(
+            identity: driver.token.platformIdentifier, lookup: kind, presentation: kind)
         rideEfficiencyTracker.reset()
         resetHorizonOperatingState()
         resetBatteryEstimatorState()
@@ -1206,8 +1197,8 @@ final class CutoutAppModel {
         rideDisplayPreferencesGeneration &+= 1
         let saveGeneration = (rideDisplayPreferencesSaveGenerations[identity] ?? 0) &+ 1
         rideDisplayPreferencesSaveGenerations[identity] = saveGeneration
-        activeCockpitDeviceIdentity = identity
-        activeCockpitVehicleKind = rideDisplayPreferenceLookupVehicleKind
+        _ = core.rideSessionStateHandle.selectCockpitScope(
+            identity: identity, lookup: rideDisplayPreferenceLookupVehicleKind, presentation: nil)
         rideDisplayPreferencesSavingIdentity = identity
         let vehicleKindAtSave = rideDisplayPreferenceLookupVehicleKind
         let overrideDatabase = garageDatabaseOverride
@@ -1297,20 +1288,11 @@ final class CutoutAppModel {
         let identity = effectiveRideDisplayDeviceIdentity
         let kind = rideDisplayPreferenceLookupVehicleKind
         let presentationKind = currentCockpitVehicleKind
-        guard
-            force || identity != activeCockpitDeviceIdentity || kind != activeCockpitVehicleKind
-                || presentationKind != activeCockpitPresentationVehicleKind
-        else { return }
-
-        let previousIdentity = activeCockpitDeviceIdentity
-        let previousKind = activeCockpitVehicleKind
-        let identityChanged = previousIdentity != identity
-        let vehicleChanged = previousKind != kind
-        let presentationVehicleChanged = activeCockpitPresentationVehicleKind != presentationKind
-        activeCockpitDeviceIdentity = identity
-        activeCockpitVehicleKind = kind
-        activeCockpitPresentationVehicleKind = presentationKind
-        if identityChanged || vehicleChanged || presentationVehicleChanged {
+        let scope = core.rideSessionStateHandle.selectCockpitScope(
+            identity: identity, lookup: kind, presentation: presentationKind)
+        guard force || scope.changed else { return }
+        let identityChanged = scope.identityChanged
+        if scope.changed {
             rideEfficiencyTracker.reset()
             resetHorizonOperatingState()
         }
@@ -1379,8 +1361,7 @@ final class CutoutAppModel {
                 }.value
                 guard !Task.isCancelled,
                     self.rideDisplayPreferencesGeneration == generation,
-                    self.activeCockpitDeviceIdentity == identity,
-                    self.activeCockpitVehicleKind == kind
+                    self.core.rideSessionStateHandle.cockpitScopeMatches(identity: identity, lookup: kind)
                 else { return }
                 self.committedRideDisplayPreferencesByIdentity[identity] = loaded
                 self.rideDisplayPreferences = loaded
@@ -1724,19 +1705,7 @@ final class CutoutAppModel {
             telemetryObservedAtMs: snapshotAt?.rawValue,
             voltageObservedAtMs: telemetry.voltageObservedAt?.rawValue
         )
-        // The display publisher runs several times a second. Content changes to the fields the
-        // garage records are admitted immediately; timestamp-only refreshes wait for the interval.
-        let contentChanged =
-            observation.batteryPercent != lastGarageObservationBattery
-            || observation.voltageMv != lastGarageObservationVoltage
-            || observation.platformIdentifier != lastGarageObservationIdentifier
-            || observation.connected != lastGarageObservationConnected
-        guard contentChanged || monotonicNow &- lastGarageObservationAtMs >= 1_000 else { return }
-        lastGarageObservationAtMs = monotonicNow
-        lastGarageObservationBattery = observation.batteryPercent
-        lastGarageObservationVoltage = observation.voltageMv
-        lastGarageObservationIdentifier = observation.platformIdentifier
-        lastGarageObservationConnected = observation.connected
+        guard core.rideSessionStateHandle.admitGarageObservation(observation: observation) else { return }
         let priorTask = garageTask
         let overrideDatabase = garageDatabaseOverride
         let usesDefaultStore = usesDefaultPersistenceStore
@@ -2135,11 +2104,12 @@ final class CutoutAppModel {
             sessionSnapshot: initialSessionSnapshot,
             connectionRoute: device.selectedConnectionRoute
         )
-        activeCockpitDeviceIdentity =
+        let initialCockpitIdentity =
             (device.rideMapVehicleIdentity ?? device.selectedRideIdentifier)
             .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
             ?? Self.defaultRideDisplayDeviceIdentity
-        activeCockpitVehicleKind = initialVehicleKind
+        _ = core.rideSessionStateHandle.selectCockpitScope(
+            identity: initialCockpitIdentity, lookup: initialVehicleKind, presentation: nil)
         rideDisplayPreferences = mobileDefaultRideDisplayPreferences(vehicleKind: initialVehicleKind)
         self.rideHistory = rideHistory
         self.selectedDeviceStore = selectedDeviceStore
@@ -2242,9 +2212,9 @@ final class CutoutAppModel {
                     #endif
                     self.syncLiveActivity()
                 },
-                reconnectScheduled: { [weak self] retry in
+                reconnectScheduled: { [weak self] _ in
                     guard let self, !self.isDemoActive else { return }
-                    self.device.scheduleRetry(retry)
+                    self.device.refreshLink()
                     self.syncLiveActivity()
                 },
                 captureEvent: { [weak self] event in

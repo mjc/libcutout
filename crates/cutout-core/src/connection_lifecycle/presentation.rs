@@ -94,6 +94,12 @@ pub enum LinkDiagnostic {
 /// Preferences persist across individual attempts and explicit disconnects.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LinkPreferences {
+    /// Asynchronous persisted selection admission.
+    pub selection: super::SavedSelection,
+    /// Preference lookup and presentation scope.
+    pub cockpit: super::CockpitSelection,
+    /// Deduplication before native database work is scheduled.
+    pub garage: super::GarageObservationGate,
     /// Last saved peripheral, independent of the active selection.
     pub saved_identifier: Option<String>,
     /// User preference for automatic connection.
@@ -107,6 +113,8 @@ pub struct LinkPreferences {
 /// Selection and progress on the existing attempt owner.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LinkView {
+    /// An explicit disconnect or replacement takes precedence over automatic recovery.
+    pub drain: Option<DrainAction>,
     /// Selected platform identity, including a queued saved-device request.
     pub platform_identifier: Option<String>,
     /// Current progress.
@@ -139,9 +147,20 @@ impl LinkView {
     }
 }
 
+/// What should happen after the current transport flushes its recording.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DrainAction {
+    /// An explicit disconnect supersedes any previous replacement.
+    Stop,
+    /// Start the target admitted by the most recent selection.
+    Replace,
+}
+
 /// Observations and explicit user intents.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LinkEvent {
+    /// The old transport is being closed before a new selection can be used.
+    Drain(DrainAction),
     /// Select a nearby or saved target.
     Select {
         /// Platform identifier of the requested peripheral.
@@ -154,7 +173,7 @@ pub enum LinkEvent {
     /// A supported candidate was observed or a selection was restored.
     Identify(String),
     /// Recovery timer scheduled for this target.
-    Retry(String),
+    Retry(super::ConnectionRetryToken),
     /// An explicit disconnect or manual capture released selection.
     Clear,
     /// Wait until both platform and persisted ride restoration finish.
@@ -296,6 +315,12 @@ impl ConnectionAttemptLifecycle {
                 }
                 self.invalidate_saved_wait();
             }
+            LinkEvent::Drain(action) => {
+                if action == DrainAction::Replace && self.view.platform_identifier.is_none() {
+                    return Ignored;
+                }
+                self.view.drain = Some(action);
+            }
             LinkEvent::Select { identifier } => {
                 let retryable = match self.view.stage {
                     S::Identified | S::Failed => true,
@@ -306,6 +331,10 @@ impl ConnectionAttemptLifecycle {
                     return Ignored;
                 }
                 self.invalidate_saved_wait();
+                if self.pending_retry.take().is_some() {
+                    self.retry_attempt = 0;
+                    self.failed_attempt = None;
+                }
                 self.view.unavailable_selection = false;
                 self.view.label = None;
                 self.view.diagnostic = None;
@@ -324,13 +353,10 @@ impl ConnectionAttemptLifecycle {
                 self.view.platform_identifier = Some(id);
                 self.view.stage = S::Identified;
             }
-            LinkEvent::Retry(id) => {
-                if !self.view.matches(&id)
-                    || self.snapshot.generation != 0 && self.pending_retry.is_none()
-                {
+            LinkEvent::Retry(token) => {
+                if self.scheduled_retry().map(super::ConnectionRetry::token) != Some(token) {
                     return Ignored;
                 }
-                self.view.stage = S::Retrying;
             }
             LinkEvent::Clear => {
                 self.invalidate_saved_wait();
@@ -373,6 +399,9 @@ impl ConnectionAttemptLifecycle {
     fn observe_progress(&mut self, stage: LinkStage) -> LinkEffect {
         use LinkEffect::{Applied, DisconnectUnidentified, Ignored};
         use LinkStage as S;
+        if self.view.drain.is_some() {
+            return Ignored;
+        }
         let selected = self.view.platform_identifier.is_some();
         let previous = self.view.stage;
         match stage {
@@ -504,6 +533,29 @@ mod tests {
         assert!(owner.finish_detection(&token, true));
         assert_eq!(owner.apply_link_event(queue()), LinkEffect::Ignored);
         assert_eq!(owner.link_view().stage, LinkStage::Live);
+    }
+
+    #[test]
+    fn switching_boards_retires_the_old_timer_before_transport_starts() {
+        let mut owner = ConnectionAttemptLifecycle::default();
+        let first = owner.begin("a".into(), MonotonicTimestamp::new(1));
+        let crate::ConnectionRetryDecision::Scheduled(timer) =
+            owner.request_retry(&first, MonotonicTimestamp::new(2), 500)
+        else {
+            panic!("expected retry")
+        };
+        assert_eq!(
+            owner.apply_link_event(LinkEvent::Select {
+                identifier: "b".into()
+            }),
+            LinkEffect::Applied
+        );
+        assert_eq!(
+            owner.apply_link_event(LinkEvent::Retry(timer.token())),
+            LinkEffect::Ignored
+        );
+        assert!(owner.admit_retry(timer.token(), timer.deadline()).is_none());
+        assert!(owner.link_view().matches("b"));
     }
 
     #[test]
