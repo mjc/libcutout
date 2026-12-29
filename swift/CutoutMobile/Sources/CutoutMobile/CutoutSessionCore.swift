@@ -980,29 +980,41 @@ public final class CutoutSessionCore: NSObject {
 
     @discardableResult
     public func connectSavedVehicle(platformIdentifier: String, displayName: String? = nil) -> Bool {
-        let trimmedIdentifier = platformIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        connect(platformIdentifier, saved: true, displayName: displayName)
+    }
+
+    @discardableResult
+    public func pair(platformIdentifier: String) -> Bool {
+        connect(platformIdentifier)
+    }
+
+    @discardableResult
+    public func pair(platformIdentifier: String, model: ElectricUnicycleModel) -> Bool {
+        connect(platformIdentifier, model: model)
+    }
+
+    private func connect(
+        _ identifier: String, saved: Bool = false, displayName: String? = nil, model: ElectricUnicycleModel? = nil
+    ) -> Bool {
+        let trimmedIdentifier = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedIdentifier.isEmpty else { return false }
-        #if DEBUG
-            if let testScript {
-                return onBleQueue {
-                    connectSavedVehicle(
-                        testScript: testScript,
-                        platformIdentifier: trimmedIdentifier,
-                        displayName: displayName
-                    )
-                }
-            }
-        #endif
         return onBleQueue {
             guard rustSessionState.captureLifecycleSnapshot().canPair else { return false }
             cancelPendingSavedConnect()
-
+            #if DEBUG
+                if let testScript {
+                    if saved && !scanState.rows.contains(where: { $0.id == trimmedIdentifier }) {
+                        return queuePendingSavedConnectOnBleQueue(platformIdentifier: trimmedIdentifier)
+                    }
+                    return pair(testScript: testScript, platformIdentifier: trimmedIdentifier, model: model)
+                }
+            #endif
             if let connected = connectIfDiscoveredOrRetrievedOnBleQueue(
-                platformIdentifier: trimmedIdentifier,
-                fallbackName: displayName
+                platformIdentifier: trimmedIdentifier, fallbackName: displayName, allowRetrieval: saved
             ) {
                 return connected
             }
+            guard saved else { return false }
 
             if let central {
                 switch central.state {
@@ -1028,16 +1040,14 @@ public final class CutoutSessionCore: NSObject {
                 }
             }
 
-            queuePendingSavedConnectOnBleQueue(
-                platformIdentifier: trimmedIdentifier
-            )
-            return true
+            return queuePendingSavedConnectOnBleQueue(platformIdentifier: trimmedIdentifier)
         }
     }
 
     private func connectIfDiscoveredOrRetrievedOnBleQueue(
         platformIdentifier: String,
-        fallbackName: String?
+        fallbackName: String?,
+        allowRetrieval: Bool = true
     ) -> Bool? {
         assertOnBleQueue()
         let identifier = CoreBluetoothPeripheralIdentifier(platformIdentifier)
@@ -1054,7 +1064,7 @@ public final class CutoutSessionCore: NSObject {
             return connectForProtocolDetection(to: peripheral, using: advertisement)
         }
 
-        if let central,
+        if allowRetrieval, let central,
             central.state == .poweredOn,
             let uuid = UUID(uuidString: platformIdentifier),
             let retrieved = central.retrievePeripherals(withIdentifiers: [uuid]).first
@@ -1074,15 +1084,10 @@ public final class CutoutSessionCore: NSObject {
         return nil
     }
 
-    private func queuePendingSavedConnectOnBleQueue(
-        platformIdentifier: String
-    ) {
+    private func queuePendingSavedConnectOnBleQueue(platformIdentifier: String) -> Bool {
         assertOnBleQueue()
-        _ = cancelPendingSavedConnect()
-        let view = rustSessionState.observeLink(
-            event: .queueSaved(identifier: platformIdentifier), label: nil, diagnostic: nil)
-        guard view.accepted, view.pendingSavedIdentifier == platformIdentifier else { return }
-        pendingSavedConnectTimeoutWorkItem?.cancel()
+        let view = rustSessionState.applyLinkEvent(event: .queueSaved(identifier: platformIdentifier))
+        guard view.accepted else { return false }
         let revision = view.selectionRevision
         cancelPendingReconnect()
         if let central, central.state == .poweredOn {
@@ -1098,19 +1103,8 @@ public final class CutoutSessionCore: NSObject {
             )
             publishScanState()
         }
-        if case .failed = phase {
-            setPhase(.scanning)
-        }
         let timeout = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            let current = self.rustSessionState.linkView()
-            guard current.pendingSavedIdentifier == platformIdentifier,
-                current.selectionRevision == revision
-            else { return }
-            let cancelled = self.rustSessionState.observeLink(
-                event: .cancelSaved(revision: revision), label: nil, diagnostic: nil)
-            guard cancelled.accepted, cancelled.pendingSavedIdentifier == nil else { return }
-            self.pendingSavedConnectTimeoutWorkItem = nil
+            guard let self, self.cancelPendingSavedConnect(expectedRevision: revision) else { return }
             self.setPhase(.failed(.connectFailed("Device is no longer available")))
         }
         pendingSavedConnectTimeoutWorkItem = timeout
@@ -1118,6 +1112,7 @@ public final class CutoutSessionCore: NSObject {
             deadline: .now() + .milliseconds(Int(clamping: savedVehicleConnectTimeoutMilliseconds)),
             execute: timeout
         )
+        return true
     }
 
     private func fulfillPendingSavedConnectIfMatching(
@@ -1158,49 +1153,6 @@ public final class CutoutSessionCore: NSObject {
         pendingSavedConnectTimeoutWorkItem?.cancel()
         pendingSavedConnectTimeoutWorkItem = nil
         return true
-    }
-
-    @discardableResult
-    public func pair(platformIdentifier: String) -> Bool {
-        #if DEBUG
-            if let testScript {
-                return onBleQueue {
-                    cancelPendingSavedConnect()
-                    return pair(testScript: testScript, platformIdentifier: platformIdentifier)
-                }
-            }
-        #endif
-        return onBleQueue {
-            cancelPendingSavedConnect()
-            let identifier = CoreBluetoothPeripheralIdentifier(platformIdentifier)
-            let snapshot = rustSessionState.selectDiscoveredPlatform(platformIdentifier: platformIdentifier)
-            let advertisement = snapshot.advertisement(platformIdentifier: platformIdentifier)
-            guard let peripheral = discoveredPeripherals[identifier], let advertisement else {
-                return false
-            }
-            return connectForProtocolDetection(to: peripheral, using: advertisement)
-        }
-    }
-
-    @discardableResult
-    public func pair(platformIdentifier: String, model: ElectricUnicycleModel) -> Bool {
-        #if DEBUG
-            if let testScript {
-                return onBleQueue {
-                    cancelPendingSavedConnect()
-                    return pair(testScript: testScript, platformIdentifier: platformIdentifier, model: model)
-                }
-            }
-        #endif
-        return onBleQueue {
-            cancelPendingSavedConnect()
-            let identifier = CoreBluetoothPeripheralIdentifier(platformIdentifier)
-            let snapshot = rustSessionState.selectDiscoveredPlatform(platformIdentifier: platformIdentifier)
-            guard let peripheral = discoveredPeripherals[identifier],
-                let advertisement = snapshot.advertisement(platformIdentifier: platformIdentifier)
-            else { return false }
-            return connectForProtocolDetection(to: peripheral, using: advertisement)
-        }
     }
 
     @discardableResult
@@ -1847,24 +1799,6 @@ public final class CutoutSessionCore: NSObject {
                     _ = pair(testScript: testScript, platformIdentifier: testScript.candidate.platformIdentifier)
                 }
             }
-        }
-
-        private func connectSavedVehicle(
-            testScript: CutoutSessionTestScript,
-            platformIdentifier: String,
-            displayName: String?
-        ) -> Bool {
-            guard rustSessionState.captureLifecycleSnapshot().canPair else { return false }
-            cancelPendingSavedConnect()
-            if platformIdentifier == testScript.candidate.platformIdentifier,
-                scanState.rows.contains(where: { $0.id == platformIdentifier })
-            {
-                return pair(testScript: testScript, platformIdentifier: platformIdentifier)
-            }
-            queuePendingSavedConnectOnBleQueue(
-                platformIdentifier: platformIdentifier
-            )
-            return true
         }
 
         private func pair(
