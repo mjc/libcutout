@@ -25,6 +25,7 @@ import uniffi.cutout_mobile_ffi.MobileRideMapCoreOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLifecyclePollDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationAcquisitionDto
+import uniffi.cutout_mobile_ffi.MobileRideMapLocationDemandReceipt
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationEnvironmentDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRecordingWorkPermit
 import uniffi.cutout_mobile_ffi.MobileRideMapSpeedObservationDto
@@ -81,6 +82,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
 
     @Volatile private var database: RideDatabaseHandle? = null
     @Volatile private var core: MobileRideMapCore? = null
+    @Volatile private var locationDemandController: uniffi.cutout_mobile_ffi.MobileRideMapLocationDemandController? = null
     @Volatile private var historySelection: MobileRideHistorySelection? = null
     @Volatile private var presentation = RideMapPresentation()
     @Volatile private var closed = false
@@ -99,6 +101,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
                     openedDatabase = db
                     val rideCore = MobileRideMapCore.withDatabase(db)
                     openedCore = rideCore
+                    locationDemandController = rideCore.newLocationDemandController()
                     // Restore must complete on the serialized ride owner before any ride command.
                     rideCore.restore(elapsedRealtimeMillis())
                     val restored = RideMapPresentation(
@@ -278,12 +281,18 @@ class RideMapRuntime internal constructor(context: Context, private val database
     fun refreshLocationEnvironment(
         environment: MobileRideMapLocationEnvironmentDto,
         completed: (Result<MobileRideMapLocationAcquisitionDto>) -> Unit,
+    ) = refreshLocationDemand(environment) { result -> completed(result.map { it.acquisition() }) }
+
+    internal fun refreshLocationDemand(
+        environment: MobileRideMapLocationEnvironmentDto,
+        completed: (Result<MobileRideMapLocationDemandReceipt>) -> Unit,
     ) {
         enqueue({
-            val acquisition = checkNotNull(core) { "Ride map is not ready" }
-                .observeLocationEnvironment(environment)
+            val receipt = checkNotNull(locationDemandController) { "Ride map is not ready" }
+                .observeEnvironment(environment)
+            val acquisition = receipt.acquisition()
             publishUpdated { it.copy(locationAcquisition = acquisition) }
-            acquisition
+            receipt
         }, completed)
     }
 
@@ -297,19 +306,35 @@ class RideMapRuntime internal constructor(context: Context, private val database
         receiptWallClockUnixMs: ULong = System.currentTimeMillis().toULong(),
         completed: (Result<List<MobileRideMapCoreOutcomeDto>>) -> Unit,
     ) {
-        enqueue({
-            val rideCore = checkNotNull(core) { "Ride map is not ready" }
-            val snapshot = rideCore.currentSnapshot(elapsedRealtimeMillis())
-                ?: error("There is no active ride to record location")
-            val outcomes = rideCore.ingestLocationCallbackWithOutcomes(
-                snapshot.recordingToken,
-                receiptMonotonicMs,
-                receiptWallClockUnixMs,
-                samples,
-            )
-            outcomes.lastOrNull()?.let { outcome -> publishUpdated { it.copy(snapshot = outcome.snapshot) } }
-            outcomes
-        }, completed)
+        val callback = try {
+            checkNotNull(core) { "Ride map is not ready" }
+                .admitLocationCallback(receiptMonotonicMs, receiptWallClockUnixMs, samples)
+        } catch (error: Exception) {
+            main.post { completed(Result.failure(error)) }
+            return
+        }
+        val task = Runnable {
+            val result = runCatching { callback.finish() }
+            result.getOrNull()?.lastOrNull()?.let { outcome ->
+                publishUpdated { it.copy(snapshot = outcome.snapshot) }
+            }
+            result.exceptionOrNull()?.let { error ->
+                publishUpdated { it.copy(error = error.message ?: error.toString()) }
+            }
+            main.post { completed(result) }
+        }
+        val rejected = synchronized(requiredWorkLock) {
+            if (closed) IllegalStateException("Ride map runtime is closed") else try {
+                worker.execute(task)
+                null
+            } catch (error: RejectedExecutionException) {
+                error
+            }
+        }
+        if (rejected != null) {
+            callback.close()
+            main.post { completed(Result.failure(rejected)) }
+        }
     }
 
     /** Applies a Rust-verified Bluetooth connection using the existing session owner. */

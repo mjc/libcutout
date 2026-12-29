@@ -19,6 +19,7 @@ import uniffi.cutout_mobile_ffi.MobileRideMapCoreOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationAcquisitionDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationAuthorizationDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationDemandDto
+import uniffi.cutout_mobile_ffi.MobileRideMapLocationDemandReceipt
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationEnvironmentDto
 import uniffi.cutout_mobile_ffi.locationAcquisitionMinimumIntervalMs
 import java.util.concurrent.CopyOnWriteArrayList
@@ -132,16 +133,18 @@ class RideLocationRuntime(
         }
         val serviceUnavailable = !isForegroundServiceActive() &&
             (openRide || lastAcquisition?.demand == MobileRideMapLocationDemandDto.RECORD)
-        rideMap.refreshLocationEnvironment(
+        rideMap.refreshLocationDemand(
             MobileRideMapLocationEnvironmentDto(
                 authorization, servicesEnabled, nativeProviderUnavailable || serviceUnavailable,
             ),
         ) { result ->
             result.onSuccess { acquisition ->
-                lastAcquisition = acquisition
-                applyAcquisition(acquisition)
+                if (acquisition.isCurrent()) {
+                    lastAcquisition = acquisition.acquisition()
+                    applyAcquisition(acquisition)
+                }
             }
-            completed?.invoke(result)
+            completed?.invoke(result.map { it.acquisition() })
         }
     }
 
@@ -222,8 +225,10 @@ class RideLocationRuntime(
         }
     }
 
-    private fun applyAcquisition(acquisition: MobileRideMapLocationAcquisitionDto) {
+    private fun applyAcquisition(receipt: MobileRideMapLocationDemandReceipt) {
         synchronized(acquisitionLock) {
+            if (!receipt.isCurrent()) return
+            val acquisition = receipt.acquisition()
             val (isClosed, isActive, grants) = synchronized(stateLock) {
                 Triple(closed, active, fineGranted to coarseGranted)
             }
@@ -304,9 +309,13 @@ class RideLocationRuntime(
         } catch (_: SecurityException) {
             false
         }
-        rideMap.refreshLocationEnvironment(
+        rideMap.refreshLocationDemand(
             MobileRideMapLocationEnvironmentDto(authorization, servicesEnabled, true),
-        ) { result -> result.onSuccess { lastAcquisition = it } }
+        ) { result ->
+            result.onSuccess { receipt ->
+                if (receipt.isCurrent()) lastAcquisition = receipt.acquisition()
+            }
+        }
     }
 
     private fun elapsedRealtimeMillis(): ULong =

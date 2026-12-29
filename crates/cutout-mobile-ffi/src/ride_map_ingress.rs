@@ -2,6 +2,7 @@ use crate::{
     MAX_PENDING_LOCATION_WRITES, MobileBmsVoltageWriteOutcomeDto, MobilePhoneLocationSampleDto,
     MobileRideMapAdmissionState, MobileRideMapConnectionAdmission, MobileRideMapCore,
     MobileRideMapCoreErrorDto, MobileRideMapCoreOutcomeDto, MobileRideMapCoreSnapshotDto,
+    MobileRideMapLocationAcquisitionDto, MobileRideMapLocationEnvironmentDto,
     MobileRideMapRecordingTokenDto, MobileRideMapSnapshotLocationAcquisitionDto,
     RideDatabaseHandle, map_ride_database_error,
 };
@@ -114,6 +115,67 @@ pub struct MobileRideMapLocationCallback {
     callback: Mutex<Option<NativeLocationCallback>>,
 }
 
+/// Ordered Rust-owned location-demand controller for asynchronous native effects.
+#[derive(Debug, uniffi::Object)]
+pub struct MobileRideMapLocationDemandController {
+    core: Arc<MobileRideMapCore>,
+    state: Mutex<LocationDemandOrderState>,
+}
+
+#[derive(Debug, Default)]
+struct LocationDemandOrderState {
+    generation: u64,
+}
+
+/// Acquisition decision paired with the Rust generation that produced it.
+#[derive(Debug, uniffi::Object)]
+pub struct MobileRideMapLocationDemandReceipt {
+    controller: Arc<MobileRideMapLocationDemandController>,
+    generation: u64,
+    acquisition: MobileRideMapLocationAcquisitionDto,
+}
+
+#[uniffi::export]
+impl MobileRideMapLocationDemandController {
+    /// Orders environment observations and binds each result to its generation.
+    pub fn observe_environment(
+        self: &Arc<Self>,
+        environment: MobileRideMapLocationEnvironmentDto,
+    ) -> Result<Arc<MobileRideMapLocationDemandReceipt>, MobileRideMapCoreErrorDto> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.generation = state.generation.checked_add(1).ok_or_else(|| {
+            MobileRideMapCoreErrorDto::Storage("location demand generations exhausted".into())
+        })?;
+        let generation = state.generation;
+        let acquisition = self.core.observe_location_environment(environment);
+        Ok(Arc::new(MobileRideMapLocationDemandReceipt {
+            controller: Arc::clone(self),
+            generation,
+            acquisition,
+        }))
+    }
+}
+
+#[uniffi::export]
+impl MobileRideMapLocationDemandReceipt {
+    /// Returns this ordered decision for native application.
+    #[must_use]
+    pub fn acquisition(&self) -> MobileRideMapLocationAcquisitionDto {
+        self.acquisition
+    }
+
+    /// Rejects an asynchronous result after a newer environment observation was admitted.
+    #[must_use]
+    pub fn is_current(&self) -> bool {
+        self.controller
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .generation
+            == self.generation
+    }
+}
+
 #[uniffi::export]
 impl MobileRideMapLocationCallback {
     /// Returns the captured recording identity, resolved after a queued first autostart.
@@ -172,6 +234,16 @@ impl MobileRideMapLocationCallback {
 
 #[uniffi::export]
 impl MobileRideMapCore {
+    /// Creates a Rust-owned ordering lane for native location-demand effects.
+    pub fn new_location_demand_controller(
+        self: &Arc<Self>,
+    ) -> Arc<MobileRideMapLocationDemandController> {
+        Arc::new(MobileRideMapLocationDemandController {
+            core: Arc::clone(self),
+            state: Mutex::new(LocationDemandOrderState::default()),
+        })
+    }
+
     /// Transfers complete callback ownership into Rust before native dispatch.
     /// At the existing pending-location sample budget, the producer waits for prior callbacks;
     /// no sample is dropped. A callback larger than the budget owns the whole budget until it
@@ -322,9 +394,9 @@ mod tests {
     use super::*;
     use crate::{
         CoreMusicHistoryPolicy, MobileRideMapAdmissionPollDto, MobileRideMapCoreDecisionDto,
-        MobileRideMapLocationAuthorizationDto, MobileRideMapLocationEnvironmentDto,
-        MobileRideMapRestorationState, MobileStoredBmsVoltageSampleDto, Voltage,
-        open_ride_database,
+        MobileRideMapLocationAuthorizationDto, MobileRideMapLocationDemandDto,
+        MobileRideMapLocationEnvironmentDto, MobileRideMapRestorationState,
+        MobileStoredBmsVoltageSampleDto, Voltage, open_ride_database,
     };
     use std::{sync::mpsc, time::Duration};
     use uuid::Uuid;
@@ -573,6 +645,60 @@ mod tests {
         core.pause(2_000).unwrap();
         assert!(core.take_location_acquisition_change());
         assert!(!core.take_location_acquisition_change());
+    }
+
+    #[test]
+    fn delayed_location_callback_cannot_cross_stop_and_restart() {
+        let core = MobileRideMapCore::new();
+        let first = core.start_gps_only(1_000).unwrap();
+        let callback = core
+            .admit_location_callback(2_000, sample(1).wall_clock_unix_ms, vec![sample(1)])
+            .unwrap();
+        assert_eq!(callback.recording_token(), first.recording_token);
+
+        core.stop(3_000).unwrap();
+        core.save().unwrap();
+        let replacement = core.start_gps_only(4_000).unwrap();
+        assert_ne!(replacement.recording_token, first.recording_token);
+
+        assert!(callback.finish().unwrap().is_empty());
+        let current = core
+            .admit_location_callback(5_000, sample(4).wall_clock_unix_ms, vec![sample(4)])
+            .unwrap();
+        assert_eq!(current.recording_token(), replacement.recording_token);
+        assert_eq!(current.finish().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn location_demand_receipts_reject_stale_async_results() {
+        let core = MobileRideMapCore::new();
+        core.start_gps_only(1_000).unwrap();
+        let controller = core.new_location_demand_controller();
+        let record = controller
+            .observe_environment(MobileRideMapLocationEnvironmentDto {
+                authorization: MobileRideMapLocationAuthorizationDto::Always,
+                services_enabled: true,
+                temporarily_unavailable: false,
+            })
+            .unwrap();
+        let denied = controller
+            .observe_environment(MobileRideMapLocationEnvironmentDto {
+                authorization: MobileRideMapLocationAuthorizationDto::Denied,
+                services_enabled: true,
+                temporarily_unavailable: false,
+            })
+            .unwrap();
+
+        assert!(!record.is_current());
+        assert!(denied.is_current());
+        assert_eq!(
+            record.acquisition().demand,
+            MobileRideMapLocationDemandDto::Record
+        );
+        assert_eq!(
+            denied.acquisition().demand,
+            MobileRideMapLocationDemandDto::Idle
+        );
     }
 
     #[test]
