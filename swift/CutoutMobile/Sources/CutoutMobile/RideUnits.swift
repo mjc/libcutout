@@ -244,6 +244,10 @@ public enum RideUnits {
         return Double(display.scaled) / scale
     }
 
+    public static func textWithUnit(_ display: MobileRideQuantityDisplayDto) -> String {
+        display.text + " " + localizedUnit(display.unit)
+    }
+
     private static func localizedUnit(_ unit: MobileRideDisplayUnitDto) -> String {
         switch unit {
         case .milesPerHour:

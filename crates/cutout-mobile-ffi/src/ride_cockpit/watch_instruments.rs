@@ -14,6 +14,38 @@ use crate::{
 };
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct MobileWatchRideDto {
+    pub recording: bool,
+    pub duration: String,
+    pub distance: MobileRideQuantityDisplayDto,
+    pub average: Option<MobileRideQuantityDisplayDto>,
+}
+
+/// Only live recording statistics are authoritative. A route summary may be
+/// from an earlier projection and cannot be used to reconstruct a live ride.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_watch_ride(
+    state: crate::MobileRideLifecycleStateDto,
+    statistics: Option<crate::MobileRideMapLiveActivityStatisticsDto>,
+    average_mm_per_s: Option<u64>,
+    use_metric_units: bool,
+) -> Option<MobileWatchRideDto> {
+    let statistics = statistics.filter(|_| super::mobile_ride_is_open(state))?;
+    let display_value = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
+    Some(MobileWatchRideDto {
+        recording: state == crate::MobileRideLifecycleStateDto::Active,
+        duration: crate::ride_duration_text(statistics.duration_milliseconds),
+        distance: crate::ride_distance_display_for_units(
+            display_value(statistics.distance_millimetres),
+            use_metric_units,
+        ),
+        average: average_mm_per_s
+            .map(|speed| ride_speed_display_for_units(display_value(speed), use_metric_units)),
+    })
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct MobileWatchInstrumentInputDto {
     pub timing: MobileHorizonWristInputDto,
     pub flow: MobileHorizonPowerFlowInputDto,
@@ -227,5 +259,25 @@ mod tests {
         frame.voltage_fresh = true;
         frame.current_fresh = false;
         assert!(watch_power(pack, Some(0), &frame).is_none());
+    }
+
+    #[test]
+    fn wrist_ride_uses_only_open_recording_statistics() {
+        use crate::MobileRideLifecycleStateDto::{Active, Paused, Stopped};
+        let stats = Some(crate::MobileRideMapLiveActivityStatisticsDto {
+            duration_milliseconds: 60_000,
+            distance_millimetres: 1_000_000,
+        });
+        assert!(super::mobile_watch_ride(Active, None, None, true).is_none());
+        assert!(super::mobile_watch_ride(Stopped, stats, None, true).is_none());
+        let paused = super::mobile_watch_ride(Paused, stats, Some(10_000), true).unwrap();
+        assert!(!paused.recording);
+        assert_eq!(paused.duration, crate::ride_duration_text(60_000));
+        assert_eq!(paused.distance.text, "1.0");
+        assert_eq!(paused.average.unwrap().text, "36.0");
+        let active = super::mobile_watch_ride(Active, stats, None, false).unwrap();
+        assert!(active.recording);
+        assert_eq!(active.distance.text, "0.6");
+        assert!(active.average.is_none());
     }
 }

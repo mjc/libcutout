@@ -36,7 +36,6 @@ pub struct MobileWatchObservationDto {
     pub margin: Option<f64>,
     pub duration: Option<String>,
     pub distance: Option<String>,
-    pub parked: Option<bool>,
 }
 
 impl MobileWatchObservationDto {
@@ -128,7 +127,6 @@ mod tests {
             margin: None,
             duration: None,
             distance: None,
-            parked: None,
         }
     }
 
@@ -158,7 +156,7 @@ mod tests {
     #[test]
     fn a_single_fresh_field_is_enough_but_a_unit_or_parked_flag_is_not() {
         let mut frame = live();
-        frame.parked = Some(true);
+        frame.lifecycle.operating_state = Some("parked".into());
         assert!(!frame.has_reading());
         frame.current = Some("0 A".into());
         assert!(frame.has_reading());

@@ -142,7 +142,7 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertEqual(frame.complication, baseline)
         let changes: [(inout WatchSnapshot) -> Void] = [
             { $0.duration = "00:12" }, { $0.voltage = "94.8 V" }, { $0.current = "8 A" },
-            { $0.power = "872 W" }, { $0.watts = 872 }, { $0.isParkedState = true },
+            { $0.power = "872 W" }, { $0.watts = 872 },
         ]
         for change in changes {
             let previous = frame.complication
@@ -155,6 +155,10 @@ final class WatchSnapshotTests: XCTestCase {
             let decoded = try JSONDecoder().decode(WatchSnapshot.self, from: JSONEncoder().encode(frame))
             XCTAssertEqual(decoded.complication, plan)
         }
+        frame.operatingState = .parked
+        frame.prepareComplications(using: delivery)
+        XCTAssertTrue(frame.isParked)
+        XCTAssertNotEqual(frame.complication?.lifecycleID, baseline.lifecycleID)
         frame.state = .disconnected
         frame.prepareComplications(using: delivery)
         XCTAssertNotEqual(frame.complication?.lifecycleID, baseline.lifecycleID)
@@ -197,6 +201,13 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertEqual(frame.duration, RideUnits.durationText(milliseconds: 60000))
         XCTAssertNotNil(frame.distance)
         XCTAssertNil(frame.average)
+
+        let summaryOnly = MobileRideMapSnapshotDto(
+            rideID: "other", state: .active, summary: ride.summary, segmentCount: 1, associatedVehicle: "board")
+        frame.setRide(summaryOnly)
+        XCTAssertFalse(frame.recording)
+        XCTAssertNil(frame.duration)
+        XCTAssertNil(frame.distance)
     }
 
     func testHorizonRideModeSelectsBalanceForEucAndOnewheelAndDriveForBoards() {
@@ -440,7 +451,7 @@ final class WatchSnapshotTests: XCTestCase {
         )
         XCTAssertEqual(frame.state, .delayed)
         XCTAssertNil(frame.operatingState)
-        XCTAssertNil(frame.isParkedState)
+        XCTAssertFalse(frame.isParked)
         XCTAssertNil(frame.isMovingState)
         XCTAssertNil(frame.speed)
         XCTAssertNil(frame.speedText)

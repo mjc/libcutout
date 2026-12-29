@@ -18,7 +18,7 @@ extension WatchSnapshot {
                 lifecycle: .init(state: frameState, recording: recording, operatingState: operatingState?.rawValue),
                 rideMode: rideMode.rawValue, unit: unit, speed: speed, battery: battery.map { UInt8(clamping: $0) },
                 voltage: voltage, current: current, power: power, watts: watts, margin: margin,
-                duration: duration, distance: distance, parked: isParkedState))
+                duration: duration, distance: distance))
         complication = ComplicationPlan(
             lifecycleID: plan.lifecycleId, observationID: plan.observationId,
             publishReadings: plan.publishReadings, reloadInterval: plan.reloadIntervalSeconds,
@@ -34,28 +34,15 @@ extension WatchSnapshot {
     }
 
     mutating func setRide(_ ride: MobileRideMapSnapshotDto, useMetricUnits: Bool = false) {
-        let stats = ride.liveActivityStatistics
-        let summary = ride.summary
-        recording = ride.state == .active
-        duration = RideUnits.durationText(milliseconds: stats?.durationMilliseconds ?? summary.durationMilliseconds)
-        let distanceUnit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
-        let summaryDistanceMillimetres: Int64? =
-            if summary.pointCount > 0, summary.distanceMeters.isFinite {
-                Int64(max(0, summary.distanceMeters * 1000).rounded())
-            } else {
-                nil
-            }
-        let liveDistanceMillimetres = stats.map { Int64(clamping: $0.distanceMillimetres) }
-        if let distanceMillimetres = liveDistanceMillimetres ?? summaryDistanceMillimetres {
-            distance =
-                RideUnits.distanceText(millimeters: distanceMillimetres, useMetricUnits: useMetricUnits)
-                + " " + distanceUnit
-        }
-        let speedUnit = RideUnits.speedUnit(useMetricUnits: useMetricUnits)
-        average = summary.averageSpeedMillimetresPerSecond.map {
-            RideUnits.speedText(millimetersPerSecond: Int64(clamping: $0), useMetricUnits: useMetricUnits)
-                + " " + speedUnit
-        }
+        let projection = mobileWatchRide(
+            state: ride.state,
+            statistics: ride.liveActivityStatistics,
+            averageMmPerS: ride.summary.averageSpeedMillimetresPerSecond,
+            useMetricUnits: useMetricUnits)
+        recording = projection?.recording ?? false
+        duration = projection?.duration
+        distance = projection.map { RideUnits.textWithUnit($0.distance) }
+        average = projection?.average.map(RideUnits.textWithUnit)
     }
 
     mutating func setTelemetry(
@@ -72,7 +59,6 @@ extension WatchSnapshot {
         connection: ConnectionSnapshot? = nil
     ) {
         operatingState = nil
-        isParkedState = nil
         isMovingState = nil
         speed = nil
         speedText = nil
@@ -171,7 +157,6 @@ extension WatchSnapshot {
             case .standing: .standing
             case .unknown: .unknown
             }
-        isParkedState = instruments.operatingState == .parked
         isMovingState = instruments.trailFlowing
         unit = RideUnits.speedUnit(useMetricUnits: useMetricUnits)
         if wristFrame.motorTemperatureFresh {
@@ -256,7 +241,6 @@ extension WatchSnapshot {
                 rideMode: frame.rideMode.rawValue,
                 operatingState: frame.operatingState?.rawValue,
                 recording: frame.recording,
-                isParked: frame.isParked,
                 isBalancing: frame.isBalancing,
                 warningTitle: frame.warningTitle,
                 warningCritical: frame.warningCritical,

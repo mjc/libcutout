@@ -55,7 +55,6 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var operatingState: OperatingState?
     var footpad: Footpad?
     var isBalancing = false
-    var isParkedState: Bool?
     var isMovingState: Bool?
     var speed: Double?
     var speedText: String?
@@ -119,7 +118,6 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         operatingState: OperatingState? = nil,
         footpad: Footpad? = nil,
         isBalancing: Bool = false,
-        isParkedState: Bool? = nil,
         isMovingState: Bool? = nil,
         speed: Double? = nil,
         speedText: String? = nil,
@@ -157,7 +155,6 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         self.operatingState = operatingState
         self.footpad = footpad
         self.isBalancing = isBalancing
-        self.isParkedState = isParkedState
         self.isMovingState = isMovingState
         self.speed = speed
         self.speedText = speedText
@@ -223,7 +220,6 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         alarmLimitText = try c.decodeIfPresent(String.self, forKey: .alarmLimitText)
         alarmsEnabled = try c.decodeIfPresent(Bool.self, forKey: .alarmsEnabled) ?? false
         authorized = try c.decodeIfPresent(Bool.self, forKey: .authorized) ?? false
-        isParkedState = try c.decodeIfPresent(Bool.self, forKey: .isParkedState)
         isMovingState = try c.decodeIfPresent(Bool.self, forKey: .isMovingState)
         warningTitle = try c.decodeIfPresent(String.self, forKey: .warningTitle)
         warningCritical = try c.decodeIfPresent(Bool.self, forKey: .warningCritical) ?? false
@@ -234,7 +230,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     }
 
     var isParked: Bool {
-        isParkedState == true
+        operatingState == .parked
     }
 
     var hasPadSurface: Bool {
