@@ -166,9 +166,137 @@ impl MobileCaptureLabels {
     }
 }
 
+/// Rust-owned active label projection, last changed label, and annotation error state.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct ActiveCaptureLabels {
+    active: Vec<MobileCaptureLabelDto>,
+    last_label: Option<MobileCaptureLabelDto>,
+    error: Option<MobileCaptureAnnotationError>,
+}
+
+impl ActiveCaptureLabels {
+    pub(crate) fn can_apply(&self, action: MobileCaptureLabelActionDto) -> bool {
+        match action {
+            MobileCaptureLabelActionDto::Start { label } => !self.active.contains(&label),
+            MobileCaptureLabelActionDto::Stop { label } => self.active.contains(&label),
+        }
+    }
+
+    pub(crate) fn apply_success(
+        &mut self,
+        action: MobileCaptureLabelActionDto,
+        returned_labels: Vec<MobileCaptureLabelDto>,
+    ) -> MobileCaptureLabelDto {
+        let changed = match action {
+            MobileCaptureLabelActionDto::Start { label }
+            | MobileCaptureLabelActionDto::Stop { label } => label,
+        };
+        let mut deduped = Vec::with_capacity(returned_labels.len());
+        for entry in returned_labels {
+            if !deduped.contains(&entry) {
+                deduped.push(entry);
+            }
+        }
+        self.active = deduped;
+        self.last_label = Some(changed);
+        self.error = None;
+        changed
+    }
+
+    pub(crate) fn apply_failure(&mut self, error: MobileCaptureAnnotationError) {
+        self.error = Some(error);
+    }
+
+    pub(crate) fn dismiss_error(&mut self) {
+        self.error = None;
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.active.clear();
+        self.error = None;
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.active.clear();
+        self.last_label = None;
+        self.error = None;
+    }
+
+    pub(crate) fn active(&self) -> &[MobileCaptureLabelDto] {
+        &self.active
+    }
+
+    pub(crate) fn last_label(&self) -> Option<MobileCaptureLabelDto> {
+        self.last_label
+    }
+
+    pub(crate) fn error(&self) -> Option<MobileCaptureAnnotationError> {
+        self.error
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_capture_labels_deduplicate_and_preserve_error_rules() {
+        let mut state = ActiveCaptureLabels::default();
+        assert!(state.can_apply(MobileCaptureLabelActionDto::Start {
+            label: MobileCaptureLabelDto::LowBeamOn
+        }));
+        assert!(!state.can_apply(MobileCaptureLabelActionDto::Stop {
+            label: MobileCaptureLabelDto::LowBeamOn
+        }));
+
+        let started = state.apply_success(
+            MobileCaptureLabelActionDto::Start {
+                label: MobileCaptureLabelDto::LowBeamOn,
+            },
+            vec![
+                MobileCaptureLabelDto::LowBeamOn,
+                MobileCaptureLabelDto::LowBeamOn,
+            ],
+        );
+        assert_eq!(started, MobileCaptureLabelDto::LowBeamOn);
+        assert_eq!(state.active(), &[MobileCaptureLabelDto::LowBeamOn]);
+        assert_eq!(state.last_label(), Some(MobileCaptureLabelDto::LowBeamOn));
+        assert_eq!(state.error(), None);
+        assert!(!state.can_apply(MobileCaptureLabelActionDto::Start {
+            label: MobileCaptureLabelDto::LowBeamOn
+        }));
+        assert!(state.can_apply(MobileCaptureLabelActionDto::Stop {
+            label: MobileCaptureLabelDto::LowBeamOn
+        }));
+
+        state.apply_failure(MobileCaptureAnnotationError::CapacityReached);
+        assert_eq!(state.active(), &[MobileCaptureLabelDto::LowBeamOn]);
+        assert_eq!(
+            state.error(),
+            Some(MobileCaptureAnnotationError::CapacityReached)
+        );
+
+        state.apply_success(
+            MobileCaptureLabelActionDto::Stop {
+                label: MobileCaptureLabelDto::LowBeamOn,
+            },
+            Vec::new(),
+        );
+        assert_eq!(state.active(), []);
+        assert_eq!(state.last_label(), Some(MobileCaptureLabelDto::LowBeamOn));
+        assert_eq!(state.error(), None);
+
+        state.apply_failure(MobileCaptureAnnotationError::AdmissionLost {
+            dropped_messages: 2,
+        });
+        state.clear();
+        assert_eq!(state.active(), []);
+        assert_eq!(state.error(), None);
+        assert_eq!(state.last_label(), Some(MobileCaptureLabelDto::LowBeamOn));
+
+        state.reset();
+        assert_eq!(state.last_label(), None);
+    }
 
     #[test]
     fn capture_label_closure_returns_every_stop_through_ffi() {

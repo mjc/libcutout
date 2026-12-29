@@ -40,14 +40,30 @@ struct CaptureDeviceIdentity: Equatable {
         title = row.title
         advertisedName = row.advertisedName
     }
+
+    init(dto: MobileCaptureDeviceIdentityDto) {
+        platformIdentifier = dto.platformIdentifier
+        title = dto.title
+        advertisedName = dto.advertisedName
+    }
+
+    var dto: MobileCaptureDeviceIdentityDto {
+        MobileCaptureDeviceIdentityDto(
+            platformIdentifier: platformIdentifier,
+            title: title,
+            advertisedName: advertisedName
+        )
+    }
 }
 
-/// App-retained presentation. Only the session's typed writer events establish
-/// recording and terminal outcomes; view navigation has no lifecycle effect.
+/// App-retained presentation. Rust owns capture lifecycle, live metadata, active label
+/// projection, and completed-artifact ordering; Swift holds only framework handles and
+/// transient screen-only state.
 @MainActor
 @Observable
 final class CaptureFeatureModel {
     @ObservationIgnored let sessionState: CutoutSessionStateHandle
+    @ObservationIgnored private let owner: MobileCaptureFeatureOwner
     @ObservationIgnored private let flushOperation: @MainActor () async -> Bool
     @ObservationIgnored private let finishOperation: @MainActor () async -> Bool
     @ObservationIgnored private let changeCaptureLabel:
@@ -84,6 +100,7 @@ final class CaptureFeatureModel {
             [MobileCaptureResearchReadbackDto] = { _, _ in [] }
     ) {
         self.sessionState = sessionState
+        owner = MobileCaptureFeatureOwner(sessionState: sessionState)
         flushOperation = flush
         finishOperation = finish
         self.changeCaptureLabel = changeCaptureLabel
@@ -97,40 +114,115 @@ final class CaptureFeatureModel {
         return sessionState.captureLifecycleSnapshot()
     }
 
+    private var projection: MobileCaptureFeatureSnapshotDto {
+        access(keyPath: \.projection)
+        return owner.snapshot()
+    }
+
     private func invalidateLifecycle() {
         withMutation(keyPath: \.lifecycle) {}
     }
 
-    private var recordingStatus: CaptureStatus?
-    private var presentedGeneration: CaptureGeneration?
-    private(set) var progress: CaptureProgress?
-    private(set) var activeLabels = Set<CaptureQuickLabel>()
-    private(set) var annotationError: MobileCaptureAnnotationError?
-    private(set) var deviceKind: String?
-    private(set) var device: CaptureDeviceIdentity?
-    private(set) var fileName: String?
-    private(set) var notificationCount = 0
-    private(set) var label: String?
-    private(set) var completed: [CaptureArtifact] = []
+    private func invalidateProjection() {
+        withMutation(keyPath: \.projection) {}
+    }
 
     private static func latestGeneration(in snapshot: MobileCaptureLifecycleSnapshotDto) -> CaptureGeneration? {
         snapshot.attempt.map { CaptureGeneration(rawValue: $0.generation.value) }
     }
 
-    private func status(in snapshot: MobileCaptureLifecycleSnapshotDto) -> CaptureStatus? {
-        let latest = Self.latestGeneration(in: snapshot)
-        // A rejected startup belongs to the setup error, not to the previous artifact.
-        if snapshot.attempt?.stage == .failed, latest != presentedGeneration,
-            let recordingStatus
-        {
-            return recordingStatus
-        }
-        switch snapshot.attempt?.stage {
-        case .failed, .saveFailed: return .failed
-        case .saved: return fileName.map { .saved(fileName: $0) } ?? .stored
-        case .starting, .recording, .saving, .finalizing, nil: return recordingStatus
+    private static func labelTitle(for dto: MobileCaptureLabelDto) -> String {
+        CaptureQuickLabel.allCases.first { $0.domainLabel == dto }?.title ?? captureLabelSlug(label: dto)
+    }
+
+    private static func captureStatus(from dto: MobileCaptureRecordingStatusDto) -> CaptureStatus {
+        switch dto {
+        case .recordingLocally(let fileName):
+            .recordingLocally(fileName: fileName)
+        case .recording(let label, let notificationCount, let fileName):
+            .recording(
+                label: label.map(labelTitle(for:)),
+                notificationCount: Int(clamping: notificationCount),
+                fileName: fileName
+            )
+        case .labelStarted(let label, let notificationCount, let fileName):
+            .labelStarted(
+                label: labelTitle(for: label),
+                notificationCount: Int(clamping: notificationCount),
+                fileName: fileName
+            )
+        case .labelStopped(let label, let notificationCount, let fileName):
+            .labelStopped(
+                label: labelTitle(for: label),
+                notificationCount: Int(clamping: notificationCount),
+                fileName: fileName
+            )
+        case .saved(let fileName):
+            .saved(fileName: fileName)
+        case .stored:
+            .stored
+        case .failed:
+            .failed
         }
     }
+
+    private static func captureProgress(from dto: MobileCaptureProgressDto) -> CaptureProgress {
+        CaptureProgress(
+            elapsedMilliseconds: dto.elapsedMilliseconds,
+            notificationCount: dto.notificationCount,
+            fileSizeBytes: dto.fileSizeBytes,
+            queuedMessageCount: dto.queuedMessageCount,
+            writerError: dto.writerError,
+            writerFailed: dto.writerFailed,
+            droppedMessageCount: dto.droppedMessageCount
+        )
+    }
+
+    private static func progressDTO(from progress: CaptureProgress) -> MobileCaptureProgressDto {
+        MobileCaptureProgressDto(
+            elapsedMilliseconds: progress.elapsedMilliseconds,
+            notificationCount: progress.notificationCount,
+            fileSizeBytes: progress.fileSizeBytes,
+            queuedMessageCount: progress.queuedMessageCount,
+            writerError: progress.writerError,
+            writerFailed: progress.writerFailed,
+            droppedMessageCount: progress.droppedMessageCount
+        )
+    }
+
+    private static func captureArtifact(from dto: MobileCaptureCompletedArtifactDto) -> CaptureArtifact {
+        let outcome: CaptureArtifact.Outcome =
+            switch dto.outcome {
+            case .saved: .saved
+            case .storedWithoutExport: .storedWithoutExport
+            case .incomplete(let droppedMessages): .incomplete(droppedMessages: droppedMessages)
+            case .integrityUnknown: .integrityUnknown
+            case .failed: .failed
+            }
+        return CaptureArtifact(
+            id: CaptureGeneration(rawValue: dto.generation.value),
+            fileURL: dto.filePath.map { URL(fileURLWithPath: $0) },
+            startedAt: Date(timeIntervalSince1970: Double(dto.startedAtUnixMs) / 1_000),
+            device: dto.device.map(CaptureDeviceIdentity.init(dto:)),
+            isUserInitiated: dto.isUserInitiated,
+            progress: dto.progress.map(captureProgress(from:)),
+            outcome: outcome,
+            submissionSource: dto.submissionSource
+        )
+    }
+
+    var progress: CaptureProgress? { projection.progress.map(Self.captureProgress(from:)) }
+    var activeLabels: Set<CaptureQuickLabel> {
+        let labels = projection.activeLabels
+        return Set(CaptureQuickLabel.allCases.filter { labels.contains($0.domainLabel) })
+    }
+    var annotationError: MobileCaptureAnnotationError? { projection.annotationError }
+    var deviceKind: String? { projection.deviceKind }
+    var device: CaptureDeviceIdentity? { projection.device.map(CaptureDeviceIdentity.init(dto:)) }
+    var fileName: String? { projection.fileName }
+    var notificationCount: Int { Int(clamping: projection.notificationCount) }
+    var label: String? { projection.label.map(Self.labelTitle(for:)) }
+    var completed: [CaptureArtifact] { projection.completed.map(Self.captureArtifact(from:)) }
 
     var latestGeneration: CaptureGeneration? { Self.latestGeneration(in: lifecycle) }
     var activeGeneration: CaptureGeneration? {
@@ -144,75 +236,40 @@ final class CaptureFeatureModel {
     var isUserInitiated: Bool { lifecycle.attempt?.origin == .manual }
     var status: CaptureStatus? {
         access(keyPath: \.status)
-        return status(in: sessionState.captureLifecycleSnapshot())
+        return owner.snapshot().status.map(Self.captureStatus(from:))
     }
 
     var recordingSummary: String {
-        let snapshot = lifecycle
-        if status(in: snapshot) == .failed { return localizedAppText("captures.save_failed") }
-        if snapshot.isFinishing { return localizedAppText("captures.saving") }
-        return localizedAppText(notificationCount > 0 ? "captures.receiving" : "captures.waiting")
+        switch projection.recordingSummary {
+        case .saveFailed: localizedAppText("captures.save_failed")
+        case .saving: localizedAppText("captures.saving")
+        case .receiving: localizedAppText("captures.receiving")
+        case .waiting: localizedAppText("captures.waiting")
+        }
     }
 
-    var canAnnotate: Bool {
-        let snapshot = lifecycle
-        return snapshot.activeGeneration != nil && !snapshot.isFinishing
-    }
-
-    private struct StartContext {
-        let device: CaptureDeviceIdentity?
-        let description: String?
-        var isUserInitiated = false
-    }
-    @ObservationIgnored private var pendingStart: StartContext?
-    @ObservationIgnored private var acceptedStarts: [CaptureGeneration: StartContext] = [:]
+    var canAnnotate: Bool { projection.canAnnotate }
 
     /// Stages presentation metadata only. The session's Rust owner admits the operation.
     func requestStart(device: CaptureDeviceIdentity?, description: String?, operation: () -> Bool) -> Bool {
-        let previousGeneration = sessionState.captureLifecycleSnapshot().attempt?.generation.value
-        pendingStart = StartContext(device: device, description: description)
+        let previousGeneration = owner.stagePendingStart(device: device?.dto, description: description)
         let accepted = operation()
-        if accepted, var context = pendingStart,
-            let attempt = sessionState.captureLifecycleSnapshot().attempt,
-            attempt.generation.value != previousGeneration
-        {
-            context.isUserInitiated = attempt.origin == .manual
-            acceptedStarts[CaptureGeneration(rawValue: attempt.generation.value)] = context
-        }
-        pendingStart = nil
+        owner.finishPendingStart(accepted: accepted, previousGeneration: previousGeneration)
         invalidateLifecycle()
+        invalidateProjection()
         return accepted
     }
 
-    @ObservationIgnored private var recordings: [CaptureGeneration: Recording] = [:]
-
-    private struct Recording {
-        let requestedFileURL: URL
-        let startedAt: Date
-        var device: CaptureDeviceIdentity?
-        let isUserInitiated: Bool
-        var progress: CaptureProgress?
-    }
-
     func updateDevice(_ row: DevicePickerRow) {
-        guard device?.platformIdentifier == row.id else { return }
-        device = CaptureDeviceIdentity(row: row)
-        if let generation = activeGeneration { recordings[generation]?.device = device }
+        if owner.updateDevice(device: CaptureDeviceIdentity(row: row).dto) {
+            invalidateProjection()
+        }
     }
 
-    private func resetRecordingPresentation() {
-        recordingStatus = nil
-        progress = nil
-        annotationError = nil
-        activeLabels.removeAll()
+    private func resetResearchDraftState() {
         settingsObservations.removeAll()
         researchDraft.reset()
         settingsError = nil
-        fileName = nil
-        notificationCount = 0
-        label = nil
-        deviceKind = nil
-        device = nil
     }
 
     func refreshSettingsObservations() {
@@ -246,33 +303,28 @@ final class CaptureFeatureModel {
     }
 
     func startLabel(_ next: CaptureQuickLabel) {
-        guard !activeLabels.contains(next), changeLabel(.start(label: next.domainLabel)) else { return }
-        label = next.title
-        recordingStatus = .labelStarted(label: next.title, notificationCount: notificationCount, fileName: fileName)
+        changeLabel(.start(label: next.domainLabel))
     }
 
     func stopLabel(_ previous: CaptureQuickLabel) {
-        guard activeLabels.contains(previous), changeLabel(.stop(label: previous.domainLabel)) else { return }
-        label = previous.title
-        recordingStatus = .labelStopped(label: previous.title, notificationCount: notificationCount, fileName: fileName)
+        changeLabel(.stop(label: previous.domainLabel))
     }
 
-    private func changeLabel(_ action: MobileCaptureLabelActionDto) -> Bool {
-        let snapshot = lifecycle
-        guard let generation = snapshot.activeGeneration.map({ CaptureGeneration(rawValue: $0.value) }),
-            !snapshot.isFinishing
-        else {
-            return false
-        }
+    private func changeLabel(_ action: MobileCaptureLabelActionDto) {
+        guard let generation = owner.admitLabelAction(action: action) else { return }
         do {
-            let active = try changeCaptureLabel(generation, action)
-            activeLabels = Set(CaptureQuickLabel.allCases.filter { active.contains($0.domainLabel) })
-            annotationError = nil
-            return true
+            let active = try changeCaptureLabel(CaptureGeneration(rawValue: generation.value), action)
+            _ = owner.recordLabelChangeSucceeded(
+                generation: generation,
+                action: action,
+                activeLabels: active
+            )
         } catch {
-            annotationError = error as? MobileCaptureAnnotationError ?? .WriterFailed
-            return false
+            let annotationError = error as? MobileCaptureAnnotationError ?? .WriterFailed
+            _ = owner.recordLabelChangeFailed(generation: generation, error: annotationError)
         }
+        invalidateProjection()
+        withMutation(keyPath: \.status) {}
     }
 
     var annotationErrorText: String? {
@@ -285,18 +337,21 @@ final class CaptureFeatureModel {
     }
 
     func dismissAnnotationError() {
-        annotationError = nil
+        owner.dismissAnnotationError()
+        invalidateProjection()
     }
 
     func clearLabels() {
         // The writer closes persisted intervals at finalization. This resets only the projection.
-        activeLabels.removeAll()
-        annotationError = nil
+        owner.clearLabels()
+        invalidateProjection()
     }
 
     func flush() async -> Bool {
         let flushed = await flushOperation()
         invalidateLifecycle()
+        invalidateProjection()
+        withMutation(keyPath: \.status) {}
         return flushed
     }
 
@@ -314,6 +369,8 @@ final class CaptureFeatureModel {
         let succeeded = await task.value
         let latest = sessionState.captureLifecycleSnapshot()
         invalidateLifecycle()
+        invalidateProjection()
+        withMutation(keyPath: \.status) {}
 
         guard inFlightFinish?.generation == generation else { return false }
         inFlightFinish = nil
@@ -325,108 +382,43 @@ final class CaptureFeatureModel {
         case .lifecycle:
             // Progress changes writer counters without changing the recording summary.
             invalidateLifecycle()
+            invalidateProjection()
             if sessionState.captureLifecycleSnapshot().attempt?.stage != .recording {
                 withMutation(keyPath: \.status) {}
             }
         case .started(let generation, let fileURL):
-            let snapshot = lifecycle
-            let context = acceptedStarts.removeValue(forKey: generation)
-            let isCurrent = generation == snapshot.activeGeneration.map({ CaptureGeneration(rawValue: $0.value) })
-            guard isCurrent || context != nil else { return }
-            let resolvedContext = isCurrent ? (context ?? pendingStart) : context
-            let startedAsManual =
-                isCurrent ? (snapshot.attempt?.origin == .manual) : (resolvedContext?.isUserInitiated ?? false)
-            recordings[generation] = Recording(
-                requestedFileURL: fileURL, startedAt: .now, device: resolvedContext?.device,
-                isUserInitiated: startedAsManual
-            )
-            guard isCurrent else { return }
-            resetRecordingPresentation()
-            presentedGeneration = generation
-            device = resolvedContext?.device
-            deviceKind = resolvedContext?.description
-            pendingStart = nil
-            fileName = fileURL.lastPathComponent
-            notificationCount = 0
-            progress = nil
-            label = nil
-            clearLabels()
-            recordingStatus = .recordingLocally(fileName: fileURL.lastPathComponent)
+            let becameCurrent = owner.applyStarted(generation: generation.dto, filePath: fileURL.path)
+            if becameCurrent {
+                resetResearchDraftState()
+            }
+            invalidateProjection()
+            withMutation(keyPath: \.status) {}
         case .notificationRecorded(let generation):
-            guard generation == activeGeneration else { return }
-            notificationCount += 1
-            updateRecordingStatus()
+            if owner.applyNotificationRecorded(generation: generation.dto) {
+                invalidateProjection()
+                withMutation(keyPath: \.status) {}
+            }
         case .progress(let generation, let progress):
-            guard generation == activeGeneration else { return }
-            self.progress = progress
-            recordings[generation]?.progress = progress
-            recordings[generation]?.device = device
-            notificationCount = Int(clamping: progress.notificationCount)
-            updateRecordingStatus()
+            if owner.applyProgress(generation: generation.dto, progress: Self.progressDTO(from: progress)) {
+                invalidateProjection()
+                withMutation(keyPath: \.status) {}
+            }
         case .finished(let generation, let fileURL, let artifactId):
-            complete(
-                generation, outcome: .saved, fileURL: fileURL,
-                submissionSource: artifactId.map { .recordedArtifact(id: $0) }
-            )
+            if owner.applyFinished(generation: generation.dto, filePath: fileURL.path, artifactId: artifactId) {
+                invalidateProjection()
+                withMutation(keyPath: \.status) {}
+            }
         case .databaseFinished(let generation, let outcome):
-            guard case .databaseFinished(let liveCaptureId, let integrity, let jsonlExport, _) = outcome else { return }
-            let artifact: MobileSavedCaptureArtifactDto?
-            switch jsonlExport {
-            case .available(let saved): artifact = saved
-            case .notAttempted, .failed: artifact = nil
+            if owner.applyDatabaseFinished(generation: generation.dto, outcome: outcome) {
+                invalidateProjection()
+                withMutation(keyPath: \.status) {}
             }
-            let captureOutcome: CaptureArtifact.Outcome
-            switch integrity {
-            case .complete:
-                captureOutcome = artifact == nil ? .storedWithoutExport : .saved
-            case .incomplete(let droppedMessages):
-                captureOutcome = .incomplete(droppedMessages: droppedMessages)
-            case .unknown:
-                captureOutcome = .integrityUnknown
-            }
-            complete(
-                generation,
-                outcome: captureOutcome,
-                fileURL: artifact.map { URL(fileURLWithPath: $0.path) },
-                submissionSource: .liveCapture(id: liveCaptureId)
-            )
         case .failed(let generation):
-            complete(generation, outcome: .failed, fileURL: nil, preserveRequestedFile: true)
+            if owner.applyFailed(generation: generation.dto) {
+                invalidateProjection()
+                withMutation(keyPath: \.status) {}
+            }
         }
-    }
-
-    private func updateRecordingStatus() {
-        let next = CaptureStatus.recording(label: label, notificationCount: notificationCount, fileName: fileName)
-        if recordingStatus != next { recordingStatus = next }
-    }
-
-    private func complete(
-        _ generation: CaptureGeneration,
-        outcome: CaptureArtifact.Outcome,
-        fileURL: URL?,
-        submissionSource: MobileCaptureSubmissionSourceDto? = nil,
-        preserveRequestedFile: Bool = false
-    ) {
-        acceptedStarts.removeValue(forKey: generation)
-        if let recording = recordings.removeValue(forKey: generation) {
-            completed.insert(
-                CaptureArtifact(
-                    id: generation,
-                    fileURL: fileURL ?? (preserveRequestedFile ? recording.requestedFileURL : nil),
-                    startedAt: recording.startedAt,
-                    device: recording.device, isUserInitiated: recording.isUserInitiated,
-                    progress: recording.progress, outcome: outcome, submissionSource: submissionSource
-                ), at: 0)
-        }
-        guard generation == presentedGeneration, generation == latestGeneration else { return }
-        if outcome == .failed {
-            recordingStatus = .failed
-        } else {
-            fileName = fileURL?.lastPathComponent
-            recordingStatus = fileURL.map { .saved(fileName: $0.lastPathComponent) } ?? .stored
-        }
-        // Finish admission stays closed until an accepted new recording starts.
-        clearLabels()
     }
 }
 

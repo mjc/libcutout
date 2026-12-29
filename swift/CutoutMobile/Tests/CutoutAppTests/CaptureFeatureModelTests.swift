@@ -991,6 +991,32 @@ final class CaptureFeatureModelTests: XCTestCase {
         capture.deliverCaptureEvent(.finished(fileURL: url))
         XCTAssertEqual(capture.completed.count, 1)
     }
+
+    func testLateLabelCallbackFromRetiredGenerationIsRejectedByRustOwner() {
+        let sessionState = CutoutSessionStateHandle()
+        let first = CaptureGeneration(rawValue: 1)
+        let second = CaptureGeneration(rawValue: 2)
+        var retiredDuringCallback = false
+        let capture = CaptureFeatureModel(
+            sessionState: sessionState,
+            changeCaptureLabel: { generation, _ in
+                if generation == first, !retiredDuringCallback {
+                    retiredDuringCallback = true
+                    _ = sessionState.retireCaptureWriter(generation: first.dto)
+                    let next = sessionState.beginCapture(origin: .manual)!
+                    _ = sessionState.captureWriterStarted(generation: next)
+                }
+                return [.ride]
+            }
+        )
+        capture.deliverCaptureEvent(
+            .started(generation: first, fileURL: URL(fileURLWithPath: "/tmp/first.jsonl")), origin: .manual)
+        capture.startLabel(.ride)
+        XCTAssertTrue(retiredDuringCallback)
+        XCTAssertEqual(capture.activeGeneration, second)
+        XCTAssertTrue(capture.activeLabels.isEmpty)
+        XCTAssertNil(capture.annotationError)
+    }
 }
 
 private actor CaptureExportGate {
