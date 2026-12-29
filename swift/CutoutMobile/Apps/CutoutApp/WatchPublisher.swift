@@ -83,19 +83,49 @@ extension WatchSnapshot {
             state = .connecting
             return
         }
-        func fresh(_ timestamp: MonotonicMilliseconds?) -> Bool {
-            RideDisplayPolicy.telemetryIsFresh(observedAt: timestamp ?? observed, now: now)
+        let batteryReported = t.batteryLevelReported.map {
+            MobileHorizonBatteryReadingDto(percent: $0.value, observedAtMs: t.batteryLevelReportedObservedAt?.rawValue)
         }
-        guard fresh(observed) else {
+        let batteryEstimated = t.batteryLevelEstimated.map {
+            MobileHorizonBatteryReadingDto(percent: $0.value, observedAtMs: t.batteryLevelEstimatedObservedAt?.rawValue)
+        }
+        let powerObservedAt: MonotonicMilliseconds?
+        switch t.powerPresentation {
+        case .calculatedPackCurrent:
+            powerObservedAt = nil
+        case .calculated, .estimated, .reported:
+            powerObservedAt = t.powerObservedAt
+        case .unavailable:
+            powerObservedAt = nil
+        }
+        let wristFrame = mobileResolveHorizonWristFrame(
+            input: MobileHorizonWristInputDto(
+                displayIsLive: true,
+                connection: nil,
+                speedMmPerS: t.speed?.value,
+                speedAtMs: t.speedObservedAt?.rawValue,
+                pwmPermille: t.pwm?.permille,
+                pwmAtMs: t.pwmObservedAt?.rawValue,
+                tripDistanceMm: nil,
+                reported: batteryReported,
+                estimated: batteryEstimated,
+                sampleAtMs: observed.rawValue,
+                voltageAtMs: t.voltage == nil ? nil : t.voltageObservedAt?.rawValue,
+                currentAtMs: t.batteryCurrent == nil ? nil : t.batteryCurrentObservedAt?.rawValue,
+                powerAtMs: powerObservedAt?.rawValue,
+                motorTemperatureAtMs: t.motorTemperature == nil ? nil : t.motorTemperatureObservedAt?.rawValue,
+                controllerTemperatureAtMs: t.controllerTemperature == nil
+                    ? nil : t.controllerTemperatureObservedAt?.rawValue,
+                footpadContactAtMs: t.footpad?.contactState == nil ? nil : t.footpadContactObservedAt?.rawValue,
+                footpadAdc1AtMs: t.footpad?.adc1Milliunits == nil ? nil : t.footpadAdc1ObservedAt?.rawValue,
+                footpadAdc2AtMs: t.footpad?.adc2Milliunits == nil ? nil : t.footpadAdc2ObservedAt?.rawValue,
+                nowMs: now.rawValue,
+                nowEpochMs: Int64(sent.timeIntervalSince1970 * 1_000)
+            )
+        )
+        guard wristFrame.sampleFresh else {
             state = .delayed
             return
-        }
-        // Republishing a cached sample must never restart its freshness window.
-        var oldest = observed.rawValue
-        func include(_ stamp: MonotonicMilliseconds?) -> Bool {
-            guard fresh(stamp) else { return false }
-            oldest = min(oldest, stamp?.rawValue ?? observed.rawValue)
-            return true
         }
         let ride = EucRideScreenState(phase: .live, displayState: display)
         let resolvedKind = mobileResolveHorizonVehicleKind(
@@ -103,10 +133,8 @@ extension WatchSnapshot {
             isRefloatPackage: isRefloatPackage,
             hasFootpad: false
         )
-        let footpadContactFresh = include(t.footpadContactObservedAt)
-        _ = include(t.footpadAdc1ObservedAt)
-        _ = include(t.footpadAdc2ObservedAt)
-        let freshSpeedRaw = (t.speed != nil && include(t.speedObservedAt)) ? t.speed : nil
+        let footpadContactFresh = wristFrame.footpadContactFresh
+        let freshSpeedRaw = wristFrame.speedMmPerS.map { Speed(value: $0) }
         if let raw = freshSpeedRaw {
             let displaySpeed = rideSpeedDisplayForUnits(
                 millimetresPerSecond: Int64(raw.value), useMetricUnits: useMetricUnits)
@@ -115,16 +143,13 @@ extension WatchSnapshot {
             speed = scale > 0 ? Double(displaySpeed.scaled) / scale : 0
             speedText = displaySpeed.text
         }
-        if let selectedBattery = RideCockpitTelemetryFormatter.horizonBatteryReading(
-            telemetry: t,
-            now: now
-        ), include(MonotonicMilliseconds(selectedBattery.observedAtMs)) {
-            battery = selectedBattery.percent
+        if let selectedBattery = wristFrame.battery {
+            battery = Int(selectedBattery.percent)
         }
-        if include(t.voltageObservedAt) {
+        if wristFrame.voltageFresh {
             voltage = t.voltage.map { RideUnits.voltageText(millivolts: $0.value) + " V" }
         }
-        if include(t.batteryCurrentObservedAt) {
+        if wristFrame.currentFresh {
             current = t.batteryCurrent?.displayText
         }
         var freshPowerMilliwatts: Int64?
@@ -135,14 +160,11 @@ extension WatchSnapshot {
         }
         switch t.powerPresentation {
         case .calculatedPackCurrent(let raw):
-            if let voltageObservedAt = t.voltageObservedAt,
-                let currentObservedAt = t.batteryCurrentObservedAt,
-                include(voltageObservedAt), include(currentObservedAt)
-            {
+            if wristFrame.voltageFresh, wristFrame.currentFresh {
                 publishPower(raw)
             }
         case .calculated(let raw), .estimated(let raw), .reported(let raw):
-            if let powerObservedAt = t.powerObservedAt, include(powerObservedAt) {
+            if wristFrame.powerFresh {
                 publishPower(raw)
             }
         case .unavailable:
@@ -178,16 +200,16 @@ extension WatchSnapshot {
         isParkedState = (state == .live && projection.label == .parked)
         isMovingState = state == .charging ? projection.chargeSparkActive : projection.isMoving
         unit = RideUnits.speedUnit(useMetricUnits: useMetricUnits)
-        if include(t.motorTemperatureObservedAt) {
+        if wristFrame.motorTemperatureFresh {
             motor = t.motorTemperature.map { rideTemperatureDisplay(millicelsius: $0.value).text + "°C" }
         }
-        if include(t.controllerTemperatureObservedAt) {
+        if wristFrame.controllerTemperatureFresh {
             controller = t.controllerTemperature.map {
                 rideTemperatureDisplay(millicelsius: $0.value).text + "°C"
             }
         }
         marginName = board ? "Duty" : "PWM"
-        let freshPwm = include(t.pwmObservedAt)
+        let freshPwm = wristFrame.pwmPermille != nil
         if freshPwm {
             duty = t.pwm.map { RideUnits.permillePercentText($0.permille) + "%" }
         }
@@ -226,7 +248,13 @@ extension WatchSnapshot {
             }
         showsWarningRing = wristProjection.showsWarningRing
         if state == .live {
-            footpad = Self.projectFootpad(t, vehicleKind: resolvedKind, now: now)
+            footpad = Self.projectFootpad(
+                t,
+                vehicleKind: resolvedKind,
+                now: now,
+                adc1Fresh: wristFrame.footpadAdc1Fresh,
+                adc2Fresh: wristFrame.footpadAdc2Fresh
+            )
             isBalancing = projection.label == .balancing
             let warning = Self.resolveWarning(
                 telemetry: t,
@@ -239,9 +267,7 @@ extension WatchSnapshot {
             warningTitle = warning?.title
             warningCritical = warning?.critical ?? false
         }
-        let age = now.rawValue - min(now.rawValue, oldest)
-        expires = sent.addingTimeInterval(
-            (Double(RideTelemetryFreshnessPolicy.staleAfter.rawValue) - Double(age)) / 1000)
+        expires = sent.addingTimeInterval(Double(wristFrame.validUntilEpochMs - wristFrame.nowEpochMs) / 1000)
     }
 
     private static func mapProjectionLabel(_ label: MobileHorizonOperatingLabelDto) -> OperatingState {
@@ -257,7 +283,9 @@ extension WatchSnapshot {
     private static func projectFootpad(
         _ telemetry: TelemetrySnapshot,
         vehicleKind: MobileVehicleKindDto,
-        now: MonotonicMilliseconds
+        now: MonotonicMilliseconds,
+        adc1Fresh: Bool,
+        adc2Fresh: Bool
     ) -> Footpad? {
         let footpad = telemetry.footpad
         let contact = footpad?.contactState.map { state -> MobileFootpadContactState in
@@ -313,18 +341,14 @@ extension WatchSnapshot {
                 leftIntensity: nil, rightIntensity: nil)
         case .analog:
             let contactAvailable = ridge.contactSummary != .unavailable
-            let leftSignalAvailable = Self.hasQualifiedFootpadSignal(
-                value: footpad?.adc1Milliunits,
-                scaleMaxMilliunits: footpad?.adc1ScaleMaxMilliunits,
-                observedAt: telemetry.footpadAdc1ObservedAt,
-                now: now
-            )
-            let rightSignalAvailable = Self.hasQualifiedFootpadSignal(
-                value: footpad?.adc2Milliunits,
-                scaleMaxMilliunits: footpad?.adc2ScaleMaxMilliunits,
-                observedAt: telemetry.footpadAdc2ObservedAt,
-                now: now
-            )
+            let leftSignalAvailable =
+                adc1Fresh
+                && footpad?.adc1Milliunits != nil
+                && (footpad?.adc1ScaleMaxMilliunits ?? 0) > 0
+            let rightSignalAvailable =
+                adc2Fresh
+                && footpad?.adc2Milliunits != nil
+                && (footpad?.adc2ScaleMaxMilliunits ?? 0) > 0
             return Footpad(
                 mode: .analog,
                 leftContact: contactAvailable ? ridge.leftContact : nil,
@@ -334,16 +358,6 @@ extension WatchSnapshot {
                 rightIntensity: rightSignalAvailable
                     ? Double(ridge.rightGlowPermille) / 1000 : nil)
         }
-    }
-
-    private static func hasQualifiedFootpadSignal(
-        value: Int32?,
-        scaleMaxMilliunits: UInt16?,
-        observedAt: MonotonicMilliseconds?,
-        now: MonotonicMilliseconds
-    ) -> Bool {
-        guard value != nil, let scaleMaxMilliunits, scaleMaxMilliunits > 0 else { return false }
-        return RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt, now: now)
     }
 
     private static func resolveWarning(

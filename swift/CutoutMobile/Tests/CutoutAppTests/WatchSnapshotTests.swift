@@ -115,6 +115,22 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertNil(frame.power)
     }
 
+    func testWatchExpiryUsesOldestAdditionalAppleFieldClock() {
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let telemetry = TelemetrySnapshot(
+            at: .init(4900),
+            speed: Speed(value: 5000),
+            speedObservedAt: .init(4900),
+            motorTemperature: Temperature(millicelsius: 52_000),
+            motorTemperatureObservedAt: .init(3100))
+
+        frame.setTelemetry(.init(telemetry: telemetry), now: .init(5000), board: false)
+
+        XCTAssertEqual(frame.motor, "52°C")
+        XCTAssertTrue(frame.fresh(at: now.addingTimeInterval(0.09)))
+        XCTAssertFalse(frame.fresh(at: now.addingTimeInterval(0.1)))
+    }
+
     func testComplicationObservationComparisonIncludesDurationAndPendingMetrics() {
         let baseline = WatchSnapshot(sent: now, expires: now.addingTimeInterval(2), state: .live)
         var changed = baseline

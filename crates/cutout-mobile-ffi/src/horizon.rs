@@ -701,6 +701,8 @@ impl From<cutout_core::HorizonBatterySample> for MobileHorizonBatterySampleDto {
 /// A compact transport input. Avoid copying an entire telemetry snapshot for each watch.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct MobileHorizonWristInputDto {
+    /// Used only when the caller has no connection-attempt snapshot (the live Ride projection).
+    pub display_is_live: bool,
     pub connection: Option<crate::MobileConnectionAttemptSnapshotDto>,
     pub speed_mm_per_s: Option<i32>,
     pub speed_at_ms: Option<u64>,
@@ -709,6 +711,15 @@ pub struct MobileHorizonWristInputDto {
     pub trip_distance_mm: Option<u64>,
     pub reported: Option<MobileHorizonBatteryReadingDto>,
     pub estimated: Option<MobileHorizonBatteryReadingDto>,
+    pub sample_at_ms: Option<u64>,
+    pub voltage_at_ms: Option<u64>,
+    pub current_at_ms: Option<u64>,
+    pub power_at_ms: Option<u64>,
+    pub motor_temperature_at_ms: Option<u64>,
+    pub controller_temperature_at_ms: Option<u64>,
+    pub footpad_contact_at_ms: Option<u64>,
+    pub footpad_adc1_at_ms: Option<u64>,
+    pub footpad_adc2_at_ms: Option<u64>,
     pub now_ms: u64,
     pub now_epoch_ms: i64,
 }
@@ -720,6 +731,15 @@ pub struct MobileHorizonWristFrameDto {
     pub connected: bool,
     pub speed_mm_per_s: Option<i32>,
     pub pwm_permille: Option<i16>,
+    pub sample_fresh: bool,
+    pub voltage_fresh: bool,
+    pub current_fresh: bool,
+    pub power_fresh: bool,
+    pub motor_temperature_fresh: bool,
+    pub controller_temperature_fresh: bool,
+    pub footpad_contact_fresh: bool,
+    pub footpad_adc1_fresh: bool,
+    pub footpad_adc2_fresh: bool,
     pub trip_distance_mm: Option<u64>,
     pub battery: Option<MobileHorizonBatterySampleDto>,
     pub now_ms: u64,
@@ -733,7 +753,7 @@ pub struct MobileHorizonWristFrameDto {
 pub fn mobile_resolve_horizon_wrist_frame(
     input: MobileHorizonWristInputDto,
 ) -> MobileHorizonWristFrameDto {
-    let connected = input.connection.as_ref().is_some_and(|link| {
+    let attempt_connected = input.connection.as_ref().is_some_and(|link| {
         link.readiness == crate::MobileConnectionReadinessDto::Verified
             && link.transport == crate::MobileConnectionTransportStateDto::Connected
             && link
@@ -741,12 +761,24 @@ pub fn mobile_resolve_horizon_wrist_frame(
                 .as_ref()
                 .is_some_and(|token| token.generation == link.generation)
     });
-    let timing = cutout_core::resolve_horizon_wrist_timing(
+    let connected = attempt_connected || (input.display_is_live && input.connection.is_none());
+    let timing = cutout_core::resolve_horizon_wrist_timing_with_fields(
         connected,
         input.speed_mm_per_s.and(input.speed_at_ms),
         input.pwm_permille.and(input.pwm_at_ms),
         input.reported.map(Into::into),
         input.estimated.map(Into::into),
+        cutout_core::HorizonWristAdditionalTimes {
+            sample_at_ms: input.sample_at_ms,
+            voltage_at_ms: input.voltage_at_ms,
+            current_at_ms: input.current_at_ms,
+            power_at_ms: input.power_at_ms,
+            motor_temperature_at_ms: input.motor_temperature_at_ms,
+            controller_temperature_at_ms: input.controller_temperature_at_ms,
+            footpad_contact_at_ms: input.footpad_contact_at_ms,
+            footpad_adc1_at_ms: input.footpad_adc1_at_ms,
+            footpad_adc2_at_ms: input.footpad_adc2_at_ms,
+        },
         input.now_ms,
     );
     MobileHorizonWristFrameDto {
@@ -757,6 +789,15 @@ pub fn mobile_resolve_horizon_wrist_frame(
         connected,
         speed_mm_per_s: input.speed_mm_per_s.filter(|_| timing.speed_fresh),
         pwm_permille: input.pwm_permille.filter(|_| timing.pwm_fresh),
+        sample_fresh: timing.sample_fresh,
+        voltage_fresh: timing.voltage_fresh,
+        current_fresh: timing.current_fresh,
+        power_fresh: timing.power_fresh,
+        motor_temperature_fresh: timing.motor_temperature_fresh,
+        controller_temperature_fresh: timing.controller_temperature_fresh,
+        footpad_contact_fresh: timing.footpad_contact_fresh,
+        footpad_adc1_fresh: timing.footpad_adc1_fresh,
+        footpad_adc2_fresh: timing.footpad_adc2_fresh,
         trip_distance_mm: input.trip_distance_mm.filter(|_| connected),
         battery: timing.battery.map(Into::into),
         now_ms: input.now_ms,
@@ -1384,6 +1425,7 @@ mod tests {
     #[test]
     fn wrist_frame_rejects_replaced_tokens_and_uses_one_clock_for_both_transports() {
         let mut input = MobileHorizonWristInputDto {
+            display_is_live: false,
             connection: Some(crate::MobileConnectionAttemptSnapshotDto {
                 generation: 3,
                 revision: 7,
@@ -1405,12 +1447,24 @@ mod tests {
                 percent: 72,
                 observed_at_ms: Some(4_200),
             }),
+            sample_at_ms: Some(4_900),
+            voltage_at_ms: Some(4_800),
+            current_at_ms: None,
+            power_at_ms: None,
+            motor_temperature_at_ms: None,
+            controller_temperature_at_ms: None,
+            footpad_contact_at_ms: None,
+            footpad_adc1_at_ms: None,
+            footpad_adc2_at_ms: None,
             now_ms: 5_000,
             now_epoch_ms: 50_000,
         };
         let frame = mobile_resolve_horizon_wrist_frame(input.clone());
         assert_eq!(frame.speed_mm_per_s, Some(0));
         assert_eq!(frame.battery.unwrap().percent, 72);
+        assert!(frame.sample_fresh);
+        assert!(frame.voltage_fresh);
+        assert!(!frame.current_fresh);
         assert_eq!(frame.observed_epoch_ms, 49_200);
         assert_eq!(frame.valid_until_epoch_ms, 51_200);
         input.connection.as_mut().unwrap().generation += 1;

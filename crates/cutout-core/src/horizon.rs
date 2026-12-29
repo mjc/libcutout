@@ -1266,12 +1266,45 @@ pub struct HorizonWristTiming {
     pub speed_fresh: bool,
     /// Include duty and its associated headroom.
     pub pwm_fresh: bool,
+    /// The overall telemetry sample is within the watch freshness window.
+    pub sample_fresh: bool,
+    /// Freshness of Watch voltage.
+    pub voltage_fresh: bool,
+    /// Freshness of Watch battery current.
+    pub current_fresh: bool,
+    /// Freshness of Watch power.
+    pub power_fresh: bool,
+    /// Freshness of Watch motor temperature.
+    pub motor_temperature_fresh: bool,
+    /// Freshness of Watch controller temperature.
+    pub controller_temperature_fresh: bool,
+    /// Freshness of Watch footpad contact.
+    pub footpad_contact_fresh: bool,
+    /// Freshness of Watch footpad ADC1.
+    pub footpad_adc1_fresh: bool,
+    /// Freshness of Watch footpad ADC2.
+    pub footpad_adc2_fresh: bool,
     /// Selected reading with its original source time.
     pub battery: Option<HorizonBatterySample>,
     /// Elapsed time since the oldest field, for transports which forward a publication time.
     pub age_ms: u64,
     /// Time left until an already-delivered frame must be marked stale.
     pub remaining_ms: u64,
+}
+
+/// Observation clocks for Watch fields beyond speed, PWM, and battery.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HorizonWristAdditionalTimes {
+    /// Overall telemetry sample timestamp.
+    pub sample_at_ms: Option<u64>,
+    pub voltage_at_ms: Option<u64>,
+    pub current_at_ms: Option<u64>,
+    pub power_at_ms: Option<u64>,
+    pub motor_temperature_at_ms: Option<u64>,
+    pub controller_temperature_at_ms: Option<u64>,
+    pub footpad_contact_at_ms: Option<u64>,
+    pub footpad_adc1_at_ms: Option<u64>,
+    pub footpad_adc2_at_ms: Option<u64>,
 }
 
 /// Supply field clocks only when the corresponding values exist. A packet or
@@ -1285,24 +1318,86 @@ pub fn resolve_horizon_wrist_timing(
     estimated: Option<HorizonBatteryReading>,
     now_ms: u64,
 ) -> HorizonWristTiming {
+    resolve_horizon_wrist_timing_with_fields(
+        connected,
+        speed_at,
+        pwm_at,
+        reported,
+        estimated,
+        HorizonWristAdditionalTimes::default(),
+        now_ms,
+    )
+}
+
+/// Resolves Watch telemetry validity and the shared expiry from every included sample clock.
+#[must_use]
+pub fn resolve_horizon_wrist_timing_with_fields(
+    connected: bool,
+    speed_at: Option<u64>,
+    pwm_at: Option<u64>,
+    reported: Option<HorizonBatteryReading>,
+    estimated: Option<HorizonBatteryReading>,
+    additional: HorizonWristAdditionalTimes,
+    now_ms: u64,
+) -> HorizonWristTiming {
     if !connected {
         return HorizonWristTiming::default();
     }
     let fresh = |at| ride_observation_is_fresh(Some(at), now_ms);
     let speed = speed_at.filter(|&at| fresh(at));
     let pwm = pwm_at.filter(|&at| fresh(at));
+    let sample = additional.sample_at_ms.filter(|&at| fresh(at));
+    let additional_fresh = [
+        additional.voltage_at_ms,
+        additional.current_at_ms,
+        additional.power_at_ms,
+        additional.motor_temperature_at_ms,
+        additional.controller_temperature_at_ms,
+        additional.footpad_contact_at_ms,
+        additional.footpad_adc1_at_ms,
+        additional.footpad_adc2_at_ms,
+    ]
+    .map(|at| at.is_some_and(fresh));
     let battery = resolve_horizon_battery(reported, estimated, now_ms);
-    let Some(oldest) = [speed, pwm, battery.map(|reading| reading.observed_at_ms)]
+    let Some(oldest) = [
+        speed,
+        pwm,
+        sample,
+        battery.map(|reading| reading.observed_at_ms),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(
+        [
+            additional.voltage_at_ms,
+            additional.current_at_ms,
+            additional.power_at_ms,
+            additional.motor_temperature_at_ms,
+            additional.controller_temperature_at_ms,
+            additional.footpad_contact_at_ms,
+            additional.footpad_adc1_at_ms,
+            additional.footpad_adc2_at_ms,
+        ]
         .into_iter()
-        .flatten()
-        .min()
-    else {
+        .zip(additional_fresh)
+        .filter_map(|(at, is_fresh)| is_fresh.then_some(at).flatten()),
+    )
+    .min() else {
         return HorizonWristTiming::default();
     };
     let age_ms = now_ms - oldest;
     HorizonWristTiming {
         speed_fresh: speed.is_some(),
         pwm_fresh: pwm.is_some(),
+        sample_fresh: sample.is_some(),
+        voltage_fresh: additional_fresh[0],
+        current_fresh: additional_fresh[1],
+        power_fresh: additional_fresh[2],
+        motor_temperature_fresh: additional_fresh[3],
+        controller_temperature_fresh: additional_fresh[4],
+        footpad_contact_fresh: additional_fresh[5],
+        footpad_adc1_fresh: additional_fresh[6],
+        footpad_adc2_fresh: additional_fresh[7],
         battery,
         age_ms,
         remaining_ms: RIDE_SESSION_STALE_AFTER
@@ -2302,6 +2397,33 @@ mod tests {
             resolve_horizon_wrist_timing(true, None, None, None, None, 5_000),
             HorizonWristTiming::default()
         );
+    }
+
+    #[test]
+    fn watch_additional_fields_share_the_oldest_fresh_observation_deadline() {
+        let timing = resolve_horizon_wrist_timing_with_fields(
+            true,
+            Some(4_950),
+            None,
+            None,
+            None,
+            HorizonWristAdditionalTimes {
+                sample_at_ms: Some(4_900),
+                voltage_at_ms: Some(3_100),
+                current_at_ms: None,
+                power_at_ms: None,
+                motor_temperature_at_ms: Some(5_001),
+                controller_temperature_at_ms: None,
+                footpad_contact_at_ms: None,
+                footpad_adc1_at_ms: None,
+                footpad_adc2_at_ms: None,
+            },
+            5_000,
+        );
+        assert!(timing.sample_fresh);
+        assert!(timing.voltage_fresh);
+        assert!(!timing.motor_temperature_fresh);
+        assert_eq!((timing.age_ms, timing.remaining_ms), (1_900, 100));
     }
 
     #[test]

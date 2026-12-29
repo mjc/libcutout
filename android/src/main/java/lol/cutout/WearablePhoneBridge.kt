@@ -240,6 +240,7 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
 internal fun BlePresentation.wristFrame(nowMs: ULong, nowEpochMs: Long): MobileHorizonWristFrameDto =
     mobileResolveHorizonWristFrame(
         MobileHorizonWristInputDto(
+            displayIsLive = false,
             connection = session?.connection,
             speedMmPerS = telemetry?.speed?.value?.value,
             speedAtMs = telemetry?.speedObservedAtMs?.milliseconds,
@@ -248,6 +249,15 @@ internal fun BlePresentation.wristFrame(nowMs: ULong, nowEpochMs: Long): MobileH
             tripDistanceMm = telemetry?.tripDistance?.value?.value,
             reported = telemetry?.horizonBatteryReportedInput(),
             estimated = telemetry?.horizonBatteryEstimatedInput(),
+            sampleAtMs = null,
+            voltageAtMs = null,
+            currentAtMs = null,
+            powerAtMs = null,
+            motorTemperatureAtMs = null,
+            controllerTemperatureAtMs = null,
+            footpadContactAtMs = null,
+            footpadAdc1AtMs = null,
+            footpadAdc2AtMs = null,
             nowMs = nowMs,
             nowEpochMs = nowEpochMs,
         ),
