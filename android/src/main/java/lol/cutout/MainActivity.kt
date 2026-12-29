@@ -744,16 +744,14 @@ class MainActivity : Activity() {
                 exitDemoMode()
                 return
             }
-            ride.applyDisplayPreferences(edit.originalPreferences)
-            ride.applyScenePreferences(edit.originalScenePreferences)
+            ride.displayStore.edit(null, edit.originalPreferences, edit.originalScenePreferences, false)
+            ride.refreshDisplayFromStore()
             demoController.stepBy(0uL)
             showPage(resolveSessionReturnPage(edit.returnPage))
             openRideDisplaySettingsFor(
                 target = target,
                 draftPreferences = edit.draftPreferences,
-                originalPreferences = edit.originalPreferences,
                 draftScenePreferences = edit.draftScenePreferences,
-                originalScenePreferences = edit.originalScenePreferences,
                 demoActive = true,
             )
             return
@@ -782,9 +780,7 @@ class MainActivity : Activity() {
         openRideDisplaySettingsFor(
             target = target,
             draftPreferences = edit.draftPreferences,
-            originalPreferences = edit.originalPreferences,
             draftScenePreferences = edit.draftScenePreferences,
-            originalScenePreferences = edit.originalScenePreferences,
             demoActive = false,
         )
     }
@@ -1532,26 +1528,20 @@ class MainActivity : Activity() {
     private fun openRideDisplaySettingsFor(
         target: ActiveDisplayVehicle = activeDisplayVehicle(),
         draftPreferences: MobileRideDisplayPreferencesDto? = null,
-        originalPreferences: MobileRideDisplayPreferencesDto? = null,
         draftScenePreferences: MobileHorizonScenePreferencesDto? = null,
-        originalScenePreferences: MobileHorizonScenePreferencesDto? = null,
         demoActive: Boolean = demoController.isActive,
     ) {
         if (demoActive != demoController.isActive || activeDisplayVehicle() != target) return
         if (refreshDisplayCard != null) return
-        val liveDemoScene = ride.currentScenePreferences().takeIf { demoActive }
         val previewToken = activePresentation().session?.connection?.token
         RideDisplaySettingsDialog.show(
             context = this,
             app = app,
-            deviceIdentity = target.deviceIdentity,
+            store = ride.displayStore,
             vehicleKind = target.resolvedVehicleKind,
             vehicleName = activeVehicleNickname(activePresentation()),
-            initialPreferences = draftPreferences ?: if (demoActive) ride.currentDisplayPreferences() else null,
-            originalPreferences = originalPreferences ?: if (demoActive) ride.currentDisplayPreferences() else null,
-            initialScenePreferences = draftScenePreferences ?: liveDemoScene,
-            originalScenePreferences = originalScenePreferences ?: liveDemoScene,
-            persistChanges = !demoActive,
+            initialPreferences = draftPreferences,
+            initialScenePreferences = draftScenePreferences,
             observePreviewSpeed = { refresh ->
                 refreshDisplayCard = refresh
                 val unsubscribe: () -> Unit = {
@@ -1569,7 +1559,7 @@ class MainActivity : Activity() {
                     (demoActive && (demo == null || demo.inDropout)) ||
                     (!demoActive && !isVerifiedConnection(presentation)) ||
                     presentation.session?.connection?.token != previewToken
-                ) null else RideDisplaySettingsDialog.PreviewSpeed.read(
+                ) null else uniffi.cutout_mobile_ffi.mobileRidePreviewSpeed(
                     speed = snapshot?.speed?.value?.value?.toLong()?.rideDisplaySpeed(presentation.session?.identity),
                     aggregateAt = snapshot?.atMs?.milliseconds,
                     observedAt = snapshot?.speedObservedAtMs?.milliseconds,
@@ -1577,29 +1567,12 @@ class MainActivity : Activity() {
                     demo = demoActive,
                 )
             },
-            onScenePreferencesSaved = { saved ->
-                if (demoController.isActive == demoActive && activeDisplayVehicle() == target) {
-                    if (demoActive) ride.applyScenePreferences(saved)
-                    else ride.applyScenePreferences(saved, target.deviceIdentity)
-                    updateNavigation()
-                }
-            },
-            onPreferencesSaved = { saved ->
-                if (demoActive && demoController.isActive && activeDisplayVehicle() == target) {
-                    ride.applyDisplayPreferences(saved)
-                    syncDisplayUnits()
-                    demoController.stepBy(0uL)
-                    renderTuneContext(activePresentation())
-                    updateNavigation()
-                } else {
-                    val activeTarget = activeDisplayVehicle()
-                    if (!demoActive && activeTarget == target) {
-                        ride.applyDisplayPreferences(saved, target.deviceIdentity, activeTarget.resolvedVehicleKind)
-                        syncDisplayUnits()
-                        renderTuneContext(latest)
-                        updateNavigation()
-                    }
-                }
+            onPreferencesSaved = {
+                ride.refreshDisplayFromStore()
+                syncDisplayUnits()
+                if (demoController.isActive) demoController.stepBy(0uL)
+                renderTuneContext(activePresentation())
+                updateNavigation()
             },
             onPreviewRide = { preferences, scene, originalPreferences, originalScene ->
                 previewRideDisplay(
@@ -1689,9 +1662,7 @@ class MainActivity : Activity() {
             openRideDisplaySettingsFor(
                 target = preview.target,
                 draftPreferences = preview.draftPreferences,
-                originalPreferences = preview.originalPreferences,
                 draftScenePreferences = preview.draftScenePreferences,
-                originalScenePreferences = preview.originalScenePreferences,
                 demoActive = preview.isDemo,
             )
         }

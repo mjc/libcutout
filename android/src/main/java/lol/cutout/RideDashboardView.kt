@@ -192,7 +192,7 @@ class RideDashboardView(
 
     private var displayPreferences: MobileRideDisplayPreferencesDto =
         mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE)
-    private val displayStore = MobileRideDisplayStore()
+    internal val displayStore = MobileRideDisplayStore()
 
     private var surfaceKey: SurfaceKey? = null
     private var latestPresentation: BlePresentation? = null
@@ -414,6 +414,11 @@ class RideDashboardView(
         if (sceneChanged) onHorizonChromeChanged?.invoke()
     }
 
+    fun refreshDisplayFromStore() {
+        publishDisplay()
+        demoState?.let { renderDemo(it) } ?: latestPresentation?.let { render(it, latestChargeEstimate) }
+    }
+
     private fun publishDisplay() {
         val view = displayStore.snapshot()
         displayPreferences = view.display
@@ -439,7 +444,7 @@ class RideDashboardView(
         if (!persistent) return
         app.rides.withDatabase({ displayStore.flush(it) }) { result ->
             if (detachedAfterAttach || !displayStore.isCurrent(revision)) return@withDatabase
-            if (result.isFailure) return@withDatabase
+            if (result.isFailure) displayStore.flush(null)
             publishDisplay()
             latestPresentation?.let { render(it, latestChargeEstimate) }
         }

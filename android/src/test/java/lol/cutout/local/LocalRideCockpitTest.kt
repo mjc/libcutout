@@ -744,34 +744,16 @@ class LocalRideCockpitTest {
     }
 
     @Test
-    fun rideDisplayPreviewRequiresKnownCommittedPreferencesAfterFailedLoadReset() {
-        assertFalse(
-            RideDisplaySettingsDialog.rideDisplaySettingsActionEnabled(
-                hasPreviewHandler = true,
-                readyToEdit = true,
-                sceneReady = true,
-                saving = false,
-                originalPreferencesKnown = false,
-            ),
-        )
-        assertTrue(
-            RideDisplaySettingsDialog.rideDisplaySettingsActionEnabled(
-                hasPreviewHandler = true,
-                readyToEdit = true,
-                sceneReady = true,
-                saving = false,
-                originalPreferencesKnown = true,
-            ),
-        )
-        assertTrue(
-            RideDisplaySettingsDialog.rideDisplaySettingsActionEnabled(
-                hasPreviewHandler = false,
-                readyToEdit = true,
-                sceneReady = true,
-                saving = false,
-                originalPreferencesKnown = false,
-            ),
-        )
+    fun failedDisplayLoadLeavesTheEditorDisabledUntilRetry() {
+        val store = uniffi.cutout_mobile_ffi.MobileRideDisplayStore()
+        store.select("board", MobileVehicleKindDto.ONEWHEEL, true)
+        val pending = store.openEditor()
+        assertFalse(pending.editable)
+        store.flush(null)
+        val failed = store.resumeEditor(pending.revision, pending.status)
+        assertFalse(failed.editable)
+        assertEquals(uniffi.cutout_mobile_ffi.MobileRideDisplayEditStatus.LOAD_FAILED, failed.status)
+        assertEquals(uniffi.cutout_mobile_ffi.MobileRideDisplayEditStatus.LOADING, store.retryEditor(failed.revision).status)
     }
 
     @Test
@@ -816,9 +798,10 @@ class LocalRideCockpitTest {
             val dialog = RideDisplaySettingsDialog.show(
                 context = activity,
                 app = app,
-                deviceIdentity = deviceId,
+                store = uniffi.cutout_mobile_ffi.MobileRideDisplayStore().apply {
+                    select(deviceId, MobileVehicleKindDto.ELECTRIC_UNICYCLE, true)
+                },
                 vehicleKind = MobileVehicleKindDto.ELECTRIC_UNICYCLE,
-                initialPreferences = custom,
                 onPreferencesSaved = { prefs ->
                     savedFromDialog = prefs
                     saveLatch.countDown()

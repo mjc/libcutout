@@ -230,13 +230,7 @@ impl MobileRideDisplayStore {
             (None, Some(scene)) => Change::Scene(scene),
             (None, None) => return false,
         };
-        state.revision = state.revision.wrapping_add(1);
-        if persist && state.persistent {
-            let id = state.committed.identity.clone();
-            state.queue.push_back((id, change));
-        } else {
-            change.project(&mut state.committed);
-        }
+        state.enqueue(change, persist);
         true
     }
 
@@ -283,6 +277,158 @@ impl MobileRideDisplayStore {
     pub fn is_current(&self, revision: u64) -> bool {
         self.state().revision == revision
     }
+}
+
+/// The editor forwards gestures to the same ordered store as the dashboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MobileRideDisplayEditStatus {
+    Loading,
+    Ready,
+    LoadFailed,
+    Saving,
+    Saved,
+    SaveFailed,
+    Dismiss,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MobileRideDisplayEditDto {
+    pub revision: u64,
+    pub view: MobileRideDisplayView,
+    pub status: MobileRideDisplayEditStatus,
+    pub editable: bool,
+}
+
+impl DisplayState {
+    fn editor(&self, status: MobileRideDisplayEditStatus) -> MobileRideDisplayEditDto {
+        use MobileRideDisplayEditStatus as Status;
+        MobileRideDisplayEditDto {
+            revision: self.revision,
+            view: self.projection(),
+            status,
+            editable: matches!(status, Status::Ready | Status::SaveFailed),
+        }
+    }
+
+    fn read_editor(&self) -> MobileRideDisplayEditDto {
+        use MobileRideDisplayEditStatus as Status;
+        let view = self.projection();
+        self.editor(if view.loading {
+            Status::Loading
+        } else if view.load_error.is_some() {
+            Status::LoadFailed
+        } else {
+            Status::Ready
+        })
+    }
+
+    fn enqueue(&mut self, change: Change, persist: bool) {
+        self.revision = self.revision.wrapping_add(1);
+        if persist && self.persistent {
+            self.queue
+                .push_back((self.committed.identity.clone(), change));
+        } else {
+            change.project(&mut self.committed);
+        }
+    }
+}
+
+#[uniffi::export]
+impl MobileRideDisplayStore {
+    /// Use the existing scope, including any read the dashboard already admitted.
+    pub fn open_editor(&self) -> MobileRideDisplayEditDto {
+        self.state().read_editor()
+    }
+
+    pub fn retry_editor(&self, revision: u64) -> MobileRideDisplayEditDto {
+        let mut state = self.state();
+        if state.revision != revision {
+            return state.editor(MobileRideDisplayEditStatus::Dismiss);
+        }
+        if state.committed.load_error.is_some() {
+            let kind = state.kind;
+            let id = state.committed.identity.clone();
+            state.select(id, kind, true);
+        }
+        state.read_editor()
+    }
+
+    /// Reject a stale dialog before changing either the optimistic view or SQLite.
+    pub fn submit_editor(
+        &self,
+        revision: u64,
+        display: MobileRideDisplayPreferencesDto,
+        scene: MobileHorizonScenePreferencesDto,
+    ) -> MobileRideDisplayEditDto {
+        use MobileRideDisplayEditStatus as Status;
+        let mut state = self.state();
+        let current = state.projection();
+        if state.revision != revision || current.loading || current.load_error.is_some() {
+            return state.editor(Status::Dismiss);
+        }
+        let display = mobile_normalize_ride_display_preferences(display);
+        let scene = (current.scene != scene).then_some(scene);
+        if display == current.display && scene.is_none() {
+            return state.editor(Status::Dismiss);
+        }
+        state.enqueue(Change::Save(display, scene), true);
+        state.editor(if state.persistent {
+            Status::Saving
+        } else {
+            Status::Saved
+        })
+    }
+
+    /// A completed storage worker may belong to an older selection of this same vehicle.
+    pub fn resume_editor(
+        &self,
+        revision: u64,
+        status: MobileRideDisplayEditStatus,
+    ) -> MobileRideDisplayEditDto {
+        use MobileRideDisplayEditStatus as Status;
+        let state = self.state();
+        if state.revision != revision {
+            return state.editor(Status::Dismiss);
+        }
+        match status {
+            Status::Loading => state.read_editor(),
+            Status::Saving if !state.queue.is_empty() => state.editor(Status::Saving),
+            Status::Saving if state.committed.save_error.is_some() => {
+                state.editor(Status::SaveFailed)
+            }
+            Status::Saving => state.editor(Status::Saved),
+            _ => state.editor(Status::Dismiss),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MobileRidePreviewSpeedDto {
+    pub millimeters_per_second: i64,
+    pub expires_in_ms: Option<i64>,
+}
+
+/// The preview expires when either the aggregate or speed observation becomes stale.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_ride_preview_speed(
+    speed: Option<i64>,
+    aggregate_at: Option<u64>,
+    observed_at: Option<u64>,
+    now: u64,
+    demo: bool,
+) -> Option<MobileRidePreviewSpeedDto> {
+    use cutout_application::ride_activity::telemetry_sample_is_fresh;
+    if !telemetry_sample_is_fresh(aggregate_at, now) || !telemetry_sample_is_fresh(observed_at, now)
+    {
+        return None;
+    }
+    let age = now.checked_sub(aggregate_at?.min(observed_at?))?;
+    let remaining = cutout_ride_maps::TELEMETRY_FRESHNESS_MILLISECONDS + 1 - age;
+    Some(MobileRidePreviewSpeedDto {
+        millimeters_per_second: speed?,
+        expires_in_ms: (!demo).then(|| i64::try_from(remaining).ok()).flatten(),
+    })
 }
 
 #[cfg(test)]
@@ -337,6 +483,90 @@ mod tests {
         assert!(owner.edit(None, Some(changed), None, false));
         owner.flush(Some(Arc::clone(&db)));
         assert_eq!(db.ride_display_preferences(a, kind).unwrap(), prefs);
+        drop(db);
+        let _ = std::fs::remove_file(dir);
+    }
+    #[test]
+    fn editor_follows_the_dashboard_and_rejects_late_saves_even_after_returning() {
+        use MobileRideDisplayEditStatus as Status;
+        let owner = MobileRideDisplayStore::new();
+        let kind = MobileVehicleKindDto::Onewheel;
+        owner.select("a".into(), kind, true);
+        let pending = owner.open_editor();
+        assert_eq!(pending.status, Status::Loading);
+        assert!(!pending.editable);
+        owner.flush(None);
+        let failed = owner.resume_editor(pending.revision, pending.status);
+        assert_eq!(failed.status, Status::LoadFailed);
+        assert!(!failed.editable);
+        let retry = owner.retry_editor(failed.revision);
+        assert_eq!(retry.status, Status::Loading);
+        owner.select("other".into(), kind, false);
+        owner.select("a".into(), kind, false);
+        assert_eq!(
+            owner.resume_editor(retry.revision, retry.status).status,
+            Status::Dismiss
+        );
+        let demo = owner.open_editor();
+        let mut change = demo.view.display.clone();
+        change.use_metric_units = !change.use_metric_units;
+        assert_eq!(
+            owner
+                .submit_editor(failed.revision, change.clone(), demo.view.scene)
+                .status,
+            Status::Dismiss
+        );
+        assert_eq!(owner.snapshot().display, demo.view.display);
+        let applied = owner.submit_editor(demo.revision, change.clone(), demo.view.scene);
+        assert_eq!(applied.status, Status::Saved);
+        assert_eq!(owner.snapshot().display, change);
+        assert_eq!(
+            owner
+                .submit_editor(applied.revision, change, demo.view.scene)
+                .status,
+            Status::Dismiss
+        );
+    }
+
+    #[test]
+    fn failed_editor_save_rolls_back_and_retry_commits_both_parts_once() {
+        use MobileRideDisplayEditStatus as Status;
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let dir = std::env::temp_dir().join(format!("editor-{}.sqlite", uuid::Uuid::new_v4()));
+        let db = crate::open_ride_database(dir.to_string_lossy().into_owned()).unwrap();
+        let kind = MobileVehicleKindDto::Onewheel;
+        let owner = MobileRideDisplayStore::new();
+        owner.select("board".into(), kind, true);
+        let load = owner.open_editor();
+        owner.flush(Some(db.clone()));
+        let edit = owner.resume_editor(load.revision, load.status);
+        assert!(edit.editable);
+        let mut change = edit.view.display.clone();
+        change.use_metric_units = !change.use_metric_units;
+        let scene = MobileHorizonScenePreferencesDto {
+            season: crate::MobileHorizonSeasonDto::Winter,
+            sky_time: crate::MobileHorizonSkyTimeDto::Night,
+        };
+        let saving = owner.submit_editor(edit.revision, change.clone(), scene);
+        assert_eq!(saving.status, Status::Saving);
+        assert_eq!(owner.snapshot().display, change);
+        owner.flush(None);
+        let failed = owner.resume_editor(saving.revision, saving.status);
+        assert_eq!(failed.status, Status::SaveFailed);
+        assert!(failed.editable);
+        assert_eq!(owner.snapshot().display, edit.view.display);
+        let retry = owner.submit_editor(failed.revision, change.clone(), scene);
+        owner.flush(Some(db.clone()));
+        let saved = owner.resume_editor(retry.revision, retry.status);
+        assert_eq!(saved.status, Status::Saved);
+        assert_eq!(saved.view.display, change);
+        assert_eq!(db.horizon_scene_preferences("board".into()).unwrap(), scene);
+        assert_eq!(
+            db.ride_display_preferences("board".into(), kind).unwrap(),
+            change
+        );
         drop(db);
         let _ = std::fs::remove_file(dir);
     }
