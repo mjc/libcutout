@@ -12,6 +12,7 @@ import lol.cutout.GarminConnectIqBridge
 import lol.cutout.R
 import lol.cutout.RideDashboardView
 import lol.cutout.WearablePhoneBridge
+import lol.cutout.wristFrame
 import lol.cutout.ffitest.productionReplayPresentation
 import lol.cutout.horizonBattery
 import lol.cutout.horizonBatteryEstimatedInput
@@ -168,21 +169,6 @@ class LocalHorizonBatteryTest {
             layoutRide(ride)
             assertTrue(hasText(batteryCard, activity.getString(R.string.unavailable)))
             assertFalse(hasText(batteryCard, "77%"))
-
-            val chargingStoppedEstimated = verifiedPresentation(
-                atMs = nowMs,
-                reportedPercent = null,
-                reportedObservedAtMs = null,
-                estimatedPercent = 64u,
-                estimatedObservedAtMs = estimatedAt,
-                operatingState = RideOperatingState.UNKNOWN,
-                chargeMode = MobileChargeModeDto.NOT_CHARGING,
-            )
-            ride.render(chargingStoppedEstimated)
-            layoutRide(ride)
-            val chargeSummary = tagged<View>(ride, "ride.horizon.charge.voltage").parent.parent as View
-            assertTrue(hasText(chargeSummary, "≈64%"))
-            assertTrue(hasText(chargeSummary, activity.getString(R.string.estimated_battery)))
         }
 
     @Test
@@ -200,10 +186,9 @@ class LocalHorizonBatteryTest {
             estimatedPercent = 61u,
             estimatedObservedAtMs = estimatedAt,
         ).withoutSpeedOrPwm()
+        val fallbackPresentationFrame = fallbackPresentation.wristFrame(nowMs, nowEpochMs)
         val wearFallback = WearablePhoneBridge.buildRideData(
-            presentation = fallbackPresentation,
-            now = nowMs,
-            nowEpochMs = nowEpochMs,
+            frame = fallbackPresentationFrame,
             headroom = null,
             useMetricUnits = false,
         )
@@ -214,15 +199,14 @@ class LocalHorizonBatteryTest {
         assertEquals(nowEpochMs + 2_000L - estimatedAgeMs.toLong(), wearFallback.getLong("validUntilEpochMs"))
 
         val garminFallback = GarminConnectIqBridge.buildRideMessage(
-            presentation = fallbackPresentation,
+            frame = fallbackPresentationFrame,
             headroomPermille = null,
             useMetricUnits = false,
             phoneSession = "session-1",
-            now = nowMs,
-            nowEpochMs = nowEpochMs,
         )
         assertEquals(true, garminFallback["fresh"])
         assertEquals(61, garminFallback["battery"])
+        assertEquals(wearFallback.getLong("validUntilEpochMs"), garminFallback["validUntilEpochMs"])
         assertEquals(true, garminFallback["batteryEstimated"])
         assertEquals(nowEpochMs - estimatedAgeMs.toLong(), garminFallback["publishedAtEpochMs"])
 
@@ -233,10 +217,9 @@ class LocalHorizonBatteryTest {
             estimatedPercent = 50u,
             estimatedObservedAtMs = null,
         ).withoutSpeedOrPwm()
+        val invalidPresentationFrame = invalidPresentation.wristFrame(nowMs, nowEpochMs)
         val wearInvalid = WearablePhoneBridge.buildRideData(
-            presentation = invalidPresentation,
-            now = nowMs,
-            nowEpochMs = nowEpochMs,
+            frame = invalidPresentationFrame,
             headroom = null,
             useMetricUnits = false,
         )
@@ -246,12 +229,10 @@ class LocalHorizonBatteryTest {
         assertTrue(wearInvalid.getBoolean("stale"))
 
         val garminInvalid = GarminConnectIqBridge.buildRideMessage(
-            presentation = invalidPresentation,
+            frame = invalidPresentationFrame,
             headroomPermille = null,
             useMetricUnits = false,
             phoneSession = "session-1",
-            now = nowMs,
-            nowEpochMs = nowEpochMs,
         )
         assertEquals(false, garminInvalid["fresh"])
         assertFalse(garminInvalid.containsKey("battery"))
@@ -268,10 +249,9 @@ class LocalHorizonBatteryTest {
             readiness = MobileConnectionReadinessDto.DISCONNECTED,
             transport = MobileConnectionTransportStateDto.DISCONNECTED,
         ).withoutSpeedOrPwm()
+        val disconnectedFrame = disconnected.wristFrame(nowMs, nowEpochMs)
         val wearDisconnected = WearablePhoneBridge.buildRideData(
-            presentation = disconnected,
-            now = nowMs,
-            nowEpochMs = nowEpochMs,
+            frame = disconnectedFrame,
             headroom = null,
             useMetricUnits = false,
         )
@@ -279,12 +259,10 @@ class LocalHorizonBatteryTest {
         assertFalse(wearDisconnected.containsKey("batteryPercent"))
 
         val garminDisconnected = GarminConnectIqBridge.buildRideMessage(
-            presentation = disconnected,
+            frame = disconnectedFrame,
             headroomPermille = null,
             useMetricUnits = false,
             phoneSession = "session-1",
-            now = nowMs,
-            nowEpochMs = nowEpochMs,
         )
         assertFalse(garminDisconnected.containsKey("battery"))
     }

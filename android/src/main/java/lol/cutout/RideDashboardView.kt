@@ -1317,8 +1317,9 @@ class RideDashboardView(
                 snapshot?.motorTemperatureObservedAtMs?.milliseconds,
                 snapshot?.batteryTemperatureObservedAtMs?.milliseconds,
                 snapshot?.ebikeAssistLevelObservedAtMs?.milliseconds,
-                snapshot?.horizonBattery(nowMs)?.observedAtMs,
-                snapshot?.batteryLevelReportedObservedAtMs?.milliseconds?.takeIf { snapshot.batteryLevelReported != null },
+                // Either source may have expired while this view was detached.
+                snapshot?.batteryLevelReportedObservedAtMs?.milliseconds,
+                snapshot?.batteryLevelEstimatedObservedAtMs?.milliseconds,
                 snapshot?.pwmObservedAtMs?.milliseconds,
                 snapshot?.footpadContactObservedAtMs?.milliseconds,
                 snapshot?.footpadAdc1ObservedAtMs?.milliseconds,

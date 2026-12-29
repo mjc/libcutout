@@ -240,6 +240,18 @@ class LocalRideHorizonInstrumentPanelTest {
         assertTrue(findTextViews(panel.chargeSummaryView).any { it.text.toString() == "100%" })
         assertEquals(View.VISIBLE, findFirstOfType<HorizonBatteryBarView>(panel.chargeSummaryView).visibility)
         assertEquals(View.GONE, findTextViews(panel.chargeSummaryView).first { it.text.toString() == context.getString(R.string.ride_horizon_instrument_unavailable) }.visibility)
+
+        panel.bind(
+            baseState(
+                showsPowerFlow = false,
+                balanceSummary = false,
+                showChargePanel = true,
+                chargingStopped = true,
+                batteryPercent = 64,
+            ).copy(batteryEstimated = true),
+        )
+        assertTrue(findTextViews(panel.chargeSummaryView).any { it.text.toString() == "≈64%" })
+        assertTrue(findTextViews(panel.chargeSummaryView).any { it.text.toString() == context.getString(R.string.estimated_battery) })
     }
 
     @Test
