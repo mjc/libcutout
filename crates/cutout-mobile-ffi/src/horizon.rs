@@ -1234,14 +1234,15 @@ pub(crate) fn verified_attempt(link: &crate::MobileConnectionAttemptSnapshotDto)
 #[must_use]
 #[allow(
     clippy::needless_pass_by_value,
-    reason = "UniFFI exports own option records"
+    clippy::similar_names,
+    reason = "UniFFI exports own option records and parameter names are part of the Swift/Kotlin ABI"
 )]
 pub fn mobile_ride_link_projection(
     stage: Option<crate::MobileLinkStageDto>,
     attempt: Option<crate::MobileConnectionAttemptSnapshotDto>,
     demo_lost: Option<bool>,
     has_readings: bool,
-    is_stale: bool,
+    stale: bool,
 ) -> MobileRideLinkProjection {
     use crate::MobileLinkStageDto as Stage;
     use MobileHorizonConnectionStateDto as HorizonState;
@@ -1267,7 +1268,7 @@ pub fn mobile_ride_link_projection(
         HorizonState::Demo { is_lost }
     } else if verified {
         if has_readings {
-            HorizonState::VerifiedTelemetry { is_stale }
+            HorizonState::VerifiedTelemetry { is_stale: stale }
         } else {
             HorizonState::WaitingForData
         }
