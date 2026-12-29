@@ -373,6 +373,8 @@ final class DevicePresentationModel {
         let rows = scanState?.rows ?? []
         guard let selectedRow = rows.first(where: { $0.id.caseInsensitiveCompare(platformIdentifier) == .orderedSame })
         else {
+            _ = session.applyLinkEvent(
+                event: .progress(connection: session.connectionAttemptSnapshot(), stage: .scanning))
             present(session.applyLinkEvent(event: .refused))
             return .unavailable
         }

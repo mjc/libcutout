@@ -394,8 +394,11 @@ extension CutoutSessionDriving {
 @MainActor
 final class SessionDriverProxy: CutoutSessionDriving {
     var current: any CutoutSessionDriving
+    // Demo replaces Ride, while the picker continues to list physical peripherals.
+    private let scanner: any DeviceLinkReading
 
     init(current: any CutoutSessionDriving) {
+        self.scanner = current
         self.current = current
     }
 
@@ -405,7 +408,7 @@ final class SessionDriverProxy: CutoutSessionDriving {
     }
     var rideSessionStateHandle: CutoutSessionStateHandle { current.rideSessionStateHandle }
     func currentLink() -> MobileLinkViewDto { current.currentLink() }
-    var scanState: DevicePickerScanState { current.scanState }
+    var scanState: DevicePickerScanState { scanner.scanState }
     var usesRustSessionCockpitTracking: Bool { current.usesRustSessionCockpitTracking }
     var rideMapStateHandle: MobileRideMapState? { current.rideMapStateHandle }
     var onDeviceSessionSnapshotChange: ((MobileDeviceSessionSnapshotDto) -> Void)? {

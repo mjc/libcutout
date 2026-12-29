@@ -3004,6 +3004,7 @@ final class CutoutAppModel {
     }
 
     private func attemptStoredDeviceAutoPairing() {
+        guard core.rideSessionStateHandle.linkView().canAutoPair else { return }
         let available = (device.scanState?.rows ?? []).filter(\.canConnect).map(\.id)
         guard let platformIdentifier = core.rideSessionStateHandle.automaticLinkTarget(available: available) else {
             return

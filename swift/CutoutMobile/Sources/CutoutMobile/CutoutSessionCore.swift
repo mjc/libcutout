@@ -460,9 +460,11 @@ public final class CutoutSessionCore: NSObject {
     public var records: [String] { diagnosticLog.values }
     public var droppedRecordCount: Int { diagnosticLog.droppedCount }
     public private(set) var hasObservedSpeedSnapshot = false
-    private var storedScanState = DevicePickerScanState(status: .idle, rows: [])
-    public var scanState: DevicePickerScanState {
-        onBleQueue { storedScanState }
+    // Renderers can read a published scan even while CoreBluetooth is busy.
+    private let scanPublication = Mutex(DevicePickerScanState(status: .idle, rows: []))
+    public private(set) var scanState: DevicePickerScanState {
+        get { scanPublication.withLock { $0 } }
+        set { scanPublication.withLock { $0 = newValue } }
     }
     public private(set) var faultHistoryReadback: FaultHistoryReadback?
     public private(set) var bmsSnapshot: BmsSnapshot?
@@ -475,9 +477,10 @@ public final class CutoutSessionCore: NSObject {
     @MainActor private var locationEnvironmentGeneration: UInt64 = 0
     @MainActor private var lastLocationAcquisition: MobileRideMapLocationAcquisitionDto?
     @MainActor private var rideMapStorageStatus: (error: MobileRideMapError?, isReady: Bool) = (nil, false)
-    private var storedProtocolIdentityCandidate: DevicePickerDiscoveryCandidate?
-    public var protocolIdentityCandidate: DevicePickerDiscoveryCandidate? {
-        onBleQueue { storedProtocolIdentityCandidate }
+    private let candidatePublication = Mutex<DevicePickerDiscoveryCandidate?>(nil)
+    public private(set) var protocolIdentityCandidate: DevicePickerDiscoveryCandidate? {
+        get { candidatePublication.withLock { $0 } }
+        set { candidatePublication.withLock { $0 = newValue } }
     }
     public var isRecordOnlyConnection: Bool {
         onBleQueue { isRecordOnly }
@@ -967,7 +970,7 @@ public final class CutoutSessionCore: NSObject {
         onBleQueue {
             let advertisement = advertisement.withVescNordicUartFallbackName()
             let snapshot = rustSessionState.observeDiscovery(observation: DiscoveryObservation(advertisement))
-            storedScanState = DevicePickerScanState(status: .scanning, discoverySnapshot: snapshot)
+            scanState = DevicePickerScanState(status: .scanning, discoverySnapshot: snapshot)
             publishScanState()
             fulfillPendingSavedConnectIfMatching(advertisement: advertisement, snapshot: snapshot)
         }
@@ -1091,7 +1094,7 @@ public final class CutoutSessionCore: NSObject {
                 )
                 record("central_scan=\(central.isScanning)")
             }
-            storedScanState = DevicePickerScanState(
+            scanState = DevicePickerScanState(
                 status: .scanning,
                 discoverySnapshot: rustSessionState.discoverySnapshot()
             )
@@ -1480,7 +1483,7 @@ public final class CutoutSessionCore: NSObject {
                     withServices: CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids)
                 self.record("central_nearby_scan=\(central.isScanning)")
             }
-            self.storedScanState = DevicePickerScanState(
+            self.scanState = DevicePickerScanState(
                 status: .scanning, discoverySnapshot: self.rustSessionState.discoverySnapshot())
             self.publishScanState()
             if self.connectionSnapshot.token == nil,
@@ -1813,17 +1816,17 @@ public final class CutoutSessionCore: NSObject {
                 case .scanning:
                     break
                 case .unavailable:
-                    storedScanState = DevicePickerScanState(status: .bluetoothUnavailable, rows: [])
+                    scanState = DevicePickerScanState(status: .bluetoothUnavailable, rows: [])
                     publishScanState()
                     setPhase(.bluetoothUnavailable(rawState: 4))
                     return
                 case .permissionDenied:
-                    storedScanState = .permissionDenied
+                    scanState = .permissionDenied
                     publishScanState()
                     setPhase(.bluetoothPermissionDenied)
                     return
                 }
-                storedScanState = DevicePickerScanState(status: .idle, rows: [testScript.candidate.pickerRow])
+                scanState = DevicePickerScanState(status: .idle, rows: [testScript.candidate.pickerRow])
                 publishScanState()
                 setPhase(.scanning)
                 if testScript.startsLive {
@@ -1840,7 +1843,7 @@ public final class CutoutSessionCore: NSObject {
             guard rustSessionState.captureLifecycleSnapshot().canPair else { return false }
             cancelPendingSavedConnect()
             if platformIdentifier == testScript.candidate.platformIdentifier,
-                storedScanState.rows.contains(where: { $0.id == platformIdentifier })
+                scanState.rows.contains(where: { $0.id == platformIdentifier })
             {
                 return pair(testScript: testScript, platformIdentifier: platformIdentifier)
             }
@@ -2000,7 +2003,7 @@ public final class CutoutSessionCore: NSObject {
                 rustSessionState.connectionAttemptSnapshot().transport == .connected
             else { return }
             if testScript.startsLive {
-                storedProtocolIdentityCandidate = testScript.candidate
+                protocolIdentityCandidate = testScript.candidate
                 publishProtocolIdentityCandidate()
             }
             guard let telemetry = testScript.telemetry else {
@@ -2151,7 +2154,7 @@ public final class CutoutSessionCore: NSObject {
                 self?.onBleQueue {
                     guard let self, self.rustSessionState.connectionAttemptIsCurrent(token: token) else { return }
                     self.connectionLinkDownOnBleQueue(token: token)
-                    self.storedScanState = DevicePickerScanState(status: .bluetoothUnavailable, rows: [])
+                    self.scanState = DevicePickerScanState(status: .bluetoothUnavailable, rows: [])
                     self.publishScanState()
                     self.setPhase(.bluetoothUnavailable(rawState: 4))
                 }
@@ -2228,13 +2231,13 @@ public final class CutoutSessionCore: NSObject {
 
         #if DEBUG
             if let testScript {
-                storedScanState = DevicePickerScanState(status: .idle, rows: [testScript.candidate.pickerRow])
+                scanState = DevicePickerScanState(status: .idle, rows: [testScript.candidate.pickerRow])
             } else {
-                storedScanState = DevicePickerScanState(
+                scanState = DevicePickerScanState(
                     status: .scanning, discoverySnapshot: rustSessionState.discoverySnapshot())
             }
         #else
-            storedScanState = DevicePickerScanState(
+            scanState = DevicePickerScanState(
                 status: .scanning, discoverySnapshot: rustSessionState.discoverySnapshot())
         #endif
         publishScanState()
@@ -2340,7 +2343,7 @@ public final class CutoutSessionCore: NSObject {
                 modelId: modelId
             )
             let pickerCandidate = DevicePickerDiscoveryCandidate(candidate: candidate)
-            storedProtocolIdentityCandidate = pickerCandidate
+            protocolIdentityCandidate = pickerCandidate
             publishProtocolIdentityCandidate()
             record("protocol_identity=\(candidate.detail)")
             return updateCaptureIdentity()
@@ -2369,7 +2372,7 @@ public final class CutoutSessionCore: NSObject {
         guard protocolIdentityCandidate != nil else {
             return
         }
-        storedProtocolIdentityCandidate = nil
+        protocolIdentityCandidate = nil
         publishProtocolIdentityCandidate()
     }
 
@@ -2407,7 +2410,7 @@ public final class CutoutSessionCore: NSObject {
         guard pickerCandidate != protocolIdentityCandidate else {
             return
         }
-        storedProtocolIdentityCandidate = pickerCandidate
+        protocolIdentityCandidate = pickerCandidate
         publishProtocolIdentityCandidate()
         record("protocol_identity=\(candidate.detail)")
     }
@@ -2984,14 +2987,14 @@ public final class CutoutSessionCore: NSObject {
     private func publishProtocolIdentityCandidate() {
         #if DEBUG
             if testScript == nil {
-                storedScanState = DevicePickerScanState(
-                    status: storedScanState.status,
+                scanState = DevicePickerScanState(
+                    status: scanState.status,
                     discoverySnapshot: rustSessionState.discoverySnapshot()
                 )
             }
         #else
-            storedScanState = DevicePickerScanState(
-                status: storedScanState.status,
+            scanState = DevicePickerScanState(
+                status: scanState.status,
                 discoverySnapshot: rustSessionState.discoverySnapshot()
             )
         #endif
@@ -3757,7 +3760,7 @@ extension CutoutSessionCore: CBCentralManagerDelegate {
                 connectionDeadlineWorkItem?.cancel()
                 publishConnectionSnapshot()
             }
-            storedScanState =
+            scanState =
                 state == .unauthorized
                 ? .permissionDenied
                 : DevicePickerScanState(status: .bluetoothUnavailable, rows: [])
@@ -3799,7 +3802,7 @@ extension CutoutSessionCore: CBCentralManagerDelegate {
                 break
             }
         }
-        storedScanState = DevicePickerScanState(
+        scanState = DevicePickerScanState(
             status: .scanning,
             discoverySnapshot: rustSessionState.discoverySnapshot()
         )
@@ -4008,6 +4011,18 @@ extension CutoutSessionCore: CBPeripheralDelegate {
             detectionCaptureOutcomes.append(outcome)
         }
         applyCaptureWriteOutcomes(detectionCaptureOutcomes)
+        if detectionResolution.protocolConflict, connectionSnapshot.readiness == .conflicted {
+            // The invalidating packet and cleared identity must reach the writer
+            // before it closes. No subsequent packet belongs to this decoder.
+            liveOwner?.invalidate()
+            liveOwner = nil
+            connectionDeadlineWorkItem?.cancel()
+            clearProtocolDetectionExpiry()
+            publishConnectionSnapshot()
+            finishCaptureAfterLinkDown()
+            if let notificationPeripheral { central?.cancelPeripheralConnection(notificationPeripheral) }
+            return
+        }
         if isDetectingProtocol {
             guard promoteProtocolDetectionIfResolved(on: notificationPeripheral) == .promoted
             else {
@@ -4561,7 +4576,7 @@ extension CutoutSessionCore {
         guard let identity = resolved.identity else { return false }
         let route = DevicePickerConnectionRoute(vehicleKind: identity.vehicleKind)
         let family = DeviceDetectionProtocolFamily(identity.protocol)
-        selectedModel = storedProtocolIdentityCandidate?.support.electricUnicycleModel
+        selectedModel = protocolIdentityCandidate?.support.electricUnicycleModel
         annotateDetection("protocol_detection_resolved=\(family.detectionAnnotation)")
         if let route { annotateDetection("route=\(route.rawValue)") }
         buildOwner(for: peripheral)
