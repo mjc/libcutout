@@ -147,9 +147,85 @@ pub fn mobile_controller_battery_projection(
     }
 }
 
+/// Pack and Settings use the same reading and the next monotonic redraw time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobilePackBatteryDisplayDto {
+    /// Valid percentage, including an empty pack.
+    pub percent: u8,
+    /// Show the estimate indicator.
+    pub is_estimated: bool,
+    /// First instant the selected controller sample is no longer eligible.
+    pub refresh_at_ms: Option<u64>,
+}
+
+/// BMS readings follow the pack snapshot lifetime. Otherwise use Ride's source clocks.
+#[must_use]
+#[uniffi::export]
+pub fn mobile_resolve_pack_battery(
+    bms_percent: Option<u8>,
+    bms_estimated: bool,
+    reported: Option<crate::MobileHorizonBatteryReadingDto>,
+    estimated: Option<crate::MobileHorizonBatteryReadingDto>,
+    now_ms: u64,
+) -> Option<MobilePackBatteryDisplayDto> {
+    if let Some(percent) = bms_percent.filter(|&percent| percent <= 100) {
+        return Some(MobilePackBatteryDisplayDto {
+            percent,
+            is_estimated: bms_estimated,
+            refresh_at_ms: None,
+        });
+    }
+    let selected = crate::mobile_resolve_horizon_battery(reported, estimated, now_ms)?;
+    // Ride accepts the inclusive boundary. Schedule the first millisecond beyond it.
+    let refresh_at_ms = selected
+        .observed_at_ms
+        .checked_add(cutout_core::RIDE_SESSION_STALE_AFTER.as_milliseconds())
+        .and_then(|end| end.checked_add(1));
+    Some(MobilePackBatteryDisplayDto {
+        percent: selected.percent,
+        is_estimated: selected.is_estimated,
+        refresh_at_ms,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pack_battery_prefers_bms_and_rechecks_each_controller_source_at_its_own_expiry() {
+        let reading = |percent, observed_at_ms| {
+            Some(crate::MobileHorizonBatteryReadingDto {
+                percent,
+                observed_at_ms: Some(observed_at_ms),
+            })
+        };
+        let resolve = |bms, now| {
+            mobile_resolve_pack_battery(bms, false, reading(0, 1_000), reading(54, 2_000), now)
+        };
+        let bms = resolve(Some(62), 3_000).unwrap();
+        assert_eq!((bms.percent, bms.refresh_at_ms), (62, None));
+        let reported = resolve(Some(101), 3_000).unwrap();
+        assert_eq!(
+            (
+                reported.percent,
+                reported.is_estimated,
+                reported.refresh_at_ms
+            ),
+            (0, false, Some(3_001))
+        );
+        let estimated = resolve(None, 3_001).unwrap();
+        assert_eq!(
+            (
+                estimated.percent,
+                estimated.is_estimated,
+                estimated.refresh_at_ms
+            ),
+            (54, true, Some(4_001))
+        );
+        assert_eq!(resolve(None, 4_001), None);
+        assert_eq!(resolve(None, 999), None);
+    }
 
     #[test]
     fn native_projection_preserves_zero_and_live_absence() {
