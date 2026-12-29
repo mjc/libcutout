@@ -2599,7 +2599,7 @@ public enum RideHeroReadout: Equatable, Hashable, Sendable {
                 baseFreshness
             }
         let severity = rideHeroSeverity(snapshot?.warning ?? .unknown)
-        guard let boardSpeed = snapshot?.boardSpeed else {
+        guard let boardSpeed = snapshot?.boardSpeed, speedFreshness != .unavailable else {
             return .unavailable(freshness: speedFreshness, severity: severity)
         }
         let displayedSpeed =
