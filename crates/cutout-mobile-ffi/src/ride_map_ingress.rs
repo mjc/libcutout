@@ -138,6 +138,9 @@ pub struct MobileRideMapLocationDemandReceipt {
 #[uniffi::export]
 impl MobileRideMapLocationDemandController {
     /// Orders environment observations and binds each result to its generation.
+    ///
+    /// # Errors
+    /// Returns a [`MobileRideMapCoreErrorDto`] if location demand generations are exhausted.
     pub fn observe_environment(
         self: &Arc<Self>,
         environment: MobileRideMapLocationEnvironmentDto,
@@ -661,7 +664,10 @@ mod tests {
         let replacement = core.start_gps_only(4_000).unwrap();
         assert_ne!(replacement.recording_token, first.recording_token);
 
-        assert!(callback.finish().unwrap().is_empty());
+        assert_eq!(
+            callback.finish().unwrap(),
+            [] as [MobileRideMapCoreOutcomeDto; 0]
+        );
         let current = core
             .admit_location_callback(5_000, sample(4).wall_clock_unix_ms, vec![sample(4)])
             .unwrap();

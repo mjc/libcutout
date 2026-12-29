@@ -157,14 +157,16 @@ impl CutoutSessionStateHandle {
     }
 
     pub fn ride_restoration_marker_read_failed(&self) -> bool {
-        matches!(
-            self.lock_inner()
-                .session_state()
-                .connection
-                .restoration
-                .phase(),
-            RideRestorationPhase::MarkerReadFailed
-        )
+        match self
+            .lock_inner()
+            .session_state()
+            .connection
+            .restoration
+            .phase()
+        {
+            RideRestorationPhase::MarkerReadFailed => true,
+            _ => false,
+        }
     }
 }
 
@@ -172,7 +174,7 @@ fn finish_link_restoration_if_ready(
     inner: &mut crate::MobileSessionState,
     effect: &MobileRideRestorationEffectDto,
 ) {
-    if matches!(effect, MobileRideRestorationEffectDto::Finished) {
+    if let MobileRideRestorationEffectDto::Finished = effect {
         inner.observe_link(cutout_core::LinkEvent::RestorationFinished, None, None);
     }
 }

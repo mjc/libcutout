@@ -330,10 +330,7 @@ pub fn mobile_charging_effective_sync_status(
             if blocked_operations_error.is_some() || blocked_reasons.is_empty() {
                 return reported;
             }
-            if blocked_reasons
-                .iter()
-                .any(|reason| *reason == MobileChargingBlockReasonDto::Conflict)
-            {
+            if blocked_reasons.contains(&MobileChargingBlockReasonDto::Conflict) {
                 MobileChargingCommunitySyncStatusDto::Conflict
             } else {
                 MobileChargingCommunitySyncStatusDto::Rejected
@@ -1259,6 +1256,10 @@ impl MobileChargingMapOwner {
 
     /// Begins a create or edit mutation and allocates an observation ticket for its readback.
     #[must_use]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exports own option values"
+    )]
     pub fn begin_save(
         &self,
         spot: Option<MobileChargingSpotDto>,
@@ -1939,7 +1940,7 @@ mod tests {
         );
 
         let snap = owner.snapshot();
-        assert!(snap.spots.is_empty());
+        assert_eq!(snap.spots, [] as [MobileChargingSpotDto; 0]);
         assert!(snap.selected.is_none());
         assert!(snap.cursor.is_none());
         assert!(!snap.has_more);
@@ -2001,8 +2002,8 @@ mod tests {
     #[test]
     fn vote_withdrawal_and_resolution_enforce_ownership_and_fences() {
         let owner = MobileChargingMapOwner::new(MobileChargingFilterDto::default());
-        let owned = spot("owned", 7, MobileChargingStatusDto::Published);
-        let mut unowned = owned.clone();
+        let saved = spot("owned", 7, MobileChargingStatusDto::Published);
+        let mut unowned = saved.clone();
         unowned.id = "other".into();
         unowned.owned = false;
 
@@ -2014,11 +2015,11 @@ mod tests {
                     req.generation,
                     req.request_ticket,
                     false,
-                    page(vec![owned.clone()], None),
+                    page(vec![saved.clone()], None),
                 )
                 .applied
         );
-        assert!(owner.select_spot(owned.clone()));
+        assert!(owner.select_spot(saved.clone()));
 
         assert_eq!(
             owner.begin_withdrawal(unowned),
@@ -2036,7 +2037,7 @@ mod tests {
             MobileChargingVoteStart::Busy
         );
         assert_eq!(
-            owner.begin_withdrawal(owned.clone()),
+            owner.begin_withdrawal(saved.clone()),
             MobileChargingWithdrawalStart::Busy
         );
         let vote_ticket = owner.begin_observation();
@@ -2047,12 +2048,12 @@ mod tests {
             Some(tombstone.clone()),
             None
         ));
-        assert!(owner.snapshot().spots.is_empty());
+        assert_eq!(owner.snapshot().spots, [] as [MobileChargingSpotDto; 0]);
         assert_eq!(owner.snapshot().selected, Some(tombstone));
 
         let MobileChargingWithdrawalStart::Start {
             request: withdraw_req,
-        } = owner.begin_withdrawal(owned.clone())
+        } = owner.begin_withdrawal(saved.clone())
         else {
             panic!("expected withdrawal start");
         };
@@ -2060,7 +2061,7 @@ mod tests {
         assert!(owner.is_withdrawn("owned".into()));
         assert!(owner.snapshot().selected.is_none());
         assert_eq!(
-            owner.begin_withdrawal(owned),
+            owner.begin_withdrawal(saved),
             MobileChargingWithdrawalStart::AlreadyWithdrawn
         );
         assert_eq!(
@@ -2322,7 +2323,7 @@ mod tests {
             None,
             false,
         ));
-        assert!(owner.snapshot().spots.is_empty());
+        assert_eq!(owner.snapshot().spots, [] as [MobileChargingSpotDto; 0]);
         assert!(owner.snapshot().selected.is_none());
     }
 

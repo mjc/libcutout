@@ -227,21 +227,17 @@ impl CutoutSessionStateHandle {
         let snapshot = self.lock_inner().capture_snapshot();
         let active_generation = snapshot
             .attempt
-            .filter(|attempt| {
-                matches!(
-                    attempt.stage,
-                    CaptureStage::Recording
-                        | CaptureStage::Saving
-                        | CaptureStage::SaveFailed
-                        | CaptureStage::Finalizing
-                )
+            .filter(|attempt| match attempt.stage {
+                CaptureStage::Recording
+                | CaptureStage::Saving
+                | CaptureStage::SaveFailed
+                | CaptureStage::Finalizing => true,
+                _ => false,
             })
             .map(|attempt| MobileCaptureGenerationDto::from(attempt.generation));
-        let is_finishing = snapshot.attempt.is_some_and(|attempt| {
-            matches!(
-                attempt.stage,
-                CaptureStage::Saving | CaptureStage::Finalizing
-            )
+        let is_finishing = snapshot.attempt.is_some_and(|attempt| match attempt.stage {
+            CaptureStage::Saving | CaptureStage::Finalizing => true,
+            _ => false,
         });
         let finish_availability = match snapshot.attempt {
             Some(attempt)

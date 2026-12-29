@@ -1,5 +1,5 @@
 //! The Watch receives opaque revisions so a dropped frame cannot lose a change.
-//! Only the Watch knows when WidgetKit was actually asked to refresh.
+//! Only the Watch knows when `WidgetKit` was actually asked to refresh.
 
 use super::MobileWatchDeliveryHandle;
 
@@ -79,10 +79,12 @@ impl WatchComplications {
         if self.last.as_ref() != Some(&next) {
             self.observation_id = uuid::Uuid::new_v4().to_string();
         }
-        let publish_readings = matches!(
-            next.lifecycle.state,
-            MobileWatchFrameStateDto::Live | MobileWatchFrameStateDto::Charging
-        ) && next.has_reading();
+        let publish_readings = match next.lifecycle.state {
+            MobileWatchFrameStateDto::Live | MobileWatchFrameStateDto::Charging => {
+                next.has_reading()
+            }
+            _ => false,
+        };
         self.last = Some(next);
         MobileWatchComplicationPlanDto {
             lifecycle_id: self.lifecycle_id.clone(),

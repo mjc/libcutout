@@ -138,6 +138,7 @@ impl MobileRgbLightingAccessoryStore {
     /// or unreadable. Keeping this recovery policy here prevents platform clients from deciding
     /// whether corrupt product state should be discarded.
     #[uniffi::constructor]
+    #[must_use]
     pub fn load(bytes: Option<Vec<u8>>) -> Arc<Self> {
         match bytes {
             None => Self::new(),

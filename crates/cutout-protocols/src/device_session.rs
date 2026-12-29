@@ -585,13 +585,11 @@ impl DeviceSession {
                     snapshot.footpad_contact_observed_at_ms = None;
                     snapshot.footpad_adc1_observed_at_ms = None;
                     snapshot.footpad_adc2_observed_at_ms = None;
-                    if matches!(
-                        snapshot.ride_stop_reason,
-                        Some(
-                            cutout_core::RideStopReasonDto::SwitchHalf
-                                | cutout_core::RideStopReasonDto::SwitchFull
-                        )
-                    ) {
+                    if let Some(
+                        cutout_core::RideStopReasonDto::SwitchHalf
+                        | cutout_core::RideStopReasonDto::SwitchFull,
+                    ) = snapshot.ride_stop_reason
+                    {
                         snapshot.ride_stop_reason = None;
                     }
                 }

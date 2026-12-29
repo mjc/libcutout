@@ -81,6 +81,7 @@ impl std::fmt::Debug for MobileLiveCaptureHistoryClient {
 #[uniffi::export]
 impl MobileLiveCaptureHistoryClient {
     #[uniffi::constructor]
+    #[must_use]
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::default(),
@@ -145,15 +146,19 @@ impl MobileLiveCaptureHistoryClient {
         &self,
         stage: Option<crate::MobileCaptureStageDto>,
     ) -> MobileLiveCaptureHistoryRequestDecisionDto {
-        let mut state = self
+        let mut guard = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.pending_saved_lifecycle_publish = stage == Some(crate::MobileCaptureStageDto::Saved);
-        state.start(None)
+        guard.pending_saved_lifecycle_publish = stage == Some(crate::MobileCaptureStageDto::Saved);
+        guard.start(None)
     }
 
     /// Accepts a successful page only when it still owns the current request.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exports own option values"
+    )]
     pub fn complete_success(
         &self,
         request: MobileLiveCaptureHistoryRequestDto,

@@ -199,6 +199,10 @@ pub enum MobileHorizonFootpadContactSummaryDto {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "UniFFI record mirrors independent footpad contact and channel flags"
+)]
 pub struct MobileHorizonFootpadRidgeDto {
     pub mode: MobileHorizonFootpadRidgeModeDto,
     pub contact_summary: MobileHorizonFootpadContactSummaryDto,
@@ -308,6 +312,10 @@ impl MobileRideEfficiencyTrackerHandle {
 
     /// Project the rail and admit at most one measured interval for both native clients.
     #[must_use]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exports own scope records"
+    )]
     pub fn observe_horizon(
         &self,
         input: MobileHorizonPowerFlowInputDto,
@@ -749,6 +757,10 @@ const HORIZON_WRIST_MAX_CLOCK_SKEW_MS: u64 = 10_000;
 
 /// Both wrist transports encode this single publication and share its deadline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "UniFFI record exposes independent per-field wrist freshness flags"
+)]
 pub struct MobileHorizonWristFrameDto {
     pub generation: Option<u64>,
     pub connected: bool,
@@ -1133,7 +1145,10 @@ pub struct MobileRideVehicleDto {
 
 fn is_balance_package(application: Option<crate::MobileVescApplicationDiscoveryDto>) -> bool {
     use crate::MobileVescApplicationDiscoveryDto as App;
-    matches!(application, Some(App::Refloat | App::Float))
+    match application {
+        Some(App::Refloat | App::Float) => true,
+        _ => false,
+    }
 }
 
 /// Resolve the identity once for Ride, Watch, diagnostics and vehicle preferences.
@@ -1217,15 +1232,19 @@ pub(crate) fn verified_attempt(link: &crate::MobileConnectionAttemptSnapshotDto)
 /// Project a live transport or a demo. A verified link can enter Ride before telemetry.
 #[uniffi::export]
 #[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI exports own option records"
+)]
 pub fn mobile_ride_link_projection(
     stage: Option<crate::MobileLinkStageDto>,
     attempt: Option<crate::MobileConnectionAttemptSnapshotDto>,
     demo_lost: Option<bool>,
     has_readings: bool,
-    stale: bool,
+    is_stale: bool,
 ) -> MobileRideLinkProjection {
     use crate::MobileLinkStageDto as Stage;
-    use MobileHorizonConnectionStateDto as State;
+    use MobileHorizonConnectionStateDto as HorizonState;
     use MobileRideLinkProgress as Progress;
     let verified = attempt
         .as_ref()
@@ -1244,20 +1263,20 @@ pub fn mobile_ride_link_projection(
         )
         | None => Progress::Idle,
     };
-    let state = if let Some(is_lost) = demo_lost {
-        State::Demo { is_lost }
+    let connection_state = if let Some(is_lost) = demo_lost {
+        HorizonState::Demo { is_lost }
     } else if verified {
         if has_readings {
-            State::VerifiedTelemetry { is_stale: stale }
+            HorizonState::VerifiedTelemetry { is_stale }
         } else {
-            State::WaitingForData
+            HorizonState::WaitingForData
         }
     } else if stage == Some(Stage::Retrying) {
-        State::Reconnecting
+        HorizonState::Reconnecting
     } else if progress == Progress::Idle {
-        State::Disconnected
+        HorizonState::Disconnected
     } else {
-        State::Connecting
+        HorizonState::Connecting
     };
     MobileRideLinkProjection {
         transport_active: attempt.as_ref().is_some_and(|link| {
@@ -1270,12 +1289,16 @@ pub fn mobile_ride_link_projection(
         verified,
         return_to_picker: demo_lost.is_none() && !verified && progress == Progress::Idle,
         progress,
-        condition: mobile_resolve_horizon_connection_condition(state),
+        condition: mobile_resolve_horizon_connection_condition(connection_state),
     }
 }
 
 /// A zero reading is present. A timestamp alone does not make an empty snapshot visible.
 #[derive(Clone, Copy, Debug, Default, uniffi::Record)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "UniFFI record exposes independent telemetry reading presence flags"
+)]
 pub struct MobileRideReadingPresence {
     pub speed: bool,
     pub voltage: bool,
@@ -2475,7 +2498,10 @@ mod tests {
             ),
             (0, 0)
         );
+        assert_footpad_zero_reading_stays_analog();
+    }
 
+    fn assert_footpad_zero_reading_stays_analog() {
         let zero = mobile_project_horizon_footpad_ridge_timed(MobileHorizonFootpadRidgeInputDto {
             footpad: Some(MobileFootpadTelemetryV2Dto {
                 state: 3,
@@ -2859,13 +2885,21 @@ mod tests {
         }
 
         // Unknown + Refloat resolves to Balance and integrates; losing Refloat resets and withholds.
+        assert_efficiency_unknown_refloat_transitions(&tracker, base_scope);
+    }
+
+    fn assert_efficiency_unknown_refloat_transitions(
+        tracker: &MobileRideEfficiencyTrackerHandle,
+        base_scope: MobileRideEfficiencyScopeDto,
+    ) {
+        use crate::MobileVescApplicationDiscoveryDto::{Absent, Pending, Refloat};
         let unknown_refloat = MobileRideEfficiencyScopeDto {
             vehicle_kind: MobileVehicleKindDto::Unknown,
             vesc_application: Some(Refloat),
             ..base_scope.clone()
         };
         let _ = observe_efficiency(
-            &tracker,
+            tracker,
             unknown_refloat.clone(),
             40_000,
             720_000,
@@ -2874,7 +2908,7 @@ mod tests {
             Some(900),
         );
         let _ = observe_efficiency(
-            &tracker,
+            tracker,
             unknown_refloat,
             45_000,
             720_000,
@@ -2892,7 +2926,7 @@ mod tests {
             ..base_scope.clone()
         };
         let _ = observe_efficiency(
-            &tracker,
+            tracker,
             unknown_pending,
             46_000,
             720_000,
@@ -2910,7 +2944,7 @@ mod tests {
             ..base_scope.clone()
         };
         let _ = observe_efficiency(
-            &tracker,
+            tracker,
             unknown_absent,
             47_000,
             720_000,
@@ -2929,7 +2963,7 @@ mod tests {
             ..base_scope
         };
         let _ = observe_efficiency(
-            &tracker,
+            tracker,
             scooter.clone(),
             48_000,
             720_000,
@@ -2942,7 +2976,7 @@ mod tests {
             MobileRideEfficiencyStatusDto::Learning
         );
         let _ = observe_efficiency(
-            &tracker,
+            tracker,
             scooter,
             53_000,
             720_000,
@@ -3414,6 +3448,14 @@ mod tests {
             battery_available: false,
             ..base
         };
+        assert_ride_layout_generation_transition(replacement, unknown, scooter);
+    }
+
+    fn assert_ride_layout_generation_transition(
+        replacement: MobileHorizonRideLayoutInputDto,
+        unknown: MobileHorizonRideLayoutProjectionDto,
+        scooter: MobileHorizonRideLayoutProjectionDto,
+    ) {
         let pending = mobile_resolve_horizon_ride_layout(replacement);
         assert_eq!(
             pending,

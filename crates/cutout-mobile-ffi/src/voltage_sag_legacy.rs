@@ -1,4 +1,4 @@
-//! Rust-owned interpretation of legacy UserDefaults voltage-sag records.
+//! Rust-owned interpretation of legacy `UserDefaults` voltage-sag records.
 
 use cutout_core::{EffectiveResistance, VoltageSagEstimator, VoltageSagModel};
 use libcutout_persistence::{VoltageSagLegacyImport, VoltageSagModelRecord};
@@ -157,6 +157,11 @@ impl RideDatabaseHandle {
 
 /// Parses, identifies and validates a legacy record using the Rust model rules.
 #[uniffi::export]
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI exports own strings and byte buffers"
+)]
 pub fn inspect_voltage_sag_legacy_record(
     device_identity: String,
     bytes: Vec<u8>,
@@ -189,6 +194,7 @@ pub fn inspect_voltage_sag_legacy_record(
 
 /// Encodes a fallback record after validating it against the Rust model rules.
 #[uniffi::export]
+#[must_use]
 pub fn encode_voltage_sag_legacy_record(
     device_identity: String,
     model: MobileVoltageSagModelDto,
@@ -345,45 +351,44 @@ mod tests {
         );
     }
 
+    struct TempDatabase {
+        path: std::path::PathBuf,
+        handle: Option<std::sync::Arc<RideDatabaseHandle>>,
+    }
+
+    impl TempDatabase {
+        fn open(path: std::path::PathBuf) -> Self {
+            let handle = crate::open_ride_database(path.to_string_lossy().into_owned())
+                .expect("open temp ride database");
+            Self {
+                path,
+                handle: Some(handle),
+            }
+        }
+
+        fn handle(&self) -> &RideDatabaseHandle {
+            self.handle.as_deref().expect("database open")
+        }
+
+        fn close(&mut self) {
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.inner.clone().shutdown();
+            }
+        }
+    }
+
+    impl Drop for TempDatabase {
+        fn drop(&mut self) {
+            self.close();
+            let _ = std::fs::remove_file(&self.path);
+            let _ = std::fs::remove_file(self.path.with_extension("sqlite-wal"));
+            let _ = std::fs::remove_file(self.path.with_extension("sqlite-shm"));
+        }
+    }
+
     #[test]
     fn reconcile_enforces_precedence_tombstones_validation_and_retry() {
-        use std::sync::Arc;
         use uuid::Uuid;
-
-        struct TempDatabase {
-            path: std::path::PathBuf,
-            handle: Option<Arc<RideDatabaseHandle>>,
-        }
-
-        impl TempDatabase {
-            fn open(path: std::path::PathBuf) -> Self {
-                let handle = crate::open_ride_database(path.to_string_lossy().into_owned())
-                    .expect("open temp ride database");
-                Self {
-                    path,
-                    handle: Some(handle),
-                }
-            }
-
-            fn handle(&self) -> &RideDatabaseHandle {
-                self.handle.as_deref().expect("database open")
-            }
-
-            fn close(&mut self) {
-                if let Some(handle) = self.handle.take() {
-                    let _ = handle.inner.clone().shutdown();
-                }
-            }
-        }
-
-        impl Drop for TempDatabase {
-            fn drop(&mut self) {
-                self.close();
-                let _ = std::fs::remove_file(&self.path);
-                let _ = std::fs::remove_file(self.path.with_extension("sqlite-wal"));
-                let _ = std::fs::remove_file(self.path.with_extension("sqlite-shm"));
-            }
-        }
 
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-ffi-voltage-sag-{}.sqlite",
@@ -476,6 +481,17 @@ mod tests {
         );
 
         // Deletion tombstone blocks older and tied records, allows strictly newer ones.
+        assert_voltage_sag_tombstone_and_retry(&mut db, path, &id, older, newer);
+    }
+
+    fn assert_voltage_sag_tombstone_and_retry(
+        db: &mut TempDatabase,
+        path: std::path::PathBuf,
+        id: &str,
+        older: MobileVoltageSagModelDto,
+        newer: MobileVoltageSagModelDto,
+    ) {
+        let id = id.to_owned();
         db.handle()
             .remove_voltage_sag_model_at(id.clone(), 4_000)
             .unwrap();

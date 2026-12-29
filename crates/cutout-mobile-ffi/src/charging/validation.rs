@@ -17,6 +17,7 @@ pub enum MobileChargingPriceDraftDto {
 /// signs, exponent notation, and mixed separators are rejected.
 #[must_use]
 #[uniffi::export]
+#[allow(clippy::needless_pass_by_value, reason = "UniFFI exports own strings")]
 pub fn mobile_charging_parse_price_draft(
     cost: MobileChargingCostDto,
     amount: String,

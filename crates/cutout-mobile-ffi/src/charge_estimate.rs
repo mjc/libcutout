@@ -523,6 +523,10 @@ impl MobileChargeEstimator {
 
     /// Only an attempt verified by the link owner can contribute samples. Pass the
     /// settings token separately so a stale settings callback cannot supply a profile.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exports own option values"
+    )]
     pub fn observe_session(
         &self,
         connection: Option<MobileConnectionAttemptSnapshotDto>,

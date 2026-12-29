@@ -8514,7 +8514,7 @@ fn history_cursor(
         .transpose()
 }
 
-fn history_page_dto(page: persistence::RidePage) -> MobileRidePageDto {
+fn history_page_dto(page: &persistence::RidePage) -> MobileRidePageDto {
     MobileRidePageDto {
         rides: page.rides().iter().map(mobile_ride_record_dto).collect(),
         next_cursor: page.next_cursor().map(|cursor| MobileRideCursorDto {
@@ -8525,7 +8525,7 @@ fn history_page_dto(page: persistence::RidePage) -> MobileRidePageDto {
 }
 
 fn history_vehicle_dto(
-    option: persistence::RideHistoryVehicleOption,
+    option: &persistence::RideHistoryVehicleOption,
 ) -> MobileRideHistoryVehicleOptionDto {
     MobileRideHistoryVehicleOptionDto {
         platform_identifier: option.platform_identifier().to_owned(),
@@ -8957,7 +8957,7 @@ impl RideDatabaseHandle {
         let limit = mobile_query_limit(limit)?;
         self.inner
             .list_rides_filtered(cursor, limit, mobile_history_query(&filter))
-            .map(history_page_dto)
+            .map(|page| history_page_dto(&page))
             .map_err(map_ride_database_error)
     }
 
@@ -8975,7 +8975,7 @@ impl RideDatabaseHandle {
     ) -> Result<Vec<MobileRideHistoryVehicleOptionDto>, MobileRideDatabaseError> {
         self.inner
             .list_ride_history_vehicle_options()
-            .map(|options| options.into_iter().map(history_vehicle_dto).collect())
+            .map(|options| options.iter().map(history_vehicle_dto).collect())
             .map_err(map_ride_database_error)
     }
 
@@ -17163,6 +17163,10 @@ impl VescReadOnlySession {
     }
 
     /// Drives one input and returns owned outputs plus any stable error DTO.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exports own record values"
+    )]
     pub fn ingest_checked(&self, input: MobileSessionInputDto) -> MobileSessionStepResultDto {
         let core_input = SessionInputDto::from(&input);
         let (result, snapshot) = {

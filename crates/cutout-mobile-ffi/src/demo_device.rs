@@ -22,6 +22,10 @@ use crate::{
 
 /// Rust-owned demo state consumed by native Demo Mode drivers.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "UniFFI record exposes independent demo status flags"
+)]
 pub struct MobileDemoStatusDto {
     pub in_dropout: bool,
     pub telemetry_lost: bool,
@@ -855,53 +859,60 @@ fn process_pending_settings_and_actions(
     }
 
     if inner.profile == DemoVehicleProfile::ElectricUnicycle {
-        let actions = session_state.actions_snapshot();
-        for action in actions.actions {
-            match action.id {
-                MobileDeviceActionIdDto::ResetTripMeter => {
-                    if action.status == crate::MobileDeviceActionStatusDto::SentWithoutConfirmation
-                    {
-                        // The reported trip already had the previous offset removed, so add it
-                        // back to recover the raw counter before storing the new baseline.
-                        // Apply once: the protocol has no completion acknowledgement, so a
-                        // second request is indistinguishable while the status stays
-                        // SentWithoutConfirmation and must not keep moving the baseline.
-                        if !inner.trip_reset_handled {
-                            let raw_trip_mm = inner
-                                .latest_frame
-                                .trip_distance_mm
-                                .saturating_add(inner.aero.trip_reset_offset_mm);
-                            inner.aero.trip_reset_offset_mm = raw_trip_mm;
-                            inner.latest_frame.trip_distance_mm = 0;
-                            inner.trip_reset_handled = true;
-                        }
-                    } else {
-                        inner.trip_reset_handled = false;
+        process_pending_euc_actions(session_state, inner, monotonic_ms);
+    }
+}
+
+fn process_pending_euc_actions(
+    session_state: &CutoutSessionStateHandle,
+    inner: &mut FakeDemoDeviceInner,
+    monotonic_ms: u64,
+) {
+    let actions = session_state.actions_snapshot();
+    for action in actions.actions {
+        match action.id {
+            MobileDeviceActionIdDto::ResetTripMeter => {
+                if action.status == crate::MobileDeviceActionStatusDto::SentWithoutConfirmation {
+                    // The reported trip already had the previous offset removed, so add it
+                    // back to recover the raw counter before storing the new baseline.
+                    // Apply once: the protocol has no completion acknowledgement, so a
+                    // second request is indistinguishable while the status stays
+                    // SentWithoutConfirmation and must not keep moving the baseline.
+                    if !inner.trip_reset_handled {
+                        let raw_trip_mm = inner
+                            .latest_frame
+                            .trip_distance_mm
+                            .saturating_add(inner.aero.trip_reset_offset_mm);
+                        inner.aero.trip_reset_offset_mm = raw_trip_mm;
+                        inner.latest_frame.trip_distance_mm = 0;
+                        inner.trip_reset_handled = true;
                     }
+                } else {
+                    inner.trip_reset_handled = false;
                 }
-                MobileDeviceActionIdDto::GyroCalibration => {
-                    if action.requested_step != inner.last_gyro_action_step {
-                        inner.last_gyro_action_step = action.requested_step;
-                        inner.aero.gyro_calibration_state = match action.requested_step {
-                            Some(MobileDeviceActionStepDto::PrepareGyroCalibration) => 2,
-                            Some(MobileDeviceActionStepDto::StartGyroCalibration) => 0,
-                            _ => inner.aero.gyro_calibration_state,
-                        };
-                        let frame = encode_veteran_frame(
-                            &inner.latest_frame,
-                            &inner.aero,
-                            8,
-                            inner.step_count,
-                            inner.parked || inner.charging,
-                        );
-                        let _ = session_state.ingest_device_session(
-                            inner.token.clone(),
-                            veteran_notification(monotonic_ms, frame),
-                        );
-                    }
-                }
-                MobileDeviceActionIdDto::Horn => {}
             }
+            MobileDeviceActionIdDto::GyroCalibration => {
+                if action.requested_step != inner.last_gyro_action_step {
+                    inner.last_gyro_action_step = action.requested_step;
+                    inner.aero.gyro_calibration_state = match action.requested_step {
+                        Some(MobileDeviceActionStepDto::PrepareGyroCalibration) => 2,
+                        Some(MobileDeviceActionStepDto::StartGyroCalibration) => 0,
+                        _ => inner.aero.gyro_calibration_state,
+                    };
+                    let frame = encode_veteran_frame(
+                        &inner.latest_frame,
+                        &inner.aero,
+                        8,
+                        inner.step_count,
+                        inner.parked || inner.charging,
+                    );
+                    let _ = session_state.ingest_device_session(
+                        inner.token.clone(),
+                        veteran_notification(monotonic_ms, frame),
+                    );
+                }
+            }
+            MobileDeviceActionIdDto::Horn => {}
         }
     }
 }

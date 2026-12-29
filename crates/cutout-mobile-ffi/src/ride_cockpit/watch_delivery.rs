@@ -1,4 +1,4 @@
-//! Rust-owned scheduling and acknowledgement policy for WatchConnectivity delivery.
+//! Rust-owned scheduling and acknowledgement policy for `WatchConnectivity` delivery.
 use std::sync::{Mutex, PoisonError};
 
 /// State fields that cause a durable watch context refresh when their value changes.
@@ -17,7 +17,7 @@ pub struct MobileWatchTransitionStateDto {
     pub shows_warning_ring: Option<bool>,
 }
 
-/// WatchConnectivity effects selected for one frame and delivery request.
+/// `WatchConnectivity` effects selected for one frame and delivery request.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Record)]
 pub struct MobileWatchDeliveryDecision {
     /// Replace the watch's durable application context with the current frame.
@@ -49,7 +49,7 @@ impl WatchDeliveryState {
     }
 }
 
-/// Owns Watch delivery timing and state-change coalescing for one WCSession.
+/// Owns Watch delivery timing and state-change coalescing for one `WCSession`.
 #[derive(Debug, Default, uniffi::Object)]
 pub struct MobileWatchDeliveryHandle {
     state: Mutex<WatchDeliveryState>,
@@ -63,8 +63,9 @@ impl MobileWatchDeliveryHandle {
 
 #[uniffi::export]
 impl MobileWatchDeliveryHandle {
-    /// Create an independent policy for a WatchConnectivity session.
+    /// Create an independent policy for a `WatchConnectivity` session.
     #[uniffi::constructor]
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -88,6 +89,10 @@ impl MobileWatchDeliveryHandle {
     /// throttled to 500 ms. Notices are transient reachable messages and never replace context.
     /// Failed context writes must be reported with `record_application_context_result` so the
     /// state remains due. An unexpected clock rollback makes timed work due.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exports own record values"
+    )]
     pub fn decide(
         &self,
         now_ms: u64,
@@ -124,7 +129,7 @@ impl MobileWatchDeliveryHandle {
         state.last_context_at_ms = Some(now_ms);
     }
 
-    /// Record that a reachable message was handed to WatchConnectivity.
+    /// Record that a reachable message was handed to `WatchConnectivity`.
     pub fn record_message_dispatched(&self, now_ms: u64) {
         self.lock().last_message_at_ms = Some(now_ms);
     }

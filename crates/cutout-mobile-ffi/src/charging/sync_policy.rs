@@ -68,6 +68,10 @@ pub struct MobileChargingCommunitySyncPlan {
 }
 
 #[derive(Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "Independent sync, retry, and deletion lifecycle flags"
+)]
 struct CommunityOwnerState {
     reports: HashMap<Uuid, Arc<MobileChargingContentReport>>,
     generation: u64,
@@ -115,6 +119,7 @@ pub struct MobileChargingCommunityOwner {
 #[uniffi::export]
 impl MobileChargingCommunityOwner {
     #[uniffi::constructor]
+    #[must_use]
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
     }
@@ -1169,7 +1174,10 @@ mod tests {
                 "{persisted:?}"
             );
         }
+        assert_registration_failure_and_public_refresh_reconciliation();
+    }
 
+    fn assert_registration_failure_and_public_refresh_reconciliation() {
         let failure_cases = [
             (
                 MobileChargingSyncCredentialState::RegistrationStarted,
@@ -1220,7 +1228,6 @@ mod tests {
                 "{persisted:?} / {error:?}"
             );
         }
-
         assert_eq!(
             mobile_charging_reconcile_public_refresh(MobileChargingSyncCredentialState::Deleted),
             MobileChargingRegistrationResolution::Deleted

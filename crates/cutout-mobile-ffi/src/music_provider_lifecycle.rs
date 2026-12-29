@@ -96,16 +96,14 @@ impl MobileMusicHistoryPolicyOwner {
             .inner
             .default_music_history_policy()
             .map_err(crate::map_ride_database_error)?;
-        let current = if !current.initialized {
-            if let Some(legacy) = legacy_policy {
-                let policy = music_history_policy_from_storage(Some(legacy));
-                database
-                    .inner
-                    .import_legacy_default_music_history_policy(policy.into())
-                    .map_err(crate::map_ride_database_error)?
-            } else {
-                current
-            }
+        let current = if current.initialized {
+            current
+        } else if let Some(legacy) = legacy_policy {
+            let policy = music_history_policy_from_storage(Some(legacy));
+            database
+                .inner
+                .import_legacy_default_music_history_policy(policy.into())
+                .map_err(crate::map_ride_database_error)?
         } else {
             current
         };
@@ -120,6 +118,9 @@ impl MobileMusicHistoryPolicyOwner {
 #[uniffi::export]
 impl MobileMusicHistoryPolicyOwner {
     /// Loads the persisted choice and imports a legacy platform value only for a fresh database.
+    ///
+    /// # Errors
+    /// Returns a [`crate::MobileRideDatabaseError`] if reading or importing the persisted policy fails.
     #[uniffi::constructor]
     pub fn new(
         database: Arc<crate::RideDatabaseHandle>,

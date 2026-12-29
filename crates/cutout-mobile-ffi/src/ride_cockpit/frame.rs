@@ -45,7 +45,10 @@ fn show_warning(
 ) -> bool {
     use MobileVescRideStopReasonDto as S;
     warning != MobileVescRideWarningDto::None
-        || !matches!(stop, S::SwitchHalf | S::SwitchFull)
+        || match stop {
+            S::SwitchHalf | S::SwitchFull => false,
+            _ => true,
+        }
         || mobile_ride_shows_footpad_stop(operating_state, speed_mm_per_s)
 }
 
@@ -118,7 +121,10 @@ pub fn mobile_ride_wrist_warning(
     };
     let retained_stop = warning == W::None
         && operating_state == RideOperatingState::Parked
-        && !matches!(stop, S::SwitchHalf | S::SwitchFull);
+        && match stop {
+            S::SwitchHalf | S::SwitchFull => false,
+            _ => true,
+        };
     if !retained_stop
         && show_warning(warning, stop, operating_state, speed_mm_per_s)
         && let Some((_, title, critical)) = warning_labels(vehicle_kind, warning, stop)
@@ -153,12 +159,20 @@ fn diagnostic_card(
             "vesc.warning.live_telemetry"
         }
         .to_owned(),
-        shows_footpad: supports_footpad && matches!(warning, W::DutyPushback | W::Sensors),
+        shows_footpad: supports_footpad
+            && match warning {
+                W::DutyPushback | W::Sensors => true,
+                _ => false,
+            },
     })
 }
 
 /// Current readings and the first instant a displayed value must be recomputed.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "UniFFI record exposes independent frame display flags"
+)]
 pub struct MobileRideFrameDto {
     /// Render the metrics and compute power from the same dashboard selection.
     pub dashboard: Option<crate::MobileRiderDashboardProjectionDto>,

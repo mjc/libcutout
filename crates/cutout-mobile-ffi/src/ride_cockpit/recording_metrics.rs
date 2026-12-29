@@ -105,10 +105,10 @@ pub struct MobileRideRecordingMetricsProjectionDto {
 #[uniffi::export]
 #[must_use]
 pub fn mobile_ride_is_open(state: MobileRideLifecycleStateDto) -> bool {
-    matches!(
-        state,
-        MobileRideLifecycleStateDto::Active | MobileRideLifecycleStateDto::Paused
-    )
+    match state {
+        MobileRideLifecycleStateDto::Active | MobileRideLifecycleStateDto::Paused => true,
+        _ => false,
+    }
 }
 
 /// Projects open-recording eligibility and trip distance fallback decisions.

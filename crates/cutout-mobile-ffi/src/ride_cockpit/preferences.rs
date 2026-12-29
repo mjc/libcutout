@@ -203,6 +203,10 @@ impl MobileRideDisplayStore {
 
     /// The renderer can also receive a draft preview before a database read completes.
     #[must_use]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exports own option values"
+    )]
     pub fn accepts(&self, expected: &str, active: Option<String>) -> bool {
         let state = self.state();
         (state.committed.identity.is_empty() || state.committed.identity == expected)
@@ -218,10 +222,10 @@ impl MobileRideDisplayStore {
         persist: bool,
     ) -> bool {
         let mut state = self.state();
-        if let Some(id) = expected {
-            if id != state.committed.identity || (display.is_some() && state.projection().loading) {
-                return false;
-            }
+        if let Some(id) = expected
+            && (id != state.committed.identity || (display.is_some() && state.projection().loading))
+        {
+            return false;
         }
         let change = match (display, scene) {
             (Some(display), scene) => {
@@ -254,8 +258,13 @@ impl MobileRideDisplayStore {
             }
             match result {
                 Ok(saved) => saved.project(&mut state.committed),
-                Err(error) if matches!(change, Change::Load(_)) => {
-                    state.committed.load_error = Some(error.to_string())
+                Err(error)
+                    if match change {
+                        Change::Load(_) => true,
+                        _ => false,
+                    } =>
+                {
+                    state.committed.load_error = Some(error.to_string());
                 }
                 Err(error) => state.committed.save_error = Some(error.to_string()),
             }
@@ -306,7 +315,10 @@ impl DisplayState {
             revision: self.revision,
             view: self.projection(),
             status,
-            editable: matches!(status, Status::Ready | Status::SaveFailed),
+            editable: match status {
+                Status::Ready | Status::SaveFailed => true,
+                _ => false,
+            },
         }
     }
 

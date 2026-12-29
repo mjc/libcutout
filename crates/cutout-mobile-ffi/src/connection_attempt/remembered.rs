@@ -19,6 +19,9 @@ pub struct MobileRememberedDeviceDto {
 impl RideDatabaseHandle {
     /// Resolves the saved device in SQLite and imports old platform defaults by policy.
     /// Existing SQLite values win; legacy values are only used to fill missing state.
+    ///
+    /// # Errors
+    /// Returns a [`MobileRideDatabaseError`] if reading or writing SQLite preferences fails.
     pub fn resolve_remembered_device(
         &self,
         requested_platform_identifier: Option<String>,

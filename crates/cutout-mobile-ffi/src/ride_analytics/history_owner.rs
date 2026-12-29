@@ -149,6 +149,10 @@ pub enum MobileHistorySelectionActionDto {
 
 /// Outcome returned when a reload or page query completes or fails.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "UniFFI record exposes independent history query outcome flags"
+)]
 pub struct MobileHistoryQueryOutcomeDto {
     /// `true` when the callback belongs to the current Rust generation.
     pub admitted: bool,
@@ -185,6 +189,10 @@ pub struct MobileHistoryBeginSelectionDto {
 
 /// Outcome returned when a detail load or viewport reprojection commits.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "UniFFI record exposes independent history detail outcome flags"
+)]
 pub struct MobileHistoryDetailOutcomeDto {
     /// `true` when the callback belongs to the current Rust generation and selection.
     pub admitted: bool,
@@ -211,6 +219,10 @@ pub struct MobileHistoryClearFiltersOutcomeDto {
 
 /// Read-only view projection owned by [`MobileRideHistoryOwner`].
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "UniFFI record exposes independent history UI state flags"
+)]
 pub struct MobileHistoryStateSnapshotDto {
     pub selected_ride_id: Option<String>,
     pub preview_ride_id: Option<String>,
@@ -243,6 +255,10 @@ pub struct MobileHistoryStateSnapshotDto {
 }
 
 #[derive(Debug, Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "Tracks independent loading, filter, and truncation flags"
+)]
 struct HistoryOwnerState {
     query_generation: u64,
     selection_epoch: u64,
@@ -413,6 +429,38 @@ impl HistoryOwnerState {
             detail_projection_version: self.detail_projection_version,
             ui_test_readback,
         }
+    }
+}
+
+fn preferred_reload_ride_id(
+    state: &HistoryOwnerState,
+    ticket: &MobileHistoryQueryTicketDto,
+    auto_select_first: bool,
+) -> Option<String> {
+    if let Some(requested) = ticket.requested_ride_id.as_deref() {
+        state
+            .listed_items
+            .iter()
+            .find(|item| item.ride_id == requested)
+            .map(|item| item.ride_id.clone())
+    } else {
+        let current = ticket
+            .selection_to_preserve
+            .as_deref()
+            .or(state.selected_ride_id.as_deref());
+        current
+            .and_then(|id| {
+                state
+                    .listed_items
+                    .iter()
+                    .find(|item| item.ride_id == id)
+                    .map(|item| item.ride_id.clone())
+            })
+            .or_else(|| {
+                auto_select_first
+                    .then(|| state.listed_items.first().map(|item| item.ride_id.clone()))
+                    .flatten()
+            })
     }
 }
 
@@ -764,7 +812,7 @@ impl MobileRideHistoryOwner {
         let unique_ride_ids: Vec<String> =
             deduped.iter().map(|item| item.ride_id.clone()).collect();
         state.listed_items = deduped;
-        state.next_cursor = next_cursor.clone();
+        state.next_cursor.clone_from(&next_cursor);
         state.record_thumbnail_ids(&thumbnail_ride_ids);
 
         if selection_changed {
@@ -795,11 +843,11 @@ impl MobileRideHistoryOwner {
             clear_preview = true;
         }
 
-        let selected_ride_missing = ticket
+        if ticket
             .requested_ride_id
             .as_deref()
-            .is_some_and(|requested| !state.contains_ride(requested));
-        if selected_ride_missing {
+            .is_some_and(|requested| !state.contains_ride(requested))
+        {
             state.selection_epoch = state.selection_epoch.wrapping_add(1);
             state.selected_ride_id = None;
             state.clear_projection_state();
@@ -821,31 +869,7 @@ impl MobileRideHistoryOwner {
             };
         }
 
-        let preferred = if let Some(requested) = ticket.requested_ride_id.as_deref() {
-            state
-                .listed_items
-                .iter()
-                .find(|item| item.ride_id == requested)
-                .map(|item| item.ride_id.clone())
-        } else {
-            let current = ticket
-                .selection_to_preserve
-                .as_deref()
-                .or(state.selected_ride_id.as_deref());
-            current
-                .and_then(|id| {
-                    state
-                        .listed_items
-                        .iter()
-                        .find(|item| item.ride_id == id)
-                        .map(|item| item.ride_id.clone())
-                })
-                .or_else(|| {
-                    auto_select_first
-                        .then(|| state.listed_items.first().map(|item| item.ride_id.clone()))
-                        .flatten()
-                })
-        };
+        let preferred = preferred_reload_ride_id(&state, &ticket, auto_select_first);
 
         let (selection_action, clear_selected) = if let Some(ride_id) = preferred {
             (MobileHistorySelectionActionDto::Select { ride_id }, false)
@@ -993,7 +1017,7 @@ impl MobileRideHistoryOwner {
                 state.listed_items.push(item);
             }
         }
-        state.next_cursor = next_cursor.clone();
+        state.next_cursor.clone_from(&next_cursor);
         state.loading_more = false;
         state.error = None;
         state.record_thumbnail_ids(&thumbnail_ride_ids);
@@ -1147,8 +1171,9 @@ impl MobileRideHistoryOwner {
 
     /// Commits a detail load if its Rust generation and selected ride still match.
     #[allow(
+        clippy::fn_params_excessive_bools,
         clippy::needless_pass_by_value,
-        reason = "UniFFI passes DTO and String arguments by value"
+        reason = "UniFFI passes DTO, String, and independent outcome flags by value"
     )]
     pub fn commit_selection(
         &self,
@@ -1431,13 +1456,13 @@ impl MobileRideHistoryOwner {
         max_points_per_ride: u32,
     ) -> Option<MobileHistoryThumbnailTicketDto> {
         let mut state = self.lock_state();
-        let stale = state.stale_thumbnail_items(&state.listed_items);
-        if stale.is_empty() {
+        let outdated = state.stale_thumbnail_items(&state.listed_items);
+        if outdated.is_empty() {
             return None;
         }
         state.thumbnail_generation = state.thumbnail_generation.wrapping_add(1);
-        let ride_ids = stale.iter().map(|item| item.ride_id.clone()).collect();
-        let point_counts = stale.iter().map(|item| item.point_count).collect();
+        let ride_ids = outdated.iter().map(|item| item.ride_id.clone()).collect();
+        let point_counts = outdated.iter().map(|item| item.point_count).collect();
         Some(MobileHistoryThumbnailTicketDto {
             generation: state.thumbnail_generation,
             ride_ids,

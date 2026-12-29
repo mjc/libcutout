@@ -142,7 +142,10 @@ impl LinkView {
     pub fn can_auto_pair(&self) -> bool {
         self.auto_pair_allowed
             && self.platform_identifier.is_none()
-            && matches!(self.stage, LinkStage::Starting | LinkStage::Scanning)
+            && match self.stage {
+                LinkStage::Starting | LinkStage::Scanning => true,
+                _ => false,
+            }
     }
 }
 
@@ -313,22 +316,7 @@ impl ConnectionAttemptLifecycle {
                 identifier,
                 now,
                 timeout_ms,
-            } => {
-                if identifier.is_empty()
-                    || (self.view.platform_identifier.is_some() && !self.view.matches(&identifier))
-                    || self.snapshot.token.is_some()
-                    || self.saved_wait_deadline.is_some()
-                {
-                    return Ignored;
-                }
-                self.invalidate_saved_wait();
-                self.saved_wait_deadline = Some(MonotonicTimestamp::new(
-                    now.get().saturating_add(timeout_ms),
-                ));
-                self.view.platform_identifier = Some(identifier);
-                self.view.stage = S::Discovering;
-                self.view.auto_pair_allowed = false;
-            }
+            } => return self.queue_saved(identifier, now, timeout_ms),
             LinkEvent::CancelSaved(revision) => {
                 if self.saved_wait_deadline.is_none() || revision != self.selection_revision {
                     return Ignored;
@@ -351,27 +339,7 @@ impl ConnectionAttemptLifecycle {
                 }
                 self.view.drain = Some(action);
             }
-            LinkEvent::Select { identifier } => {
-                let retryable = match self.view.stage {
-                    S::Identified | S::Failed => true,
-                    S::Capturing => self.intent != crate::DeviceConnectionIntent::RecordOnly,
-                    _ => false,
-                };
-                if identifier.is_empty() || (self.view.matches(&identifier) && !retryable) {
-                    return Ignored;
-                }
-                self.invalidate_saved_wait();
-                if self.pending_retry.take().is_some() {
-                    self.retry_attempt = 0;
-                    self.failed_attempt = None;
-                }
-                self.view.unavailable_selection = false;
-                self.view.label = None;
-                self.view.diagnostic = None;
-                self.view.platform_identifier = Some(identifier);
-                self.view.stage = S::Discovering;
-                self.view.auto_pair_allowed = false;
-            }
+            LinkEvent::Select { identifier } => return self.select_identifier(identifier),
             LinkEvent::Identify(id) => {
                 if self.view.platform_identifier.is_some() {
                     return if self.view.matches(&id) {
@@ -406,7 +374,7 @@ impl ConnectionAttemptLifecycle {
             }
             LinkEvent::ScanUpdated => self.view.unavailable_selection = false,
             LinkEvent::RestorationFinished => {
-                self.view.auto_pair_allowed = self.preferences.permits_restoration
+                self.view.auto_pair_allowed = self.preferences.permits_restoration;
             }
             LinkEvent::Progress {
                 generation,
@@ -424,6 +392,52 @@ impl ConnectionAttemptLifecycle {
             }
         }
         Applied
+    }
+
+    fn queue_saved(
+        &mut self,
+        identifier: String,
+        now: MonotonicTimestamp,
+        timeout_ms: u64,
+    ) -> LinkEffect {
+        if identifier.is_empty()
+            || (self.view.platform_identifier.is_some() && !self.view.matches(&identifier))
+            || self.snapshot.token.is_some()
+            || self.saved_wait_deadline.is_some()
+        {
+            return LinkEffect::Ignored;
+        }
+        self.invalidate_saved_wait();
+        self.saved_wait_deadline = Some(MonotonicTimestamp::new(
+            now.get().saturating_add(timeout_ms),
+        ));
+        self.view.platform_identifier = Some(identifier);
+        self.view.stage = LinkStage::Discovering;
+        self.view.auto_pair_allowed = false;
+        LinkEffect::Applied
+    }
+
+    fn select_identifier(&mut self, identifier: String) -> LinkEffect {
+        let retryable = match self.view.stage {
+            LinkStage::Identified | LinkStage::Failed => true,
+            LinkStage::Capturing => self.intent != crate::DeviceConnectionIntent::RecordOnly,
+            _ => false,
+        };
+        if identifier.is_empty() || (self.view.matches(&identifier) && !retryable) {
+            return LinkEffect::Ignored;
+        }
+        self.invalidate_saved_wait();
+        if self.pending_retry.take().is_some() {
+            self.retry_attempt = 0;
+            self.failed_attempt = None;
+        }
+        self.view.unavailable_selection = false;
+        self.view.label = None;
+        self.view.diagnostic = None;
+        self.view.platform_identifier = Some(identifier);
+        self.view.stage = LinkStage::Discovering;
+        self.view.auto_pair_allowed = false;
+        LinkEffect::Applied
     }
 
     fn observe_progress(&mut self, stage: LinkStage) -> LinkEffect {

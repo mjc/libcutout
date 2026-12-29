@@ -14,10 +14,9 @@ fn charging_stop_prompt_history_round_trips_per_ride_after_database_reopen() {
     let second_ride = "00000000-0000-0000-0000-000000000002";
     {
         let db = RideDatabase::open(&db_path).unwrap();
-        assert!(
-            db.charging_stop_prompt_history(first_ride)
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            db.charging_stop_prompt_history(first_ride).unwrap(),
+            [] as [(i32, i32); 0]
         );
         db.save_charging_stop_prompt_location(first_ride, 400_000_000, -1_050_000_000)
             .unwrap();

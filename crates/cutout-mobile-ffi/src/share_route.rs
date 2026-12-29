@@ -11,6 +11,9 @@ use crate::{MobileRideDatabaseError, RideDatabaseHandle};
 #[uniffi::export]
 impl RideDatabaseHandle {
     /// Returns the durable route-sharing endpoint privacy radius.
+    ///
+    /// # Errors
+    /// Returns a [`MobileRideDatabaseError`] if reading the preference fails.
     pub fn share_route_privacy_radius_m(&self) -> Result<u32, MobileRideDatabaseError> {
         self.inner
             .share_route_privacy_radius_m()
@@ -18,6 +21,9 @@ impl RideDatabaseHandle {
     }
 
     /// Saves a supported route-sharing endpoint privacy radius.
+    ///
+    /// # Errors
+    /// Returns a [`MobileRideDatabaseError`] if the radius is invalid or persisting fails.
     pub fn save_share_route_privacy_radius_m(
         &self,
         radius_m: u32,
@@ -32,6 +38,9 @@ impl RideDatabaseHandle {
     /// The returned value is authoritative and the legacy key can be cleared
     /// after this call succeeds, whether the legacy value was imported or an
     /// existing database value took precedence.
+    ///
+    /// # Errors
+    /// Returns a [`MobileRideDatabaseError`] if the radius is invalid or persisting fails.
     pub fn import_legacy_share_route_privacy_radius_m(
         &self,
         radius_m: u32,

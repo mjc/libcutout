@@ -191,7 +191,7 @@ impl CutoutSessionStateHandle {
                 )
                 .into()
         };
-        if !matches!(decision, MobileConnectionRetryDecisionDto::Rejected) {
+        if decision != MobileConnectionRetryDecisionDto::Rejected {
             self.signal_battery_estimator_projection_changed();
         }
         decision

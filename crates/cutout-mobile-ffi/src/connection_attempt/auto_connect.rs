@@ -33,6 +33,9 @@ pub enum MobileAutoConnectRestorationEffectDto {
 #[uniffi::export]
 impl RideDatabaseHandle {
     /// Loads the persisted auto-connect preference from SQLite, defaulting to `true` when unset.
+    ///
+    /// # Errors
+    /// Returns a [`MobileRideDatabaseError`] if reading SQLite preferences fails.
     pub fn auto_connect_enabled(&self) -> Result<bool, MobileRideDatabaseError> {
         self.inner
             .auto_connect_enabled()
@@ -40,6 +43,9 @@ impl RideDatabaseHandle {
     }
 
     /// Persists the auto-connect preference in SQLite and returns the authoritative stored value.
+    ///
+    /// # Errors
+    /// Returns a [`MobileRideDatabaseError`] if persisting the preference fails.
     pub fn save_auto_connect_enabled(
         &self,
         enabled: bool,
@@ -52,31 +58,31 @@ impl RideDatabaseHandle {
     /// Resolves the authoritative auto-connect preference in SQLite, performing a one-time
     /// legacy import only when SQLite has no value stored yet.
     /// Existing SQLite values always win over `legacy_enabled`.
+    ///
+    /// # Errors
+    /// Returns a [`MobileRideDatabaseError`] if reading or importing the preference fails.
     pub fn resolve_auto_connect_enabled(
         &self,
         legacy_enabled: Option<bool>,
     ) -> Result<MobileAutoConnectPreferenceDto, MobileRideDatabaseError> {
-        match legacy_enabled {
-            Some(enabled) => {
-                let stored = self
-                    .inner
-                    .import_legacy_auto_connect_enabled(enabled)
-                    .map_err(crate::map_ride_database_error)?;
-                Ok(MobileAutoConnectPreferenceDto {
-                    enabled: stored,
-                    migrated_legacy: true,
-                })
-            }
-            None => {
-                let stored = self
-                    .inner
-                    .auto_connect_enabled()
-                    .map_err(crate::map_ride_database_error)?;
-                Ok(MobileAutoConnectPreferenceDto {
-                    enabled: stored,
-                    migrated_legacy: false,
-                })
-            }
+        if let Some(enabled) = legacy_enabled {
+            let stored = self
+                .inner
+                .import_legacy_auto_connect_enabled(enabled)
+                .map_err(crate::map_ride_database_error)?;
+            Ok(MobileAutoConnectPreferenceDto {
+                enabled: stored,
+                migrated_legacy: true,
+            })
+        } else {
+            let stored = self
+                .inner
+                .auto_connect_enabled()
+                .map_err(crate::map_ride_database_error)?;
+            Ok(MobileAutoConnectPreferenceDto {
+                enabled: stored,
+                migrated_legacy: false,
+            })
         }
     }
 }
@@ -90,7 +96,10 @@ fn can_rearm_auto_connect_restoration(connection: &ConnectionAttemptLifecycle) -
         && view.drain.is_none()
         && connection.scheduled_retry().is_none()
         && view.platform_identifier.is_none()
-        && matches!(view.stage, LinkStage::Starting | LinkStage::Scanning)
+        && match view.stage {
+            LinkStage::Starting | LinkStage::Scanning => true,
+            _ => false,
+        }
 }
 
 #[uniffi::export]
@@ -171,7 +180,7 @@ mod tests {
         std::env::temp_dir().join(format!("cutout-auto-connect-{label}-{nonce}.sqlite"))
     }
 
-    fn open_temp_database(path: &PathBuf) -> Arc<RideDatabaseHandle> {
+    fn open_temp_database(path: &std::path::Path) -> Arc<RideDatabaseHandle> {
         crate::open_ride_database(path.to_string_lossy().into_owned())
             .expect("open isolated test database")
     }

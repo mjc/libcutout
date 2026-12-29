@@ -43,6 +43,7 @@ pub struct MobilePhoneAlarmTargetOwner {
 impl MobilePhoneAlarmTargetOwner {
     /// Creates an owner with no selected alarm device.
     #[uniffi::constructor]
+    #[must_use]
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
     }
@@ -80,7 +81,10 @@ impl MobilePhoneAlarmTargetOwner {
     /// Retains the current target for an enable action awaiting native authorization.
     pub fn remember_pending_enable(&self) {
         let mut state = self.lock();
-        state.pending_enable_identity = state.target_identity.clone();
+        let state = &mut *state;
+        state
+            .pending_enable_identity
+            .clone_from(&state.target_identity);
     }
 
     /// Consumes the pending authorization action only if its target is still current.
@@ -125,7 +129,7 @@ fn resolve_target(state: &mut PhoneAlarmTargetState) -> MobilePhoneAlarmTargetDe
     let changed = state.target_identity != target;
     let deactivate = changed && state.target_identity.is_some();
     if changed {
-        state.target_identity = target.clone();
+        state.target_identity.clone_from(&target);
         state.generation = state.generation.wrapping_add(1);
         state.loaded_generation = None;
         state.pending_enable_identity = None;
@@ -378,21 +382,21 @@ impl From<RideStopReason> for MobileVescRideStopReasonDto {
 mod target_tests {
     use super::*;
 
-    fn id(value: &str) -> Option<String> {
-        Some(value.to_owned())
+    fn id(value: &str) -> String {
+        value.to_owned()
     }
 
     #[test]
     fn connected_identity_precedes_selected_and_saved() {
         let owner = MobilePhoneAlarmTargetOwner::default();
-        let selected = owner.select_saved_device(id("saved"));
+        let selected = owner.select_saved_device(Some(id("saved")));
         assert_eq!(selected.device_identity.as_deref(), Some("saved"));
         assert_eq!(selected.load_generation, Some(1));
         let decision = owner.observe(
-            id("connected"),
+            Some(id("connected")),
             Some(MobileConnectionReadinessDto::Verified),
             Some(MobileConnectionTransportStateDto::Connected),
-            id("selected"),
+            Some(id("selected")),
         );
         assert_eq!(decision.device_identity.as_deref(), Some("connected"));
         assert!(decision.deactivate);
@@ -402,8 +406,8 @@ mod target_tests {
     #[test]
     fn selected_identity_precedes_saved_when_disconnected() {
         let owner = MobilePhoneAlarmTargetOwner::default();
-        owner.select_saved_device(id("saved"));
-        let decision = owner.observe(None, None, None, id("selected"));
+        owner.select_saved_device(Some(id("saved")));
+        let decision = owner.observe(None, None, None, Some(id("selected")));
         assert_eq!(decision.device_identity.as_deref(), Some("selected"));
         assert!(!decision.connected);
     }
@@ -411,12 +415,12 @@ mod target_tests {
     #[test]
     fn unverified_candidate_does_not_override_selected_identity() {
         let owner = MobilePhoneAlarmTargetOwner::default();
-        owner.select_saved_device(id("saved"));
+        owner.select_saved_device(Some(id("saved")));
         let decision = owner.observe(
-            id("candidate"),
+            Some(id("candidate")),
             Some(MobileConnectionReadinessDto::Pending),
             Some(MobileConnectionTransportStateDto::Connected),
-            id("selected"),
+            Some(id("selected")),
         );
         assert_eq!(decision.device_identity.as_deref(), Some("selected"));
         assert!(!decision.connected);
@@ -426,13 +430,13 @@ mod target_tests {
     fn saved_target_updates_preserve_latest_connection_and_selection() {
         let owner = MobilePhoneAlarmTargetOwner::default();
         owner.observe(None, None, None, None);
-        let saved = owner.select_saved_device(id("saved-a"));
+        let saved = owner.select_saved_device(Some(id("saved-a")));
         assert_eq!(saved.device_identity.as_deref(), Some("saved-a"));
-        let switched = owner.select_saved_device(id("saved-b"));
+        let switched = owner.select_saved_device(Some(id("saved-b")));
         assert_eq!(switched.device_identity.as_deref(), Some("saved-b"));
         assert!(switched.deactivate);
-        let selected = owner.observe(None, None, None, id("selected"));
-        let ignored_saved_change = owner.select_saved_device(id("saved-c"));
+        let selected = owner.observe(None, None, None, Some(id("selected")));
+        let ignored_saved_change = owner.select_saved_device(Some(id("saved-c")));
         assert_eq!(
             ignored_saved_change.device_identity.as_deref(),
             Some("selected")
@@ -444,16 +448,16 @@ mod target_tests {
     #[test]
     fn preference_load_receipt_is_bound_to_the_current_generation() {
         let owner = MobilePhoneAlarmTargetOwner::default();
-        let first = owner.select_saved_device(id("wheel-a"));
+        let first = owner.select_saved_device(Some(id("wheel-a")));
         let first_generation = first.load_generation.unwrap();
-        let switched = owner.observe(None, None, None, id("wheel-b"));
+        let switched = owner.observe(None, None, None, Some(id("wheel-b")));
         let second_generation = switched.load_generation.unwrap();
         assert_ne!(first_generation, second_generation);
         assert!(!owner.complete_preference_load(first_generation, true));
         assert!(owner.complete_preference_load(second_generation, true));
         assert_eq!(
             owner
-                .observe(None, None, None, id("wheel-b"))
+                .observe(None, None, None, Some(id("wheel-b")))
                 .load_generation,
             None
         );
@@ -463,16 +467,18 @@ mod target_tests {
     fn failed_load_can_retry_but_stale_completion_cannot_mark_new_target_loaded() {
         let owner = MobilePhoneAlarmTargetOwner::default();
         let first_generation = owner
-            .select_saved_device(id("wheel-a"))
+            .select_saved_device(Some(id("wheel-a")))
             .load_generation
             .unwrap();
         assert!(owner.complete_preference_load(first_generation, false));
         assert_eq!(
-            owner.select_saved_device(id("wheel-a")).load_generation,
+            owner
+                .select_saved_device(Some(id("wheel-a")))
+                .load_generation,
             Some(first_generation)
         );
         let second_generation = owner
-            .select_saved_device(id("wheel-b"))
+            .select_saved_device(Some(id("wheel-b")))
             .load_generation
             .unwrap();
         assert!(!owner.complete_preference_load(first_generation, true));
@@ -482,13 +488,13 @@ mod target_tests {
     #[test]
     fn pending_enable_is_cleared_on_target_switch_and_consumed_once() {
         let owner = MobilePhoneAlarmTargetOwner::default();
-        owner.select_saved_device(id("wheel-a"));
+        owner.select_saved_device(Some(id("wheel-a")));
         owner.remember_pending_enable();
         assert_eq!(owner.take_pending_enable().as_deref(), Some("wheel-a"));
         assert_eq!(owner.take_pending_enable(), None);
 
         owner.remember_pending_enable();
-        owner.observe(None, None, None, id("wheel-b"));
+        owner.observe(None, None, None, Some(id("wheel-b")));
         assert_eq!(owner.take_pending_enable(), None);
     }
 
@@ -497,7 +503,7 @@ mod target_tests {
         let owner = MobilePhoneAlarmTargetOwner::default();
         let first = owner.observe(Some("  ".to_owned()), None, None, Some("\n".to_owned()));
         assert_eq!(first.device_identity, None);
-        owner.select_saved_device(id("wheel"));
+        owner.select_saved_device(Some(id("wheel")));
         let cleared = owner.select_saved_device(None);
         assert_eq!(cleared.device_identity, None);
         assert!(cleared.deactivate);

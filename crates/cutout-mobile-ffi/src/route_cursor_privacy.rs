@@ -18,6 +18,10 @@ impl MobileShareRouteCursorIndex {
     /// Index a completed privacy-filtered route once before rendering video frames.
     #[uniffi::constructor]
     #[must_use]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exports own vector values"
+    )]
     pub fn new(points: Vec<MobileShareRoutePointDto>) -> Arc<Self> {
         let retained_e7 = points
             .iter()
@@ -51,6 +55,10 @@ impl MobileShareRouteCursorIndex {
 
 fn coordinate_e7(degrees: f64) -> Option<i32> {
     let scaled = degrees * 10_000_000.0;
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "scaled is finite and bounded to i32::MIN..=i32::MAX"
+    )]
     (scaled.is_finite() && scaled >= f64::from(i32::MIN) && scaled <= f64::from(i32::MAX))
         .then(|| scaled.round() as i32)
 }

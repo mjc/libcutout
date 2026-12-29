@@ -900,11 +900,14 @@ mod tests {
         first.execute(Arc::clone(&db)).unwrap();
         rename.execute(Arc::clone(&db)).unwrap();
         reconnect.execute(Arc::clone(&db)).unwrap();
-        assert!(owner.snapshot().vehicles.is_empty());
+        assert_eq!(owner.snapshot().vehicles, [] as [MobileGarageVehicleDto; 0]);
         if let Some(work) = Arc::clone(&owner).submit(disconnect()) {
             work.execute(Arc::clone(&db)).unwrap();
         }
-        assert!(db.list_garage_vehicles().unwrap().is_empty());
+        assert_eq!(
+            db.list_garage_vehicles().unwrap(),
+            [] as [MobileGarageVehicleDto; 0]
+        );
     }
 
     #[test]

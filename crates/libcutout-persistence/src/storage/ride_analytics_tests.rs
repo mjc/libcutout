@@ -26,43 +26,37 @@ fn ride_history_rollup_aggregates_filtered_windows_atomically() {
     let now = 1_800_000_000_000_u64;
     let day = 24 * 60 * 60 * 1_000_u64;
 
-    let recent_ride = db
-        .create_started_ride_with_monotonic_start(
-            RideSource::Live,
-            now - 2 * day,
-            Some(1_000),
-            Some("wheel-a"),
+    let seed_ride = |started_at: u64, wheel: &str, end_lat: i32, end_mono: u64, end_at: u64| {
+        let ride = db
+            .create_started_ride_with_monotonic_start(
+                RideSource::Live,
+                started_at,
+                Some(1_000),
+                Some(wheel),
+            )
+            .unwrap();
+        db.append_location(
+            ride,
+            sample_at(400_000_000, -105_000_000, 1_000, started_at),
         )
         .unwrap();
-    db.append_location(
-        recent_ride,
-        sample_at(400_000_000, -105_000_000, 1_000, now - 2 * day),
-    )
-    .unwrap();
-    db.append_location(
-        recent_ride,
-        sample_at(400_001_000, -105_000_000, 3_000, now - 2 * day + 2_000),
-    )
-    .unwrap();
-
-    let older_ride = db
-        .create_started_ride_with_monotonic_start(
-            RideSource::Live,
-            now - 20 * day,
-            Some(1_000),
-            Some("wheel-b"),
-        )
-        .unwrap();
-    db.append_location(
-        older_ride,
-        sample_at(400_000_000, -105_000_000, 1_000, now - 20 * day),
-    )
-    .unwrap();
-    db.append_location(
-        older_ride,
-        sample_at(400_002_000, -105_000_000, 5_000, now - 20 * day + 4_000),
-    )
-    .unwrap();
+        db.append_location(ride, sample_at(end_lat, -105_000_000, end_mono, end_at))
+            .unwrap();
+    };
+    seed_ride(
+        now - 2 * day,
+        "wheel-a",
+        400_001_000,
+        3_000,
+        now - 2 * day + 2_000,
+    );
+    seed_ride(
+        now - 20 * day,
+        "wheel-b",
+        400_002_000,
+        5_000,
+        now - 20 * day + 4_000,
+    );
 
     let seven_days = db
         .ride_history_rollup(

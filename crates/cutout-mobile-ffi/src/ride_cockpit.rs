@@ -162,7 +162,6 @@ pub fn mobile_project_ride_temperature(
             return None;
         }
         match component {
-            Controller | Motor => None,
             Hottest => [
                 input.legacy_controller_temperature_millicelsius,
                 input.legacy_motor_temperature_millicelsius,
@@ -170,7 +169,7 @@ pub fn mobile_project_ride_temperature(
             .into_iter()
             .flatten()
             .max(),
-            Unavailable => None,
+            Controller | Motor | Unavailable => None,
         }
     });
 
@@ -1136,6 +1135,10 @@ mod tests {
         }
 
         // Legacy fallback never supplies a component-specific thermal warning even without typed telemetry.
+        assert_thermal_warning_legacy_and_non_component(fresh_at);
+    }
+
+    fn assert_thermal_warning_legacy_and_non_component(fresh_at: u64) {
         let legacy_only = MobileRideTemperatureInputDto {
             warning: Some(MobileVescRideWarningDto::MotorTemperature),
             has_typed_telemetry: false,
@@ -1667,7 +1670,7 @@ mod tests {
             assert!(defaults.show_estimated_range);
             assert!(!defaults.use_metric_units);
             assert_eq!(defaults.alarm_headroom_permille, 200);
-            assert!(!defaults.tiles.is_empty());
+            assert_ne!(defaults.tiles, [] as [MobileRideTelemetryTileKindDto; 0]);
             let mut seen = Vec::new();
             for tile in &defaults.tiles {
                 assert!(
@@ -1781,7 +1784,7 @@ mod tests {
             MobileRideSessionPeaksDto::default()
         );
         let reset = tracker.project_headroom_trace(1_100, 3_000, 200);
-        assert!(reset.points.is_empty());
+        assert_eq!(reset.points, [] as [MobileHeadroomTracePointDto; 0]);
         assert_eq!(reset.latest_headroom_permille, None);
         assert_eq!(reset.trend, MobileHeadroomTrendDto::Unavailable);
         assert_eq!(reset.alarm_threshold_permille, 200);

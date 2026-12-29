@@ -244,6 +244,10 @@ pub struct MobileLiveActivityPresentationInputDto {
 
 /// Presentation selections shared across compact, minimal, and expanded Live Activity surfaces.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "UniFFI record exposes independent Live Activity presentation flags"
+)]
 pub struct MobileLiveActivityPresentationDto {
     pub uses_balance_instruments: bool,
     pub effective_headroom_severity: Option<MobileLiveActivityHeadroomSeverityDto>,
@@ -270,25 +274,25 @@ const DEFERRED_SLOT: MobileLiveActivityValueSlotDto = MobileLiveActivityValueSlo
 };
 
 fn telemetry_link_allows_values(connection_state: MobileLiveActivityConnectionStateDto) -> bool {
-    matches!(
-        connection_state,
+    match connection_state {
         MobileLiveActivityConnectionStateDto::Connected
-            | MobileLiveActivityConnectionStateDto::Stale
-    )
+        | MobileLiveActivityConnectionStateDto::Stale => true,
+        _ => false,
+    }
 }
 
 fn slot_exposes_value(slot: MobileLiveActivityValueSlotDto) -> bool {
-    matches!(
-        slot.state,
-        MobileLiveActivityValueStateDto::Available | MobileLiveActivityValueStateDto::Stale
-    )
+    match slot.state {
+        MobileLiveActivityValueStateDto::Available | MobileLiveActivityValueStateDto::Stale => true,
+        _ => false,
+    }
 }
 
 fn value_state_is_visible(state: MobileLiveActivityValueStateDto) -> bool {
-    matches!(
-        state,
-        MobileLiveActivityValueStateDto::Available | MobileLiveActivityValueStateDto::Stale
-    )
+    match state {
+        MobileLiveActivityValueStateDto::Available | MobileLiveActivityValueStateDto::Stale => true,
+        _ => false,
+    }
 }
 
 fn clamp_progress(value: f64) -> f64 {
@@ -312,22 +316,22 @@ pub fn mobile_live_activity_connection_state(
     use MobileHorizonConnectionConditionDto as Condition;
     use MobileLiveActivityConnectionStateDto as Connection;
 
-    if matches!(
-        stage,
-        MobileLinkStageDto::Unavailable | MobileLinkStageDto::Failed
-    ) {
-        return Connection::Unavailable;
-    }
-    if matches!(
-        stage,
+    match stage {
+        MobileLinkStageDto::Unavailable | MobileLinkStageDto::Failed => {
+            return Connection::Unavailable;
+        }
         MobileLinkStageDto::Starting
-            | MobileLinkStageDto::Scanning
-            | MobileLinkStageDto::PermissionDenied
-            | MobileLinkStageDto::Identified
-            | MobileLinkStageDto::Retrying
-            | MobileLinkStageDto::Capturing
-    ) {
-        return Connection::Disconnected;
+        | MobileLinkStageDto::Scanning
+        | MobileLinkStageDto::PermissionDenied
+        | MobileLinkStageDto::Identified
+        | MobileLinkStageDto::Retrying
+        | MobileLinkStageDto::Capturing => {
+            return Connection::Disconnected;
+        }
+        MobileLinkStageDto::Discovering
+        | MobileLinkStageDto::Connecting
+        | MobileLinkStageDto::Subscribing
+        | MobileLinkStageDto::Live => {}
     }
 
     let is_stale = match (updated_at_ms, now_ms) {
@@ -375,11 +379,11 @@ pub fn mobile_live_activity_uses_balance_instruments(
 ) -> bool {
     let resolved =
         instrument.unwrap_or_else(|| mobile_live_activity_instrument(None, identity_source));
-    matches!(
-        resolved,
+    match resolved {
         MobileLiveActivityInstrumentDto::ElectricUnicycle
-            | MobileLiveActivityInstrumentDto::Refloat
-    )
+        | MobileLiveActivityInstrumentDto::Refloat => true,
+        MobileLiveActivityInstrumentDto::Unavailable => false,
+    }
 }
 
 /// Resolve value availability and provenance for a given connection state.
@@ -390,11 +394,11 @@ pub fn mobile_live_activity_value_slot(
     connection_state: MobileLiveActivityConnectionStateDto,
     explicit_state: Option<MobileLiveActivityValueStateDto>,
 ) -> MobileLiveActivityValueSlotDto {
-    let is_telemetry = matches!(
-        source,
+    let is_telemetry = match source {
         MobileLiveActivityValueSourceDto::LiveTelemetry
-            | MobileLiveActivityValueSourceDto::DerivedTelemetry
-    );
+        | MobileLiveActivityValueSourceDto::DerivedTelemetry => true,
+        _ => false,
+    };
     if is_telemetry && !telemetry_link_allows_values(connection_state) {
         return UNAVAILABLE_SLOT;
     }
@@ -430,34 +434,13 @@ pub fn mobile_live_activity_charge_estimate_slot(
     }
 }
 
-/// Compute the complete Live Activity connection, availability, and instrument projection.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_project_live_activity_snapshot(
-    input: MobileLiveActivityInputDto,
-) -> MobileLiveActivityProjectionDto {
-    use MobileLiveActivityBatterySourceDto as BatterySource;
-    use MobileLiveActivityHeadroomSeverityDto as HeadroomSeverity;
-    use MobileLiveActivityInstrumentDto as Instrument;
-    use MobileLiveActivityMetricApplicabilityDto as Applicability;
+fn project_live_activity_speed(
+    raw_speed_mm_per_s: Option<i32>,
+    display_kind: MobileRideDisplayKindDto,
+    connection_state: MobileLiveActivityConnectionStateDto,
+) -> MobileLiveActivitySpeedProjectionDto {
     use MobileLiveActivityValueSourceDto as Source;
-
-    let connection_state = mobile_live_activity_connection_state(
-        input.link_stage,
-        input.has_visible_telemetry,
-        input.updated_at_ms,
-        input.now_ms,
-        input.stale_after_ms,
-    );
-    let instrument = mobile_live_activity_instrument(input.display_kind, input.identity_source);
-    let display_kind = input
-        .display_kind
-        .unwrap_or(MobileRideDisplayKindDto::Unknown);
-
-    let session_status =
-        mobile_live_activity_value_slot(Source::SessionState, connection_state, None);
-
-    let speed = match input.raw_speed_mm_per_s {
+    match raw_speed_mm_per_s {
         Some(raw) => {
             let slot =
                 mobile_live_activity_value_slot(Source::LiveTelemetry, connection_state, None);
@@ -471,12 +454,17 @@ pub fn mobile_project_live_activity_snapshot(
             slot: UNAVAILABLE_SLOT,
             display_mm_per_s: None,
         },
-    };
+    }
+}
 
-    let battery = match (
-        input.battery_reported_percent,
-        input.battery_estimated_percent,
-    ) {
+fn project_live_activity_battery(
+    reported: Option<u8>,
+    estimated: Option<u8>,
+    connection_state: MobileLiveActivityConnectionStateDto,
+) -> MobileLiveActivityBatteryProjectionDto {
+    use MobileLiveActivityBatterySourceDto as BatterySource;
+    use MobileLiveActivityValueSourceDto as Source;
+    match (reported, estimated) {
         (Some(percent), _) => {
             let slot =
                 mobile_live_activity_value_slot(Source::LiveTelemetry, connection_state, None);
@@ -510,25 +498,18 @@ pub fn mobile_project_live_activity_snapshot(
             selected_source: BatterySource::None,
             percent: None,
         },
-    };
+    }
+}
 
-    let pack_voltage = match input.voltage_millivolts {
-        Some(millivolts) => {
-            let slot =
-                mobile_live_activity_value_slot(Source::LiveTelemetry, connection_state, None);
-            MobileLiveActivityVoltageProjectionDto {
-                slot,
-                millivolts: slot_exposes_value(slot).then_some(millivolts),
-            }
-        }
-        None => MobileLiveActivityVoltageProjectionDto {
-            slot: UNAVAILABLE_SLOT,
-            millivolts: None,
-        },
-    };
-
-    let pwm = match input.pwm_headroom_applicability {
-        Applicability::Available => match input.pwm_permille {
+fn project_live_activity_pwm(
+    applicability: MobileLiveActivityMetricApplicabilityDto,
+    pwm_permille: Option<i16>,
+    connection_state: MobileLiveActivityConnectionStateDto,
+) -> MobileLiveActivityPwmProjectionDto {
+    use MobileLiveActivityMetricApplicabilityDto as Applicability;
+    use MobileLiveActivityValueSourceDto as Source;
+    match applicability {
+        Applicability::Available => match pwm_permille {
             Some(permille) => {
                 let slot =
                     mobile_live_activity_value_slot(Source::LiveTelemetry, connection_state, None);
@@ -550,8 +531,131 @@ pub fn mobile_project_live_activity_snapshot(
             slot: NOT_APPLICABLE_SLOT,
             magnitude_permille: None,
         },
-    };
+    }
+}
 
+fn project_live_activity_headroom(
+    input: &MobileLiveActivityInputDto,
+    instrument: MobileLiveActivityInstrumentDto,
+    connection_state: MobileLiveActivityConnectionStateDto,
+) -> MobileLiveActivityHeadroomProjectionDto {
+    use MobileLiveActivityHeadroomSeverityDto as HeadroomSeverity;
+    use MobileLiveActivityInstrumentDto as Instrument;
+    use MobileLiveActivityMetricApplicabilityDto as Applicability;
+    use MobileLiveActivityValueSourceDto as Source;
+    if instrument == Instrument::Unavailable {
+        return MobileLiveActivityHeadroomProjectionDto {
+            slot: NOT_APPLICABLE_SLOT,
+            severity: HeadroomSeverity::NotApplicable,
+            reduce_acceleration: false,
+        };
+    }
+    let slot = match input.pwm_headroom_applicability {
+        Applicability::Available if input.has_pwm_headroom => {
+            mobile_live_activity_value_slot(Source::DerivedTelemetry, connection_state, None)
+        }
+        Applicability::Available | Applicability::Unavailable => UNAVAILABLE_SLOT,
+        Applicability::NotApplicable => NOT_APPLICABLE_SLOT,
+    };
+    let severity = if telemetry_link_allows_values(connection_state) {
+        match input.pwm_headroom_applicability {
+            Applicability::Available if input.has_pwm_headroom => {
+                if input.reduce_acceleration {
+                    HeadroomSeverity::ReduceAcceleration
+                } else {
+                    HeadroomSeverity::Nominal
+                }
+            }
+            Applicability::Available | Applicability::Unavailable => HeadroomSeverity::Unavailable,
+            Applicability::NotApplicable => HeadroomSeverity::NotApplicable,
+        }
+    } else {
+        HeadroomSeverity::Unavailable
+    };
+    MobileLiveActivityHeadroomProjectionDto {
+        slot,
+        severity,
+        reduce_acceleration: slot_exposes_value(slot) && input.reduce_acceleration,
+    }
+}
+
+fn project_live_activity_temperature(
+    input: &MobileLiveActivityInputDto,
+    connection_state: MobileLiveActivityConnectionStateDto,
+) -> MobileLiveActivityTemperatureProjectionDto {
+    use MobileLiveActivityValueSourceDto as Source;
+    let max_temperature = [
+        input.controller_temperature_millicelsius,
+        input.motor_temperature_millicelsius,
+        input.battery_temperature_millicelsius,
+    ]
+    .into_iter()
+    .flatten()
+    .max();
+    match max_temperature {
+        Some(millicelsius) => {
+            let slot =
+                mobile_live_activity_value_slot(Source::LiveTelemetry, connection_state, None);
+            MobileLiveActivityTemperatureProjectionDto {
+                slot,
+                millicelsius: slot_exposes_value(slot).then_some(millicelsius),
+            }
+        }
+        None => MobileLiveActivityTemperatureProjectionDto {
+            slot: UNAVAILABLE_SLOT,
+            millicelsius: None,
+        },
+    }
+}
+
+/// Compute the complete Live Activity connection, availability, and instrument projection.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_project_live_activity_snapshot(
+    input: MobileLiveActivityInputDto,
+) -> MobileLiveActivityProjectionDto {
+    use MobileLiveActivityValueSourceDto as Source;
+
+    let connection_state = mobile_live_activity_connection_state(
+        input.link_stage,
+        input.has_visible_telemetry,
+        input.updated_at_ms,
+        input.now_ms,
+        input.stale_after_ms,
+    );
+    let instrument = mobile_live_activity_instrument(input.display_kind, input.identity_source);
+    let display_kind = input
+        .display_kind
+        .unwrap_or(MobileRideDisplayKindDto::Unknown);
+
+    let session_status =
+        mobile_live_activity_value_slot(Source::SessionState, connection_state, None);
+    let speed =
+        project_live_activity_speed(input.raw_speed_mm_per_s, display_kind, connection_state);
+    let battery = project_live_activity_battery(
+        input.battery_reported_percent,
+        input.battery_estimated_percent,
+        connection_state,
+    );
+    let pack_voltage = match input.voltage_millivolts {
+        Some(millivolts) => {
+            let slot =
+                mobile_live_activity_value_slot(Source::LiveTelemetry, connection_state, None);
+            MobileLiveActivityVoltageProjectionDto {
+                slot,
+                millivolts: slot_exposes_value(slot).then_some(millivolts),
+            }
+        }
+        None => MobileLiveActivityVoltageProjectionDto {
+            slot: UNAVAILABLE_SLOT,
+            millivolts: None,
+        },
+    };
+    let pwm = project_live_activity_pwm(
+        input.pwm_headroom_applicability,
+        input.pwm_permille,
+        connection_state,
+    );
     let duration = match input.ride_duration_ms {
         Some(ms) => MobileLiveActivityDurationProjectionDto {
             slot: MobileLiveActivityValueSlotDto {
@@ -565,7 +669,6 @@ pub fn mobile_project_live_activity_snapshot(
             milliseconds: None,
         },
     };
-
     let distance = match input.ride_distance_mm {
         Some(mm) => MobileLiveActivityDistanceProjectionDto {
             slot: MobileLiveActivityValueSlotDto {
@@ -579,68 +682,8 @@ pub fn mobile_project_live_activity_snapshot(
             millimeters: None,
         },
     };
-
-    let headroom = if instrument == Instrument::Unavailable {
-        MobileLiveActivityHeadroomProjectionDto {
-            slot: NOT_APPLICABLE_SLOT,
-            severity: HeadroomSeverity::NotApplicable,
-            reduce_acceleration: false,
-        }
-    } else {
-        let slot = match input.pwm_headroom_applicability {
-            Applicability::Available if input.has_pwm_headroom => {
-                mobile_live_activity_value_slot(Source::DerivedTelemetry, connection_state, None)
-            }
-            Applicability::Available | Applicability::Unavailable => UNAVAILABLE_SLOT,
-            Applicability::NotApplicable => NOT_APPLICABLE_SLOT,
-        };
-        let severity = if !telemetry_link_allows_values(connection_state) {
-            HeadroomSeverity::Unavailable
-        } else {
-            match input.pwm_headroom_applicability {
-                Applicability::Available if input.has_pwm_headroom => {
-                    if input.reduce_acceleration {
-                        HeadroomSeverity::ReduceAcceleration
-                    } else {
-                        HeadroomSeverity::Nominal
-                    }
-                }
-                Applicability::Available | Applicability::Unavailable => {
-                    HeadroomSeverity::Unavailable
-                }
-                Applicability::NotApplicable => HeadroomSeverity::NotApplicable,
-            }
-        };
-        MobileLiveActivityHeadroomProjectionDto {
-            slot,
-            severity,
-            reduce_acceleration: slot_exposes_value(slot) && input.reduce_acceleration,
-        }
-    };
-
-    let max_temperature = [
-        input.controller_temperature_millicelsius,
-        input.motor_temperature_millicelsius,
-        input.battery_temperature_millicelsius,
-    ]
-    .into_iter()
-    .flatten()
-    .max();
-    let temperature = match max_temperature {
-        Some(millicelsius) => {
-            let slot =
-                mobile_live_activity_value_slot(Source::LiveTelemetry, connection_state, None);
-            MobileLiveActivityTemperatureProjectionDto {
-                slot,
-                millicelsius: slot_exposes_value(slot).then_some(millicelsius),
-            }
-        }
-        None => MobileLiveActivityTemperatureProjectionDto {
-            slot: UNAVAILABLE_SLOT,
-            millicelsius: None,
-        },
-    };
-
+    let headroom = project_live_activity_headroom(&input, instrument, connection_state);
+    let temperature = project_live_activity_temperature(&input, connection_state);
     let charge_estimate =
         mobile_live_activity_charge_estimate_slot(input.charge_phase, connection_state);
 
@@ -725,9 +768,10 @@ pub fn mobile_live_activity_progress(
     let unit = unit?;
     let unit_matches = match kind {
         MobileLiveActivityProgressKindDto::Percent => unit == "%",
-        MobileLiveActivityProgressKindDto::Speed => {
-            matches!(unit.as_str(), "mph" | "km/h" | "kmh")
-        }
+        MobileLiveActivityProgressKindDto::Speed => match unit.as_str() {
+            "mph" | "km/h" | "kmh" => true,
+            _ => false,
+        },
     };
     if !unit_matches || !value_state_is_visible(state) {
         return None;
@@ -754,7 +798,7 @@ pub fn mobile_live_activity_pwm_severity(
     }
 }
 
-/// Connection state returned when ActivityKit marks a connected snapshot stale.
+/// Connection state returned when `ActivityKit` marks a connected snapshot stale.
 #[uniffi::export]
 #[must_use]
 pub fn mobile_live_activity_stale_override_state(
@@ -784,13 +828,14 @@ pub fn mobile_live_activity_stale_value_state(
 pub fn mobile_live_activity_metric_is_repeated_in_safety_footer(
     role: MobileLiveActivityMetricRoleDto,
 ) -> bool {
-    matches!(
-        role,
-        MobileLiveActivityMetricRoleDto::Headroom | MobileLiveActivityMetricRoleDto::Temperature
-    )
+    match role {
+        MobileLiveActivityMetricRoleDto::Headroom
+        | MobileLiveActivityMetricRoleDto::Temperature => true,
+        _ => false,
+    }
 }
 
-/// VoiceOver sort priority for a metric grid role under the active headroom severity.
+/// `VoiceOver` sort priority for a metric grid role under the active headroom severity.
 #[uniffi::export]
 #[must_use]
 pub fn mobile_live_activity_metric_accessibility_priority(
@@ -1231,9 +1276,6 @@ mod tests {
 
     #[test]
     fn progress_pwm_severity_stale_override_and_accessibility_rules() {
-        use MobileLiveActivityConnectionStateDto as Connection;
-        use MobileLiveActivityHeadroomSeverityDto as Severity;
-        use MobileLiveActivityMetricRoleDto as Role;
         use MobileLiveActivityProgressKindDto as Kind;
         use MobileLiveActivityPwmSeverityDto as PwmSeverity;
         use MobileLiveActivityValueStateDto as State;
@@ -1308,6 +1350,15 @@ mod tests {
             mobile_live_activity_pwm_severity(None),
             PwmSeverity::Unavailable
         );
+        assert_stale_override_and_accessibility_rules();
+    }
+
+    fn assert_stale_override_and_accessibility_rules() {
+        use MobileLiveActivityConnectionStateDto as Connection;
+        use MobileLiveActivityHeadroomSeverityDto as Severity;
+        use MobileLiveActivityMetricRoleDto as Role;
+        use MobileLiveActivityPwmSeverityDto as PwmSeverity;
+        use MobileLiveActivityValueStateDto as State;
         assert_eq!(
             mobile_live_activity_pwm_severity(Some(f64::NAN)),
             PwmSeverity::Unavailable

@@ -456,7 +456,7 @@ mod tests {
             MobileMonotonicMillisDto { milliseconds: 150 },
             Some(MobileTransportWriteLimitDto { bytes: 20 }),
         );
-        assert!(!expected_requests.is_empty());
+        assert_ne!(expected_requests, [] as [MobileSessionOutputDto; 0]);
         assert_eq!(requests, expected_requests);
         assert!(
             requests
@@ -504,7 +504,13 @@ mod tests {
             panic!("silence before deadline should reprobe with clamped timer");
         };
         assert_eq!(clamped_delay, 950);
+        assert_silent_vesc_deadline_and_late_silence(&handle, token);
+    }
 
+    fn assert_silent_vesc_deadline_and_late_silence(
+        handle: &CutoutSessionStateHandle,
+        token: MobileConnectionAttemptTokenDto,
+    ) {
         // At or after the whole-attempt deadline, stop reprobing and emit Deadline.
         assert_eq!(
             handle.next_protocol_probe_action(
@@ -663,7 +669,7 @@ mod tests {
             MobileMonotonicMillisDto { milliseconds: 500 },
             Some(MobileTransportWriteLimitDto { bytes: 20 }),
         );
-        assert!(!expected_requests.is_empty());
+        assert_ne!(expected_requests, [] as [MobileSessionOutputDto; 0]);
         assert_eq!(requests, expected_requests);
     }
 
@@ -726,9 +732,9 @@ mod tests {
             .unwrap();
         handle.connection_link_established(token.clone());
 
-        let f1f2 = BACKFIRE_TELEMETRY_CHANNEL.as_bytes().to_vec();
+        let backfire_notify = BACKFIRE_TELEMETRY_CHANNEL.as_bytes().to_vec();
         let f1f0 = BACKFIRE_SERVICE_CHANNEL.as_bytes().to_vec();
-        let fff0 = SHARED_FFF0_SERVICE_CHANNEL.as_bytes().to_vec();
+        let shared_fff0 = SHARED_FFF0_SERVICE_CHANNEL.as_bytes().to_vec();
         let ffe0 = SHARED_FFE0_SERVICE_CHANNEL.as_bytes().to_vec();
         let ffe1 = SHARED_FFE1_DATA_CHANNEL.as_bytes().to_vec();
         let nus = NORDIC_UART_SERVICE_CHANNEL.as_bytes().to_vec();
@@ -738,31 +744,39 @@ mod tests {
 
         // Backfire F1F2 is strictly restricted to F1F0.
         assert_eq!(
-            handle.preferred_subscription_service(f1f2.clone()),
+            handle.preferred_subscription_service(backfire_notify.clone()),
             Some(f1f0.clone())
         );
         assert_eq!(
             handle.select_characteristic_service(
                 token.clone(),
-                f1f2.clone(),
-                vec![fff0.clone(), f1f0.clone()],
+                backfire_notify.clone(),
+                vec![shared_fff0.clone(), f1f0.clone()],
             ),
             Some(1)
         );
         assert_eq!(
             handle.select_characteristic_service(
                 token.clone(),
-                f1f2.clone(),
-                vec![f1f0.clone(), fff0.clone()],
+                backfire_notify.clone(),
+                vec![f1f0.clone(), shared_fff0.clone()],
             ),
             Some(0)
         );
         assert_eq!(
-            handle.select_characteristic_service(token.clone(), f1f2.clone(), vec![fff0.clone()]),
+            handle.select_characteristic_service(
+                token.clone(),
+                backfire_notify.clone(),
+                vec![shared_fff0]
+            ),
             None
         );
         assert_eq!(
-            handle.select_characteristic_service(token.clone(), f1f2, vec![f1f0.clone(), f1f0],),
+            handle.select_characteristic_service(
+                token.clone(),
+                backfire_notify,
+                vec![f1f0.clone(), f1f0],
+            ),
             None
         );
 
@@ -791,7 +805,29 @@ mod tests {
             handle.select_characteristic_service(token.clone(), vec![1, 2, 3], vec![ffe0.clone()]),
             None
         );
+        assert_vesc_and_euc_service_disambiguation(
+            &handle,
+            token,
+            vesc_notify,
+            nus,
+            ffe1,
+            ffe0,
+            decoy_a,
+            decoy_b,
+        );
+    }
 
+    #[allow(clippy::too_many_arguments)]
+    fn assert_vesc_and_euc_service_disambiguation(
+        handle: &CutoutSessionStateHandle,
+        token: MobileConnectionAttemptTokenDto,
+        vesc_notify: Vec<u8>,
+        nus: Vec<u8>,
+        ffe1: Vec<u8>,
+        ffe0: Vec<u8>,
+        decoy_a: Vec<u8>,
+        decoy_b: Vec<u8>,
+    ) {
         // Once VESC protocol evidence arrives, duplicate UUIDs prefer Nordic UART Service.
         let _ = handle.observe_connection_notification(token.clone(), VESC_FW_REPLY.to_vec());
         assert_eq!(

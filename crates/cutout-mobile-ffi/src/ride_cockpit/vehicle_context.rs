@@ -112,8 +112,8 @@ mod tests {
         MobileVehicleKindDto::Emoto,
     ];
 
-    fn at(milliseconds: u64) -> Option<MobileMonotonicMillisDto> {
-        Some(MobileMonotonicMillisDto { milliseconds })
+    fn at(milliseconds: u64) -> MobileMonotonicMillisDto {
+        MobileMonotonicMillisDto { milliseconds }
     }
 
     fn temp_reading(
@@ -152,21 +152,21 @@ mod tests {
                 MobileValueQualityDto::Known,
                 MobileVerificationStatusDto::Unverified,
             )),
-            controller_temperature_observed_at_ms: at(observed_at_ms),
+            controller_temperature_observed_at_ms: Some(at(observed_at_ms)),
             motor_temperature: Some(temp_reading(
                 62_000,
                 MobileValueSourceDto::Reported,
                 MobileValueQualityDto::Known,
                 MobileVerificationStatusDto::Unverified,
             )),
-            motor_temperature_observed_at_ms: at(observed_at_ms),
+            motor_temperature_observed_at_ms: Some(at(observed_at_ms)),
             ebike_assist_level: Some(assist_reading(
                 2,
                 MobileValueSourceDto::Reported,
                 MobileValueQualityDto::Known,
                 MobileVerificationStatusDto::Unverified,
             )),
-            ebike_assist_level_observed_at_ms: at(observed_at_ms),
+            ebike_assist_level_observed_at_ms: Some(at(observed_at_ms)),
         }
     }
 
@@ -246,77 +246,11 @@ mod tests {
         );
 
         // Missing, untimestamped, stale, future, non-reported, or inferred motor falls back to controller.
-        let fallback_cases: [(&str, MobileRideVehicleContextInputDto); 7] = [
-            (
-                "missing",
-                MobileRideVehicleContextInputDto {
-                    motor_temperature: None,
-                    motor_temperature_observed_at_ms: None,
-                    ..full_input(10_000)
-                },
-            ),
-            (
-                "untimestamped",
-                MobileRideVehicleContextInputDto {
-                    motor_temperature_observed_at_ms: None,
-                    ..full_input(10_000)
-                },
-            ),
-            (
-                "stale",
-                MobileRideVehicleContextInputDto {
-                    motor_temperature_observed_at_ms: at(10_000
-                        - TELEMETRY_FRESHNESS_MILLISECONDS
-                        - 1),
-                    ..full_input(10_000)
-                },
-            ),
-            (
-                "future",
-                MobileRideVehicleContextInputDto {
-                    motor_temperature_observed_at_ms: at(10_001),
-                    ..full_input(10_000)
-                },
-            ),
-            (
-                "calculated",
-                MobileRideVehicleContextInputDto {
-                    motor_temperature: Some(temp_reading(
-                        90_000,
-                        MobileValueSourceDto::Calculated,
-                        MobileValueQualityDto::Known,
-                        MobileVerificationStatusDto::Unverified,
-                    )),
-                    ..full_input(10_000)
-                },
-            ),
-            (
-                "estimated",
-                MobileRideVehicleContextInputDto {
-                    motor_temperature: Some(temp_reading(
-                        90_000,
-                        MobileValueSourceDto::Estimated,
-                        MobileValueQualityDto::Known,
-                        MobileVerificationStatusDto::Unverified,
-                    )),
-                    ..full_input(10_000)
-                },
-            ),
-            (
-                "inferred",
-                MobileRideVehicleContextInputDto {
-                    motor_temperature: Some(temp_reading(
-                        90_000,
-                        MobileValueSourceDto::Reported,
-                        MobileValueQualityDto::Inferred,
-                        MobileVerificationStatusDto::Unverified,
-                    )),
-                    ..full_input(10_000)
-                },
-            ),
-        ];
+        assert_emoto_controller_fallback_cases();
+    }
 
-        for (label, input) in fallback_cases {
+    fn assert_emoto_controller_fallback_cases() {
+        for (label, input) in emoto_fallback_cases() {
             assert_eq!(
                 mobile_project_ride_vehicle_context(
                     MobileVehicleKindDto::Emoto,
@@ -363,6 +297,78 @@ mod tests {
             ),
             None
         );
+    }
+
+    fn emoto_fallback_cases() -> [(&'static str, MobileRideVehicleContextInputDto); 7] {
+        [
+            (
+                "missing",
+                MobileRideVehicleContextInputDto {
+                    motor_temperature: None,
+                    motor_temperature_observed_at_ms: None,
+                    ..full_input(10_000)
+                },
+            ),
+            (
+                "untimestamped",
+                MobileRideVehicleContextInputDto {
+                    motor_temperature_observed_at_ms: None,
+                    ..full_input(10_000)
+                },
+            ),
+            (
+                "stale",
+                MobileRideVehicleContextInputDto {
+                    motor_temperature_observed_at_ms: Some(at(10_000
+                        - TELEMETRY_FRESHNESS_MILLISECONDS
+                        - 1)),
+                    ..full_input(10_000)
+                },
+            ),
+            (
+                "future",
+                MobileRideVehicleContextInputDto {
+                    motor_temperature_observed_at_ms: Some(at(10_001)),
+                    ..full_input(10_000)
+                },
+            ),
+            (
+                "calculated",
+                MobileRideVehicleContextInputDto {
+                    motor_temperature: Some(temp_reading(
+                        90_000,
+                        MobileValueSourceDto::Calculated,
+                        MobileValueQualityDto::Known,
+                        MobileVerificationStatusDto::Unverified,
+                    )),
+                    ..full_input(10_000)
+                },
+            ),
+            (
+                "estimated",
+                MobileRideVehicleContextInputDto {
+                    motor_temperature: Some(temp_reading(
+                        90_000,
+                        MobileValueSourceDto::Estimated,
+                        MobileValueQualityDto::Known,
+                        MobileVerificationStatusDto::Unverified,
+                    )),
+                    ..full_input(10_000)
+                },
+            ),
+            (
+                "inferred",
+                MobileRideVehicleContextInputDto {
+                    motor_temperature: Some(temp_reading(
+                        90_000,
+                        MobileValueSourceDto::Reported,
+                        MobileValueQualityDto::Inferred,
+                        MobileVerificationStatusDto::Unverified,
+                    )),
+                    ..full_input(10_000)
+                },
+            ),
+        ]
     }
 
     #[test]

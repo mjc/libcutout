@@ -95,7 +95,10 @@ impl DemoVehicleProfile {
     /// Whether this demo profile has a supported charging fixture.
     #[must_use]
     pub const fn supports_charging(self) -> bool {
-        matches!(self, Self::VescBalanceBoard)
+        match self {
+            Self::VescBalanceBoard => true,
+            _ => false,
+        }
     }
 }
 

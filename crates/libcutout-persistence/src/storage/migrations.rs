@@ -102,6 +102,11 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
         backfill_capture_submission_source_aliases(connection)?;
     }
     raise_capture_byte_ceiling(connection)?;
+    ensure_auxiliary_schemas(connection)?;
+    Ok(())
+}
+
+fn ensure_auxiliary_schemas(connection: &mut Connection) -> Result<(), StorageError> {
     super::phone_control::ensure_evidence_schema(connection)?;
     super::ride_display::ensure_schema(connection)?;
     super::garage::ensure_schema(connection)?;

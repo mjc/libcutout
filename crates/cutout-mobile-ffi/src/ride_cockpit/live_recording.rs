@@ -51,6 +51,10 @@ pub fn mobile_live_ride_refresh_enabled(
 /// the caller supplies native scene and map visibility because those are presentation lifetimes.
 #[uniffi::export]
 #[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI exports own record values"
+)]
 pub fn mobile_live_ride_snapshot_policy(
     current: Option<MobileLiveRideCursorDto>,
     next: MobileLiveRideCursorDto,

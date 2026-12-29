@@ -1399,11 +1399,11 @@ mod tests {
             });
             session.set_cockpit_identity(identity);
             assert_eq!(session.cockpit_session_peaks(), RideSessionPeaks::default());
-            assert!(
+            assert_eq!(
                 session
                     .cockpit_headroom_trace(MonotonicTimestamp::new(10), 1_000, 250)
-                    .points
-                    .is_empty()
+                    .points,
+                [] as [cutout_core::HeadroomTracePoint; 0]
             );
             // Repeated identity refreshes must retain the current session history.
             session

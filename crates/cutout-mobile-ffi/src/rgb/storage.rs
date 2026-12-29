@@ -16,9 +16,10 @@ use super::{MobileRgbLightingAccessoryStore, MobileRgbLightingRecordError};
 pub(super) const INVALID_IDENTIFIER_ERROR: &str = "Invalid lighting accessory identifier";
 
 /// Identifier validation policy supplied by the platform adapter.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileRgbLightingIdentifierPolicy {
-    /// CoreBluetooth identifiers must parse as UUIDs and are canonicalized uppercase.
+    /// `CoreBluetooth` identifiers must parse as UUIDs and are canonicalized uppercase.
+    #[default]
     UuidOnly,
     /// Android and other platform-scoped opaque identifiers (for example MAC addresses).
     PlatformScoped,
@@ -100,12 +101,6 @@ struct LegacyEnvelope {
     record: String,
     #[serde(default, rename = "capabilitiesFingerprint")]
     capabilities_fingerprint: Option<String>,
-}
-
-impl Default for MobileRgbLightingIdentifierPolicy {
-    fn default() -> Self {
-        Self::UuidOnly
-    }
 }
 
 pub(super) fn same_identifier(left: &str, right: &str) -> bool {
@@ -578,7 +573,7 @@ mod tests {
             A
         );
 
-        let stale = open_rgb_lighting_accessory_store(MobileRgbLightingStorageSnapshot {
+        let outdated = open_rgb_lighting_accessory_store(MobileRgbLightingStorageSnapshot {
             store_bytes: None,
             legacy_record_bytes: Some(legacy_envelope_bytes(
                 &record.encode().unwrap(),
@@ -587,14 +582,14 @@ mod tests {
             legacy_restore: None,
             identifier_policy: MobileRgbLightingIdentifierPolicy::UuidOnly,
         });
-        assert!(!stale.store.is_selected_compatible_with_current_profile());
-        assert!(stale.store.selected_restore_candidate().is_none());
-        let ensured = stale
+        assert!(!outdated.store.is_selected_compatible_with_current_profile());
+        assert!(outdated.store.selected_restore_candidate().is_none());
+        let ensured = outdated
             .store
             .ensure_record(A.to_owned(), MobileRgbLightingIdentifierPolicy::UuidOnly);
         assert!(!ensured.created);
         assert_eq!(ensured.storage, MobileRgbLightingStorageReceipt::default());
-        assert!(!stale.store.is_selected_compatible_with_current_profile());
+        assert!(!outdated.store.is_selected_compatible_with_current_profile());
     }
 
     #[test]

@@ -730,7 +730,7 @@ impl BatteryEstimatorProjectionRevisionState {
 }
 
 fn battery_estimator_freshness(
-    telemetry: Option<TelemetrySnapshotDto>,
+    telemetry: Option<&TelemetrySnapshotDto>,
     now_ms: u64,
 ) -> (bool, Option<u64>) {
     let Some(telemetry) = telemetry else {
@@ -761,14 +761,14 @@ fn battery_estimator_freshness(
 
 #[cfg(test)]
 fn battery_estimator_telemetry_is_stale(
-    telemetry: Option<TelemetrySnapshotDto>,
+    telemetry: Option<&TelemetrySnapshotDto>,
     now_ms: u64,
 ) -> bool {
     battery_estimator_freshness(telemetry, now_ms).0
 }
 
 #[cfg(test)]
-fn battery_estimator_next_stale_at_ms(telemetry: Option<TelemetrySnapshotDto>) -> Option<u64> {
+fn battery_estimator_next_stale_at_ms(telemetry: Option<&TelemetrySnapshotDto>) -> Option<u64> {
     let telemetry = telemetry?;
     let fallback_at = telemetry.at_ms.map(|timestamp| timestamp.milliseconds);
     let voltage_at = telemetry
@@ -1276,8 +1276,8 @@ impl CutoutSessionStateHandle {
                             return None;
                         }
                     }
-                    changed = changes.changed() => {
-                        if changed.is_err() {
+                    updated = changes.changed() => {
+                        if updated.is_err() {
                             return Some(snapshot);
                         }
                     }
@@ -1290,8 +1290,8 @@ impl CutoutSessionStateHandle {
                             return None;
                         }
                     }
-                    changed = changes.changed() => {
-                        if changed.is_err() {
+                    updated = changes.changed() => {
+                        if updated.is_err() {
                             return Some(snapshot);
                         }
                     }
@@ -1336,7 +1336,7 @@ impl CutoutSessionStateHandle {
         let projection = session.battery_estimator_projection();
         let needs_pack_review = session.battery_estimator_needs_pack_review();
         let telemetry = session.telemetry_snapshot();
-        let (is_stale, next_stale_at_ms) = battery_estimator_freshness(telemetry, now_ms);
+        let (is_stale, next_stale_at_ms) = battery_estimator_freshness(telemetry.as_ref(), now_ms);
         let projection = BatteryEstimatorProjectionView::from_projection(
             &projection,
             is_stale,
@@ -1579,12 +1579,12 @@ mod tests {
         }
         .into();
 
-        assert!(!battery_estimator_telemetry_is_stale(Some(current), 3_000));
-        assert!(battery_estimator_telemetry_is_stale(Some(current), 3_001));
-        assert!(battery_estimator_telemetry_is_stale(Some(current), 1_999));
+        assert!(!battery_estimator_telemetry_is_stale(Some(&current), 3_000));
+        assert!(battery_estimator_telemetry_is_stale(Some(&current), 3_001));
+        assert!(battery_estimator_telemetry_is_stale(Some(&current), 1_999));
         assert!(battery_estimator_telemetry_is_stale(None, 3_000));
         assert_eq!(
-            battery_estimator_next_stale_at_ms(Some(current)),
+            battery_estimator_next_stale_at_ms(Some(&current)),
             Some(3_001)
         );
 
@@ -1594,15 +1594,15 @@ mod tests {
         }
         .into();
         assert!(!battery_estimator_telemetry_is_stale(
-            Some(aggregate_timestamp_fallback),
+            Some(&aggregate_timestamp_fallback),
             5_000
         ));
         assert!(battery_estimator_telemetry_is_stale(
-            Some(aggregate_timestamp_fallback),
+            Some(&aggregate_timestamp_fallback),
             5_001
         ));
         assert_eq!(
-            battery_estimator_next_stale_at_ms(Some(aggregate_timestamp_fallback)),
+            battery_estimator_next_stale_at_ms(Some(&aggregate_timestamp_fallback)),
             Some(5_001)
         );
     }
@@ -1918,7 +1918,14 @@ mod tests {
             .expect("observer task joins");
         assert!(resolved.summary.eligibility.show_in_settings);
         assert_eq!(resolved.generation, token.generation);
+        assert_battery_setup_wakes_observer(&session, token, resolved).await;
+    }
 
+    async fn assert_battery_setup_wakes_observer(
+        session: &Arc<CutoutSessionStateHandle>,
+        token: crate::MobileConnectionAttemptTokenDto,
+        resolved: MobileBatteryEstimatorProjectionSnapshotDto,
+    ) {
         session
             .ingest_device_session(
                 token.clone(),
@@ -1982,7 +1989,7 @@ mod tests {
         assert_eq!(saved_setup.capacity_wh, Some(900));
 
         // Resetting battery setup must also signal the observer when derived state changes.
-        let reset_waiter_session = Arc::clone(&session);
+        let reset_waiter_session = Arc::clone(session);
         let reset_before = session
             .observe_device_battery_estimator_projection(None, None, None, 4)
             .await;
@@ -2127,6 +2134,13 @@ mod tests {
         let fresh = session
             .observe_device_battery_estimator_projection(None, None, None, 5_000)
             .await;
+        assert_lead_acid_policy_and_expiry(&session, fresh).await;
+    }
+
+    async fn assert_lead_acid_policy_and_expiry(
+        session: &CutoutSessionStateHandle,
+        fresh: MobileBatteryEstimatorProjectionSnapshotDto,
+    ) {
         assert_eq!(
             fresh.summary.eligibility.resolved_chemistry,
             MobileBatteryEstimatorChemistryDto::LeadAcid
@@ -2179,15 +2193,15 @@ mod tests {
         .into();
 
         assert_eq!(
-            battery_estimator_freshness(Some(future), 3_000),
+            battery_estimator_freshness(Some(&future), 3_000),
             (true, None)
         );
         assert_eq!(
-            battery_estimator_freshness(Some(future), 5_000),
+            battery_estimator_freshness(Some(&future), 5_000),
             (false, Some(7_001))
         );
         assert_eq!(
-            battery_estimator_freshness(Some(future), 7_001),
+            battery_estimator_freshness(Some(&future), 7_001),
             (true, None)
         );
     }
@@ -2627,89 +2641,90 @@ mod tests {
         assert_eq!(session.device_battery_estimator_preferences(), prior);
     }
 
+    const SYNC_TEST_VESC_REPLY: &[u8] = &[
+        2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104, 0,
+        38, 208, 3,
+    ];
+
+    fn connect_verified_vesc_for_sync_test(
+        handle: &CutoutSessionStateHandle,
+        device: &str,
+        at_ms: u64,
+    ) -> cutout_core::ConnectionAttemptToken {
+        use cutout_core::{Distance, MonotonicTimestamp, SeriesCount};
+        use cutout_protocols::{
+            DeviceDetectionEvent, GearRatioDenominator, MotorPolePairs, VescBatteryType,
+            VescBoardProfile,
+        };
+        let mut inner = handle.lock_inner();
+        inner.begin_attempt(device.to_owned(), MonotonicTimestamp::new(at_ms));
+        let token = inner.snapshot().connection.token.unwrap();
+        inner.connected(&token);
+        let profile = VescBoardProfile::new(
+            MotorPolePairs::new(1),
+            GearRatioDenominator::new(1),
+            Distance::from_millimetres(60),
+        )
+        .with_vesc_battery_type(VescBatteryType::LiIon, SeriesCount::new(20))
+        .with_reported_battery_current();
+        assert!(inner.configure_vesc_board_profile(&token, profile));
+        let _ = inner.observe_for_attempt(
+            &token,
+            DeviceDetectionEvent::Notification {
+                bytes: SYNC_TEST_VESC_REPLY,
+            },
+        );
+        inner.resolve(&token, false, MonotonicTimestamp::new(at_ms + 1));
+        let _ = inner.ingest(
+            &token,
+            &cutout_core::SessionInputDto::LinkUp {
+                monotonic_ms: cutout_core::MonotonicMillisDto {
+                    milliseconds: at_ms + 1,
+                },
+                max_write_len: None,
+            },
+        );
+        token
+    }
+
+    fn apply_saved_pack_for_sync_test(
+        handle: &CutoutSessionStateHandle,
+        token: &cutout_core::ConnectionAttemptToken,
+        device: &str,
+        revision: u64,
+        mah: u32,
+    ) {
+        use cutout_core::{BatteryPackDraft, BatteryPackSelection, SeriesCount};
+        use libcutout_persistence::GarageBatteryPackSnapshot;
+        let draft = BatteryPackDraft::new(
+            BatteryPackSelection::AmpHoursAtNominalVoltage {
+                milli_amp_hours: mah,
+                nominal_voltage_millivolts: 74_000,
+            },
+            Some(SeriesCount::new(20)),
+            None,
+        )
+        .unwrap();
+        let mut inner = handle.lock_inner();
+        assert!(
+            inner
+                .apply_battery_setup(
+                    token,
+                    GarageBatteryPackSnapshot {
+                        platform_identifier: device.to_owned(),
+                        revision,
+                        draft: Some(draft),
+                    },
+                )
+                .is_some()
+        );
+    }
+
     #[test]
     fn session_handle_sync_and_persist_round_trip() {
         let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        use cutout_core::{
-            BatteryPackDraft, BatteryPackSelection, Distance, MonotonicTimestamp, SeriesCount,
-        };
-        use cutout_protocols::{
-            DeviceDetectionEvent, GearRatioDenominator, MotorPolePairs, VescBatteryType,
-            VescBoardProfile,
-        };
-        use libcutout_persistence::GarageBatteryPackSnapshot;
-
-        const VESC_REPLY: &[u8] = &[
-            2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104,
-            0, 38, 208, 3,
-        ];
-
-        fn connect_verified_vesc(
-            handle: &CutoutSessionStateHandle,
-            device: &str,
-            at_ms: u64,
-        ) -> cutout_core::ConnectionAttemptToken {
-            let mut inner = handle.lock_inner();
-            inner.begin_attempt(device.to_owned(), MonotonicTimestamp::new(at_ms));
-            let token = inner.snapshot().connection.token.unwrap();
-            inner.connected(&token);
-            let profile = VescBoardProfile::new(
-                MotorPolePairs::new(1),
-                GearRatioDenominator::new(1),
-                Distance::from_millimetres(60),
-            )
-            .with_vesc_battery_type(VescBatteryType::LiIon, SeriesCount::new(20))
-            .with_reported_battery_current();
-            assert!(inner.configure_vesc_board_profile(&token, profile));
-            let _ = inner.observe_for_attempt(
-                &token,
-                DeviceDetectionEvent::Notification { bytes: VESC_REPLY },
-            );
-            inner.resolve(&token, false, MonotonicTimestamp::new(at_ms + 1));
-            let _ = inner.ingest(
-                &token,
-                &cutout_core::SessionInputDto::LinkUp {
-                    monotonic_ms: cutout_core::MonotonicMillisDto {
-                        milliseconds: at_ms + 1,
-                    },
-                    max_write_len: None,
-                },
-            );
-            token
-        }
-
-        fn apply_saved_pack(
-            handle: &CutoutSessionStateHandle,
-            token: &cutout_core::ConnectionAttemptToken,
-            device: &str,
-            revision: u64,
-            mah: u32,
-        ) {
-            let draft = BatteryPackDraft::new(
-                BatteryPackSelection::AmpHoursAtNominalVoltage {
-                    milli_amp_hours: mah,
-                    nominal_voltage_millivolts: 74_000,
-                },
-                Some(SeriesCount::new(20)),
-                None,
-            )
-            .unwrap();
-            let mut inner = handle.lock_inner();
-            assert!(
-                inner
-                    .apply_battery_setup(
-                        token,
-                        GarageBatteryPackSnapshot {
-                            platform_identifier: device.to_owned(),
-                            revision,
-                            draft: Some(draft),
-                        },
-                    )
-                    .is_some()
-            );
-        }
         let dir = TempDatabaseDir::new("session-sync");
         let db = crate::open_ride_database(dir.db_path()).unwrap();
         let session = CutoutSessionStateHandle::with_database(Arc::clone(&db));
@@ -2760,8 +2775,18 @@ mod tests {
 
         // Verified session restores pack-matched state once, resists preference-save rollback,
         // re-syncs when battery setup changes the pack fingerprint, and persists on disable.
-        let token = connect_verified_vesc(&session, device, 1);
-        apply_saved_pack(&session, &token, device, 1, 10_000);
+        assert_verified_session_sync_and_disable_flush(&db, &session, device, prefs, now_ms);
+    }
+
+    fn assert_verified_session_sync_and_disable_flush(
+        db: &Arc<RideDatabaseHandle>,
+        session: &CutoutSessionStateHandle,
+        device: &str,
+        prefs: MobileBatteryEstimatorPreferencesDto,
+        now_ms: u64,
+    ) {
+        let token = connect_verified_vesc_for_sync_test(session, device, 1);
+        apply_saved_pack_for_sync_test(session, &token, device, 1, 10_000);
         let fp_rev1 = session
             .lock_inner()
             .battery_estimator_pack_fingerprint_for(&BatteryEstimatorSettings::from(prefs));
@@ -2853,6 +2878,18 @@ mod tests {
 
         // Applying a revised battery setup changes pack_fingerprint so re-sync can restore the
         // new pack's stored state.
+        assert_pack_revision_resync(db, session, &token, device, mode_change, fp_rev1, now_ms);
+    }
+
+    fn assert_pack_revision_resync(
+        db: &Arc<RideDatabaseHandle>,
+        session: &CutoutSessionStateHandle,
+        token: &cutout_core::ConnectionAttemptToken,
+        device: &str,
+        mode_change: MobileBatteryEstimatorPreferencesDto,
+        fp_rev1: u64,
+        now_ms: u64,
+    ) {
         let reenable = MobileBatteryEstimatorPreferencesDto {
             enabled: true,
             updated_at_ms: now_ms + 3_000,
@@ -2860,7 +2897,7 @@ mod tests {
         };
         db.save_battery_estimator_preferences(device.to_owned(), reenable)
             .unwrap();
-        apply_saved_pack(&session, &token, device, 2, 12_000);
+        apply_saved_pack_for_sync_test(session, token, device, 2, 12_000);
         let fp_rev2 = session
             .lock_inner()
             .battery_estimator_pack_fingerprint_for(&BatteryEstimatorSettings::from(reenable));

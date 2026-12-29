@@ -238,6 +238,10 @@ pub enum HorizonFootpadContactSummary {
 }
 
 /// Contact and sample pressure visualization for two footpad ridges.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "Independent footpad contact and channel availability flags"
+)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HorizonFootpadRidgeProjection {
     /// Rendering mode.
@@ -824,7 +828,10 @@ pub const fn resolve_horizon_vehicle_kind(
 /// packet fields never change the physical vehicle classification.
 #[must_use]
 pub const fn ride_supports_footpad(kind: VehicleKind) -> bool {
-    matches!(kind, VehicleKind::Onewheel)
+    match kind {
+        VehicleKind::Onewheel => true,
+        _ => false,
+    }
 }
 
 /// Generation-bound inputs for resolving Horizon's layout mode and field availability.
@@ -1258,6 +1265,10 @@ pub fn resolve_horizon_battery(
 }
 
 /// Timing for a frame delivered to a watch. The frame expires with its oldest included field.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "Independent per-field freshness flags for wrist telemetry expiry"
+)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HorizonWristTiming {
     /// Include the speed reading.
@@ -4172,9 +4183,11 @@ mod tests {
     #[test]
     fn range_learning_enforces_freshness_and_percent_bounds() {
         let now = 60_000_u64;
-        let fresh_battery = HorizonBatteryReading {
-            percent: 0,
-            observed_at_ms: Some(now - 2_000),
+        let reading = |percent, observed_at_ms| {
+            Some(HorizonBatteryReading {
+                percent,
+                observed_at_ms,
+            })
         };
         let base_learning = HorizonRangeLearningInput {
             is_live: true,
@@ -4182,95 +4195,36 @@ mod tests {
             operating_state: Some(RideOperatingState::Riding),
             charge_mode: Some(ChargeMode::NotCharging),
             pack_capacity_wh: Some(900),
-            battery_reported: Some(fresh_battery),
+            battery_reported: reading(0, Some(now - 2_000)),
             battery_estimated: None,
             now_ms: now,
         };
         assert!(is_range_learning_eligible(base_learning));
-        assert!(is_range_learning_eligible(HorizonRangeLearningInput {
-            battery_reported: Some(HorizonBatteryReading {
-                percent: 100,
-                observed_at_ms: Some(now),
-            }),
-            ..base_learning
-        }));
-        assert!(!is_range_learning_eligible(HorizonRangeLearningInput {
-            battery_reported: Some(HorizonBatteryReading {
-                percent: 101,
-                observed_at_ms: Some(now),
-            }),
-            ..base_learning
-        }));
-        assert!(is_range_learning_eligible(HorizonRangeLearningInput {
-            battery_reported: Some(HorizonBatteryReading {
-                percent: 50,
-                observed_at_ms: Some(now - 2_001),
-            }),
-            battery_estimated: Some(HorizonBatteryReading {
-                percent: 50,
-                observed_at_ms: Some(now),
-            }),
-            ..base_learning
-        }));
-        assert!(is_range_learning_eligible(HorizonRangeLearningInput {
-            battery_reported: Some(HorizonBatteryReading {
-                percent: 50,
-                observed_at_ms: None,
-            }),
-            battery_estimated: Some(HorizonBatteryReading {
-                percent: 50,
-                observed_at_ms: Some(now),
-            }),
-            ..base_learning
-        }));
-        assert!(is_range_learning_eligible(HorizonRangeLearningInput {
-            battery_reported: Some(HorizonBatteryReading {
-                percent: 101,
-                observed_at_ms: Some(now),
-            }),
-            battery_estimated: Some(HorizonBatteryReading {
-                percent: 50,
-                observed_at_ms: Some(now),
-            }),
-            ..base_learning
-        }));
-        assert!(is_range_learning_eligible(HorizonRangeLearningInput {
-            battery_reported: Some(HorizonBatteryReading {
-                percent: 50,
-                observed_at_ms: Some(now + 1),
-            }),
-            battery_estimated: Some(HorizonBatteryReading {
-                percent: 50,
-                observed_at_ms: Some(now),
-            }),
-            ..base_learning
-        }));
-        assert!(is_range_learning_eligible(HorizonRangeLearningInput {
-            battery_reported: None,
-            battery_estimated: Some(HorizonBatteryReading {
-                percent: 50,
-                observed_at_ms: Some(now),
-            }),
-            ..base_learning
-        }));
-        assert!(!is_range_learning_eligible(HorizonRangeLearningInput {
-            battery_reported: Some(HorizonBatteryReading {
-                percent: 50,
-                observed_at_ms: Some(now - 2_001),
-            }),
-            battery_estimated: Some(HorizonBatteryReading {
-                percent: 50,
-                observed_at_ms: Some(now - 2_001),
-            }),
-            ..base_learning
-        }));
-        assert!(!is_range_learning_eligible(HorizonRangeLearningInput {
-            battery_reported: Some(HorizonBatteryReading {
-                percent: 50,
-                observed_at_ms: Some(now + 1),
-            }),
-            ..base_learning
-        }));
+        let battery_cases = [
+            (reading(100, Some(now)), None, true),
+            (reading(101, Some(now)), None, false),
+            (reading(50, Some(now - 2_001)), reading(50, Some(now)), true),
+            (reading(50, None), reading(50, Some(now)), true),
+            (reading(101, Some(now)), reading(50, Some(now)), true),
+            (reading(50, Some(now + 1)), reading(50, Some(now)), true),
+            (None, reading(50, Some(now)), true),
+            (
+                reading(50, Some(now - 2_001)),
+                reading(50, Some(now - 2_001)),
+                false,
+            ),
+            (reading(50, Some(now + 1)), None, false),
+        ];
+        for (battery_reported, battery_estimated, expected) in battery_cases {
+            assert_eq!(
+                is_range_learning_eligible(HorizonRangeLearningInput {
+                    battery_reported,
+                    battery_estimated,
+                    ..base_learning
+                }),
+                expected
+            );
+        }
         assert!(!is_range_learning_eligible(HorizonRangeLearningInput {
             pack_capacity_wh: Some(0),
             ..base_learning

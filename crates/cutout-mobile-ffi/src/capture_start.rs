@@ -20,6 +20,10 @@ pub struct MobileManualCaptureAdmission {
 /// can start a record-only capture for a device with an unknown protocol.
 #[uniffi::export]
 #[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI exports own option values"
+)]
 pub fn mobile_manual_capture_admission(
     ready: bool,
     can_start: bool,

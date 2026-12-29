@@ -10874,9 +10874,10 @@ fn share_route_privacy_radius_m_in_tx(connection: &Connection) -> Result<u32, St
         )
         .optional()?;
     Ok(match stored.flatten() {
-        Some(raw) => u32::try_from(raw)
-            .map(normalize_share_route_privacy_radius_m)
-            .unwrap_or_else(|_| default_share_route_privacy_radius_m()),
+        Some(raw) => u32::try_from(raw).map_or_else(
+            |_| default_share_route_privacy_radius_m(),
+            normalize_share_route_privacy_radius_m,
+        ),
         None => default_share_route_privacy_radius_m(),
     })
 }

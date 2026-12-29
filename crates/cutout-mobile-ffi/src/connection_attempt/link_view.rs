@@ -241,21 +241,19 @@ impl From<LinkDiagnostic> for MobileLinkDiagnosticDto {
             LinkDiagnostic::MalformedResponse => Self::MalformedResponse,
             LinkDiagnostic::ConflictingEvidence => Self::ConflictingEvidence,
             LinkDiagnostic::Unsupported => Self::Unsupported,
-            LinkDiagnostic::SessionFailed(message) => Self::SessionFailed { message: message },
-            LinkDiagnostic::ConnectFailed(message) => Self::ConnectFailed { message: message },
+            LinkDiagnostic::SessionFailed(message) => Self::SessionFailed { message },
+            LinkDiagnostic::ConnectFailed(message) => Self::ConnectFailed { message },
             LinkDiagnostic::ServiceDiscoveryFailed(message) => {
-                Self::ServiceDiscoveryFailed { message: message }
+                Self::ServiceDiscoveryFailed { message }
             }
             LinkDiagnostic::CharacteristicDiscoveryFailed(message) => {
-                Self::CharacteristicDiscoveryFailed { message: message }
+                Self::CharacteristicDiscoveryFailed { message }
             }
-            LinkDiagnostic::NotificationFailed(message) => {
-                Self::NotificationFailed { message: message }
-            }
+            LinkDiagnostic::NotificationFailed(message) => Self::NotificationFailed { message },
             LinkDiagnostic::NotificationIngestFailed(message) => {
-                Self::NotificationIngestFailed { message: message }
+                Self::NotificationIngestFailed { message }
             }
-            LinkDiagnostic::Unavailable(raw) => Self::Unavailable { raw: raw },
+            LinkDiagnostic::Unavailable(raw) => Self::Unavailable { raw },
             LinkDiagnostic::Connecting(model) => Self::Connecting {
                 model: model.into(),
             },
@@ -299,6 +297,10 @@ impl From<MobileLinkDiagnosticDto> for LinkDiagnostic {
 }
 /// Renderable state and its identity come from the same lock acquisition.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "UniFFI record exposes independent link presentation flags"
+)]
 pub struct MobileLinkViewDto {
     pub stage: MobileLinkStageDto,
     pub platform_identifier: Option<String>,
@@ -353,10 +355,10 @@ pub fn mobile_garage_action_state(
 #[uniffi::export]
 #[must_use]
 pub fn mobile_garage_action_enabled(action: MobileGarageActionStateDto) -> bool {
-    matches!(
-        action,
-        MobileGarageActionStateDto::Connect | MobileGarageActionStateDto::Retry
-    )
+    match action {
+        MobileGarageActionStateDto::Connect | MobileGarageActionStateDto::Retry => true,
+        _ => false,
+    }
 }
 
 fn garage_action_state(
@@ -545,6 +547,10 @@ impl CutoutSessionStateHandle {
         }
     }
 
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exports own boundary strings"
+    )]
     pub fn cockpit_scope_matches(
         &self,
         identity: String,
@@ -558,6 +564,10 @@ impl CutoutSessionStateHandle {
             .matches(&identity, lookup.into())
     }
 
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exports own boundary strings"
+    )]
     pub fn remember_link_name(&self, identifier: String, name: String) {
         self.lock_inner()
             .link_preferences_mut()
@@ -565,6 +575,10 @@ impl CutoutSessionStateHandle {
             .insert(identifier.to_ascii_lowercase(), name);
     }
 
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exports own boundary strings"
+    )]
     pub fn link_name(&self, identifier: String) -> Option<String> {
         self.lock_inner()
             .session_state()
@@ -575,6 +589,10 @@ impl CutoutSessionStateHandle {
             .cloned()
     }
 
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exports own boundary vectors"
+    )]
     pub fn automatic_link_target(&self, available: Vec<String>) -> Option<String> {
         let inner = self.lock_inner();
         let state = inner.session_state();

@@ -743,6 +743,9 @@ impl RideDatabaseHandle {
 
     /// Restores the loaded page depth and any off-page detail or preview. An explicit
     /// deep link may bypass the current filter. A refresh must respect it.
+    ///
+    /// # Errors
+    /// Returns a [`MobileRideDatabaseError`] if reading rides or parsing an identifier fails.
     pub fn reload_ride_history(
         &self,
         ticket: MobileHistoryQueryTicketDto,
@@ -794,6 +797,9 @@ impl RideDatabaseHandle {
 
     /// Loads the first history page, filter vehicles, period totals, weekly buckets, and personal
     /// records through one native boundary using the same filter and wall-clock snapshot.
+    ///
+    /// # Errors
+    /// Returns a [`MobileRideDatabaseError`] if the cursor, limit, or database query fails.
     #[allow(
         clippy::needless_pass_by_value,
         reason = "UniFFI owns boundary filter DTOs"
@@ -815,10 +821,10 @@ impl RideDatabaseHandle {
             )
             .map_err(map_ride_database_error)?;
         Ok(MobileRideHistorySnapshotDto {
-            page: crate::history_page_dto(snapshot.page),
+            page: crate::history_page_dto(&snapshot.page),
             vehicles: snapshot
                 .vehicles
-                .into_iter()
+                .iter()
                 .map(crate::history_vehicle_dto)
                 .collect(),
             last_7_days: snapshot.last_7_days.into(),
@@ -1984,17 +1990,24 @@ mod tests {
         assert!(restored.page.next_cursor.is_none());
         ticket.filter = history_filter_before(Some(0));
         ticket.selection_to_preserve = Some(other_id.clone());
-        assert!(
-            db.reload_ride_history(ticket.clone())
-                .unwrap()
-                .page
-                .rides
-                .is_empty()
+        assert_eq!(
+            db.reload_ride_history(ticket.clone()).unwrap().page.rides,
+            [] as [MobileRideRecordDto; 0]
         );
         ticket.requested_ride_id = Some(other_id);
         assert_eq!(db.reload_ride_history(ticket).unwrap().page.rides.len(), 1);
+        assert_history_selection_owner(&db, snapshot, first_ride_uuid, second_ride_uuid);
+        db.shutdown().unwrap();
+        let _ = std::fs::remove_file(db_path);
+    }
 
-        let selection = Arc::clone(&db).create_history_selection();
+    fn assert_history_selection_owner(
+        db: &Arc<RideDatabaseHandle>,
+        snapshot: MobileRideHistorySnapshotDto,
+        first_ride_uuid: String,
+        second_ride_uuid: String,
+    ) {
+        let selection = Arc::clone(db).create_history_selection();
         let compact_hex = first_ride_uuid.replace('-', "");
         let first_token = selection.begin_selection_by_id_string(compact_hex).unwrap();
         assert!(selection.is_token_current(first_token));
@@ -2062,9 +2075,6 @@ mod tests {
             .unwrap();
         assert_eq!(next_page.page.rides.len(), 1);
         assert!(next_page.page.next_cursor.is_none());
-
-        db.shutdown().unwrap();
-        let _ = std::fs::remove_file(db_path);
     }
 
     #[test]

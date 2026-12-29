@@ -92,6 +92,10 @@ impl MobileEstimatorStorage {
 
     /// Flush a previous estimator before switching attempts or losing verification.
     #[must_use]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exports own option values"
+    )]
     pub fn needs_reset(&self, verified_token: Option<MobileConnectionAttemptTokenDto>) -> bool {
         self.state()
             .source
