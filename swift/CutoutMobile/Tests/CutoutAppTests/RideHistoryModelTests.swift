@@ -356,185 +356,361 @@ final class RideHistoryModelTests: XCTestCase {
 
     @MainActor
     func testDetailLoadGenerationRejectsDeletedOrReplacedSelection() {
+        let owner = MobileRideHistoryOwner()
+        let reload = owner.beginReload(
+            nowWallClockMs: 1_000,
+            requestedRideId: nil,
+            clearSelection: false,
+            retainCount: 0
+        )
+        _ = owner.commitReload(
+            ticket: reload,
+            items: [
+                MobileHistoryListItemDto(rideId: "ride-a", createdAtMs: 10, pointCount: 1),
+                MobileHistoryListItemDto(rideId: "ride-b", createdAtMs: 20, pointCount: 1),
+            ],
+            nextCursor: nil,
+            thumbnailRideIds: [],
+            autoSelectFirst: false,
+            isCancelled: false
+        )
+
+        let first = owner.beginSelection(
+            rideId: "ride-a",
+            routeBudget: 512,
+            timelineMaxPoints: 600,
+            requireKnown: true
+        )
+        let firstTicket = first.ticket!
+        XCTAssertTrue(owner.isDetailTicketCurrent(ticket: firstTicket))
+
+        let replacement = owner.beginSelection(
+            rideId: "ride-b",
+            routeBudget: 512,
+            timelineMaxPoints: 600,
+            requireKnown: true
+        )
+        let replacementTicket = replacement.ticket!
+        XCTAssertFalse(owner.isDetailTicketCurrent(ticket: firstTicket))
+        XCTAssertFalse(
+            owner.commitSelection(
+                ticket: firstTicket,
+                resolvedRideId: "ride-a",
+                pointsOmittedByBudget: false,
+                segmentsOmittedByBudget: false,
+                explicitFit: false,
+                isCancelled: false
+            ).admitted
+        )
+        XCTAssertFalse(
+            owner.failSelection(
+                ticket: firstTicket,
+                error: "stale",
+                clearProjection: true,
+                isCancelled: false
+            )
+        )
         XCTAssertTrue(
-            RideHistoryModel.shouldApplyHistoryDetailLoad(
-                rideID: "ride-a",
-                selectedRideID: "ride-a",
-                loadGeneration: 3,
-                currentGeneration: 3,
+            owner.commitSelection(
+                ticket: replacementTicket,
+                resolvedRideId: "ride-b",
+                pointsOmittedByBudget: false,
+                segmentsOmittedByBudget: false,
+                explicitFit: false,
                 isCancelled: false
-            ))
-        XCTAssertFalse(
-            RideHistoryModel.shouldApplyHistoryDetailLoad(
-                rideID: "ride-a",
-                selectedRideID: "ride-a",
-                loadGeneration: 3,
-                currentGeneration: 4,
-                isCancelled: false
-            ))
-        XCTAssertFalse(
-            RideHistoryModel.shouldApplyHistoryDetailLoad(
-                rideID: "ride-a",
-                selectedRideID: "ride-b",
-                loadGeneration: 3,
-                currentGeneration: 3,
-                isCancelled: false
-            ))
+            ).admitted
+        )
     }
 
     @MainActor
     func testQueryGenerationRejectsLateReloadOrPageResults() {
-        XCTAssertTrue(
-            RideHistoryModel.shouldApplyHistoryQuery(
-                generation: 7,
-                currentGeneration: 7,
-                isCancelled: false
-            ))
+        let owner = MobileRideHistoryOwner()
+        let first = owner.beginReload(
+            nowWallClockMs: 1_000,
+            requestedRideId: nil,
+            clearSelection: false,
+            retainCount: 0
+        )
+        let second = owner.beginReload(
+            nowWallClockMs: 2_000,
+            requestedRideId: nil,
+            clearSelection: false,
+            retainCount: 0
+        )
+
         XCTAssertFalse(
-            RideHistoryModel.shouldApplyHistoryQuery(
-                generation: 7,
-                currentGeneration: 8,
+            owner.commitReload(
+                ticket: first,
+                items: [MobileHistoryListItemDto(rideId: "stale", createdAtMs: 1, pointCount: 1)],
+                nextCursor: nil,
+                thumbnailRideIds: [],
+                autoSelectFirst: true,
                 isCancelled: false
-            ))
+            ).admitted
+        )
+        XCTAssertFalse(owner.failReload(ticket: first, error: "stale", isCancelled: false).admitted)
         XCTAssertFalse(
-            RideHistoryModel.shouldApplyHistoryQuery(
-                generation: 7,
-                currentGeneration: 7,
+            owner.commitReload(
+                ticket: second,
+                items: [MobileHistoryListItemDto(rideId: "cancelled", createdAtMs: 2, pointCount: 1)],
+                nextCursor: nil,
+                thumbnailRideIds: [],
+                autoSelectFirst: true,
                 isCancelled: true
-            ))
+            ).admitted
+        )
+        let cursor = MobileRideCursorDto(
+            createdAtMilliseconds: 10,
+            rideId: MobileRideIdDto(bytes: Data(repeating: 1, count: 16))
+        )
+        XCTAssertTrue(
+            owner.commitReload(
+                ticket: second,
+                items: [MobileHistoryListItemDto(rideId: "ride-1", createdAtMs: 10, pointCount: 1)],
+                nextCursor: cursor,
+                thumbnailRideIds: [],
+                autoSelectFirst: false,
+                isCancelled: false
+            ).admitted
+        )
+
+        let page = owner.beginLoadMore()!
+        let reload = owner.beginReload(
+            nowWallClockMs: 3_000,
+            requestedRideId: nil,
+            clearSelection: false,
+            retainCount: 0
+        )
+        XCTAssertFalse(
+            owner.commitLoadMore(
+                ticket: page,
+                items: [MobileHistoryListItemDto(rideId: "ride-2", createdAtMs: 5, pointCount: 1)],
+                nextCursor: nil,
+                thumbnailRideIds: [],
+                isCancelled: false
+            ).admitted
+        )
+        XCTAssertFalse(owner.failLoadMore(ticket: page, error: "stale", isCancelled: false))
+        XCTAssertTrue(
+            owner.commitReload(
+                ticket: reload,
+                items: [MobileHistoryListItemDto(rideId: "ride-1", createdAtMs: 10, pointCount: 1)],
+                nextCursor: nil,
+                thumbnailRideIds: [],
+                autoSelectFirst: false,
+                isCancelled: false
+            ).admitted
+        )
     }
 
     @MainActor
     func testLateDetailViewportCannotRestoreInvalidatedProjection() {
+        let owner = MobileRideHistoryOwner()
+        let reload = owner.beginReload(
+            nowWallClockMs: 1_000,
+            requestedRideId: nil,
+            clearSelection: false,
+            retainCount: 0
+        )
+        _ = owner.commitReload(
+            ticket: reload,
+            items: [MobileHistoryListItemDto(rideId: "ride-a", createdAtMs: 10, pointCount: 1)],
+            nextCursor: nil,
+            thumbnailRideIds: [],
+            autoSelectFirst: false,
+            isCancelled: false
+        )
+        let selection = owner.beginSelection(
+            rideId: "ride-a",
+            routeBudget: 512,
+            timelineMaxPoints: 600,
+            requireKnown: true
+        ).ticket!
+        _ = owner.commitSelection(
+            ticket: selection,
+            resolvedRideId: "ride-a",
+            pointsOmittedByBudget: false,
+            segmentsOmittedByBudget: false,
+            explicitFit: false,
+            isCancelled: false
+        )
+
+        let firstViewport = owner.beginViewport()!
+        let replacementViewport = owner.beginViewport()!
+        XCTAssertFalse(
+            owner.commitViewport(
+                ticket: firstViewport,
+                pointsOmittedByBudget: false,
+                segmentsOmittedByBudget: false,
+                isCancelled: false
+            ).admitted
+        )
+        XCTAssertFalse(
+            owner.commitViewport(
+                ticket: replacementViewport,
+                pointsOmittedByBudget: false,
+                segmentsOmittedByBudget: false,
+                isCancelled: true
+            ).admitted
+        )
         XCTAssertTrue(
-            RideHistoryModel.shouldApplyHistoryDetailViewport(
-                rideID: "ride-a",
-                selectedRideID: "ride-a",
-                expectedProjectionRideID: "ride-a",
-                currentProjectionRideID: "ride-a",
-                loadGeneration: 3,
-                currentGeneration: 3,
-                viewportLoadGeneration: 7,
-                currentViewportLoadGeneration: 7,
+            owner.commitViewport(
+                ticket: replacementViewport,
+                pointsOmittedByBudget: false,
+                segmentsOmittedByBudget: false,
                 isCancelled: false
-            ))
+            ).admitted
+        )
+
+        let invalidatedViewport = owner.beginViewport()!
+        owner.invalidateForMusicDeletion()
         XCTAssertFalse(
-            RideHistoryModel.shouldApplyHistoryDetailViewport(
-                rideID: "ride-a",
-                selectedRideID: "ride-a",
-                expectedProjectionRideID: "ride-a",
-                currentProjectionRideID: nil,
-                loadGeneration: 3,
-                currentGeneration: 4,
-                viewportLoadGeneration: 7,
-                currentViewportLoadGeneration: 7,
+            owner.commitViewport(
+                ticket: invalidatedViewport,
+                pointsOmittedByBudget: false,
+                segmentsOmittedByBudget: false,
                 isCancelled: false
-            ))
-        XCTAssertFalse(
-            RideHistoryModel.shouldApplyHistoryDetailViewport(
-                rideID: "ride-a",
-                selectedRideID: "ride-a",
-                expectedProjectionRideID: "ride-a",
-                currentProjectionRideID: "ride-b",
-                loadGeneration: 3,
-                currentGeneration: 3,
-                viewportLoadGeneration: 7,
-                currentViewportLoadGeneration: 7,
-                isCancelled: false
-            ))
-        XCTAssertFalse(
-            RideHistoryModel.shouldApplyHistoryDetailViewport(
-                rideID: "ride-a",
-                selectedRideID: "ride-a",
-                expectedProjectionRideID: "ride-a",
-                currentProjectionRideID: "ride-a",
-                loadGeneration: 3,
-                currentGeneration: 3,
-                viewportLoadGeneration: 7,
-                currentViewportLoadGeneration: 8,
-                isCancelled: false
-            ))
+            ).admitted
+        )
     }
 
     @MainActor
     func testReloadPreservesTheSelectedRideWhenItStillMatches() {
-        XCTAssertEqual(
-            RideHistoryModel.preferredHistorySelection(
-                requestedID: nil,
-                currentID: "ride-2",
-                summaries: ["ride-1", "ride-2"].map(Self.historySummary)
-            ),
-            "ride-2"
+        let owner = MobileRideHistoryOwner()
+        let items = [
+            MobileHistoryListItemDto(rideId: "ride-1", createdAtMs: 10, pointCount: 1),
+            MobileHistoryListItemDto(rideId: "ride-2", createdAtMs: 20, pointCount: 1),
+        ]
+
+        XCTAssertEqual(owner.ensureSelectionAction(requestedRideId: nil), .load(rideId: nil))
+
+        let initial = owner.beginReload(
+            nowWallClockMs: 1_000,
+            requestedRideId: "ride-2",
+            clearSelection: false,
+            retainCount: 0
+        )
+        let initialOutcome = owner.commitReload(
+            ticket: initial,
+            items: items,
+            nextCursor: nil,
+            thumbnailRideIds: [],
+            autoSelectFirst: true,
+            isCancelled: false
+        )
+        XCTAssertEqual(initialOutcome.selectionAction, .select(rideId: "ride-2"))
+        let detail = owner.beginSelection(
+            rideId: "ride-2",
+            routeBudget: 512,
+            timelineMaxPoints: 600,
+            requireKnown: true
+        ).ticket!
+        _ = owner.commitSelection(
+            ticket: detail,
+            resolvedRideId: "ride-2",
+            pointsOmittedByBudget: false,
+            segmentsOmittedByBudget: false,
+            explicitFit: false,
+            isCancelled: false
+        )
+
+        let preserve = owner.beginReload(
+            nowWallClockMs: 2_000,
+            requestedRideId: nil,
+            clearSelection: false,
+            retainCount: 0
         )
         XCTAssertEqual(
-            RideHistoryModel.preferredHistorySelection(
-                requestedID: "ride-3",
-                currentID: "ride-2",
-                summaries: ["ride-1", "ride-3"].map(Self.historySummary)
-            ),
-            "ride-3"
+            owner.commitReload(
+                ticket: preserve,
+                items: items,
+                nextCursor: nil,
+                thumbnailRideIds: [],
+                autoSelectFirst: true,
+                isCancelled: false
+            ).selectionAction,
+            .select(rideId: "ride-2")
+        )
+
+        let fallback = owner.beginReload(
+            nowWallClockMs: 3_000,
+            requestedRideId: nil,
+            clearSelection: false,
+            retainCount: 0
         )
         XCTAssertEqual(
-            RideHistoryModel.preferredHistorySelection(
-                requestedID: nil,
-                currentID: "ride-missing",
-                summaries: ["ride-1", "ride-2"].map(Self.historySummary)
-            ),
-            "ride-1"
+            owner.commitReload(
+                ticket: fallback,
+                items: [MobileHistoryListItemDto(rideId: "ride-1", createdAtMs: 10, pointCount: 1)],
+                nextCursor: nil,
+                thumbnailRideIds: [],
+                autoSelectFirst: true,
+                isCancelled: false
+            ).selectionAction,
+            .select(rideId: "ride-1")
         )
-        XCTAssertNil(
-            RideHistoryModel.preferredHistorySelection(
-                requestedID: "ride-missing",
-                currentID: "ride-2",
-                summaries: ["ride-1", "ride-2"].map(Self.historySummary)
-            ))
-        XCTAssertEqual(
-            RideHistoryModel.selectionError(
-                requestedID: "ride-missing",
-                summaries: ["ride-1", "ride-2"].map(Self.historySummary)
-            ),
-            .rideNotFound
+
+        let missing = owner.beginReload(
+            nowWallClockMs: 4_000,
+            requestedRideId: "ride-missing",
+            clearSelection: false,
+            retainCount: 0
         )
-        XCTAssertNil(
-            RideHistoryModel.selectionError(
-                requestedID: "ride-2",
-                summaries: ["ride-1", "ride-2"].map(Self.historySummary)
-            ))
-        XCTAssertEqual(
-            RideHistoryModel.selectionAction(
-                requestedID: "ride-2",
-                currentID: nil,
-                summaries: ["ride-1", "ride-2"].map(Self.historySummary)
-            ),
-            .select("ride-2")
+        let missingOutcome = owner.commitReload(
+            ticket: missing,
+            items: items,
+            nextCursor: nil,
+            thumbnailRideIds: [],
+            autoSelectFirst: true,
+            isCancelled: false
         )
+        XCTAssertTrue(missingOutcome.selectedRideMissing)
+        XCTAssertTrue(missingOutcome.clearSelected)
+        XCTAssertEqual(missingOutcome.selectionAction, .none)
+        XCTAssertEqual(owner.ensureSelectionAction(requestedRideId: "ride-2"), .select(rideId: "ride-2"))
         XCTAssertEqual(
-            RideHistoryModel.selectionAction(
-                requestedID: "ride-missing",
-                currentID: nil,
-                summaries: ["ride-1", "ride-2"].map(Self.historySummary)
-            ),
-            .load("ride-missing")
-        )
-        XCTAssertEqual(
-            RideHistoryModel.selectionAction(
-                requestedID: nil,
-                currentID: nil,
-                summaries: []
-            ),
-            .load(nil)
+            owner.ensureSelectionAction(requestedRideId: "ride-missing"),
+            .load(rideId: "ride-missing")
         )
     }
 
     @MainActor
     func testPageAppendDoesNotDuplicateExistingRides() {
-        XCTAssertEqual(
-            RideHistoryModel.appendingUniqueHistory(
-                existing: ["ride-1", "ride-2"].map(Self.historySummary),
-                incoming: ["ride-2", "ride-3", "ride-1", "ride-4"].map(Self.historySummary)
-            ),
-            ["ride-1", "ride-2", "ride-3", "ride-4"].map(Self.historySummary)
+        let owner = MobileRideHistoryOwner()
+        let cursor = MobileRideCursorDto(
+            createdAtMilliseconds: 10,
+            rideId: MobileRideIdDto(bytes: Data(repeating: 2, count: 16))
         )
+        let reload = owner.beginReload(
+            nowWallClockMs: 1_000,
+            requestedRideId: nil,
+            clearSelection: false,
+            retainCount: 0
+        )
+        _ = owner.commitReload(
+            ticket: reload,
+            items: [
+                MobileHistoryListItemDto(rideId: "ride-1", createdAtMs: 20, pointCount: 1),
+                MobileHistoryListItemDto(rideId: "ride-2", createdAtMs: 10, pointCount: 1),
+            ],
+            nextCursor: cursor,
+            thumbnailRideIds: [],
+            autoSelectFirst: false,
+            isCancelled: false
+        )
+        let page = owner.beginLoadMore()!
+        let outcome = owner.commitLoadMore(
+            ticket: page,
+            items: ["ride-2", "ride-3", "ride-1", "ride-4"].map {
+                MobileHistoryListItemDto(rideId: $0, createdAtMs: 5, pointCount: 1)
+            },
+            nextCursor: nil,
+            thumbnailRideIds: [],
+            isCancelled: false
+        )
+        XCTAssertTrue(outcome.admitted)
+        XCTAssertEqual(outcome.uniqueRideIds, ["ride-1", "ride-2", "ride-3", "ride-4"])
+        XCTAssertFalse(outcome.canLoadMore)
     }
 
     @MainActor
@@ -1540,40 +1716,86 @@ final class RideHistoryModelTests: XCTestCase {
 
     @MainActor
     func testDetailViewportPreservesSourceBudgetOmission() {
+        let owner = MobileRideHistoryOwner()
+        let reload = owner.beginReload(
+            nowWallClockMs: 1_000,
+            requestedRideId: nil,
+            clearSelection: false,
+            retainCount: 0
+        )
+        _ = owner.commitReload(
+            ticket: reload,
+            items: [MobileHistoryListItemDto(rideId: "ride-a", createdAtMs: 10, pointCount: 5)],
+            nextCursor: nil,
+            thumbnailRideIds: [],
+            autoSelectFirst: false,
+            isCancelled: false
+        )
+        let detail = owner.beginSelection(
+            rideId: "ride-a",
+            routeBudget: 512,
+            timelineMaxPoints: 600,
+            requireKnown: true
+        ).ticket!
+        _ = owner.commitSelection(
+            ticket: detail,
+            resolvedRideId: "ride-a",
+            pointsOmittedByBudget: true,
+            segmentsOmittedByBudget: false,
+            explicitFit: false,
+            isCancelled: false
+        )
+        let vp1 = owner.beginViewport()!
         XCTAssertTrue(
-            RideHistoryModel.detailPointsAreTruncated(
-                sourcePointsOmittedByBudget: true,
-                viewportPointsOmittedByBudget: false
-            ))
-        XCTAssertTrue(
-            RideHistoryModel.detailPointsAreTruncated(
-                sourcePointsOmittedByBudget: false,
-                viewportPointsOmittedByBudget: true
-            ))
-        XCTAssertFalse(
-            RideHistoryModel.detailPointsAreTruncated(
-                sourcePointsOmittedByBudget: false,
-                viewportPointsOmittedByBudget: false
-            ))
+            owner.commitViewport(
+                ticket: vp1,
+                pointsOmittedByBudget: false,
+                segmentsOmittedByBudget: false,
+                isCancelled: false
+            ).pointsTruncated
+        )
     }
 
     @MainActor
     func testDetailViewportPreservesSourceSegmentBudgetOmission() {
+        let owner = MobileRideHistoryOwner()
+        let reload = owner.beginReload(
+            nowWallClockMs: 1_000,
+            requestedRideId: nil,
+            clearSelection: false,
+            retainCount: 0
+        )
+        _ = owner.commitReload(
+            ticket: reload,
+            items: [MobileHistoryListItemDto(rideId: "ride-a", createdAtMs: 10, pointCount: 5)],
+            nextCursor: nil,
+            thumbnailRideIds: [],
+            autoSelectFirst: false,
+            isCancelled: false
+        )
+        let detail = owner.beginSelection(
+            rideId: "ride-a",
+            routeBudget: 512,
+            timelineMaxPoints: 600,
+            requireKnown: true
+        ).ticket!
+        _ = owner.commitSelection(
+            ticket: detail,
+            resolvedRideId: "ride-a",
+            pointsOmittedByBudget: false,
+            segmentsOmittedByBudget: true,
+            explicitFit: false,
+            isCancelled: false
+        )
+        let vp1 = owner.beginViewport()!
         XCTAssertTrue(
-            RideHistoryModel.detailSegmentsAreOmitted(
-                sourceSegmentsOmittedByBudget: true,
-                viewportSegmentsOmittedByBudget: false
-            ))
-        XCTAssertTrue(
-            RideHistoryModel.detailSegmentsAreOmitted(
-                sourceSegmentsOmittedByBudget: false,
-                viewportSegmentsOmittedByBudget: true
-            ))
-        XCTAssertFalse(
-            RideHistoryModel.detailSegmentsAreOmitted(
-                sourceSegmentsOmittedByBudget: false,
-                viewportSegmentsOmittedByBudget: false
-            ))
+            owner.commitViewport(
+                ticket: vp1,
+                pointsOmittedByBudget: false,
+                segmentsOmittedByBudget: false,
+                isCancelled: false
+            ).segmentsOmittedByBudget
+        )
     }
 
     @MainActor

@@ -2,7 +2,10 @@ package lol.cutout
 
 import android.util.Log
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicLong
+import uniffi.cutout_mobile_ffi.MobileHistoryDateRangeDto
+import uniffi.cutout_mobile_ffi.MobileHistoryDetailTicketDto
+import uniffi.cutout_mobile_ffi.MobileHistoryListItemDto
+import uniffi.cutout_mobile_ffi.MobileHistoryWeekWindowDto
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryDto
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryStateDto
 import uniffi.cutout_mobile_ffi.MobileRideCursorDto
@@ -12,7 +15,7 @@ import uniffi.cutout_mobile_ffi.MobileRideDetailPointDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTelemetryAggregatesDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto
 import uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto
-import uniffi.cutout_mobile_ffi.MobileRideHistoryFilterDto
+import uniffi.cutout_mobile_ffi.MobileRideHistoryOwner
 import uniffi.cutout_mobile_ffi.MobileRideHistoryPeriodDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryPersonalRecordsDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryRollupDto
@@ -26,7 +29,9 @@ import uniffi.cutout_mobile_ffi.MobileRideRecordDto
 import uniffi.cutout_mobile_ffi.MobileRouteThumbnailInputPointDto
 import uniffi.cutout_mobile_ffi.MobileRouteThumbnailPointDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
-import uniffi.cutout_mobile_ffi.mobileRideMapLimits
+import uniffi.cutout_mobile_ffi.mobileHistoryRouteMatchesRide
+import uniffi.cutout_mobile_ffi.mobileRestoreRideSelectionIndex
+import uniffi.cutout_mobile_ffi.mobileShouldFitHistoryRoute
 
 data class RideHistoryState(
     val rides: List<MobileRideRecordDto> = emptyList(),
@@ -39,7 +44,6 @@ data class RideHistoryState(
     val vehicleKindsByPlatformId: Map<String, MobileVehicleKindDto> = emptyMap(),
     val contextThumbnailPoints: Map<String, List<MobileRouteThumbnailInputPointDto>> = emptyMap(),
     val projectedThumbnails: Map<String, List<MobileRouteThumbnailPointDto>> = emptyMap(),
-    val thumbnailPointCounts: Map<String, ULong> = emptyMap(),
     val knownRideAggregates: Map<String, MobileRideDetailTelemetryAggregatesDto> = emptyMap(),
     val nextCursor: MobileRideCursorDto? = null,
     val selected: MobileRideRecordDto? = null,
@@ -76,19 +80,24 @@ internal fun toRollupInput(ride: MobileRideRecordDto): MobileRideHistoryRollupIn
         maxSpeedMmPerS = null,
     )
 }
+
 internal fun <T> restoreRideSelection(
     previousIdentity: ByteArray?,
     rows: List<T>,
     identity: (T) -> ByteArray,
-): T? = previousIdentity?.let { selected ->
-    rows.firstOrNull { identity(it).contentEquals(selected) }
+): T? {
+    val index = mobileRestoreRideSelectionIndex(
+        previousIdentity = previousIdentity,
+        rowIdentities = rows.map(identity),
+    ) ?: return null
+    return rows.getOrNull(index.toInt())
 }
 
 internal fun historyRouteMatchesRide(projectedIdentity: ByteArray?, selectedIdentity: ByteArray): Boolean =
-    projectedIdentity?.contentEquals(selectedIdentity) == true
+    mobileHistoryRouteMatchesRide(projectedIdentity, selectedIdentity)
 
 internal fun shouldFitHistoryRoute(previousIdentity: ByteArray?, currentIdentity: ByteArray, explicitFit: Boolean): Boolean =
-    explicitFit || previousIdentity?.contentEquals(currentIdentity) != true
+    mobileShouldFitHistoryRoute(previousIdentity, currentIdentity, explicitFit)
 
 /** Split detail timeline points into thumbnail segments on explicit discontinuities as well as segment ID changes. */
 internal fun buildThumbnailInputPointsFromTimeline(
@@ -115,25 +124,43 @@ internal fun buildThumbnailInputPointsFromTimeline(
     return result
 }
 
-/** Rust-backed bounded ride-history queries. Stale asynchronous page and detail results are ignored. */
+private fun toHistoryListItem(ride: MobileRideRecordDto): MobileHistoryListItemDto =
+    MobileHistoryListItemDto(
+        rideId = rideIdKey(ride.id),
+        createdAtMs = ride.createdAtMilliseconds,
+        pointCount = ride.summary.pointCount,
+    )
+
+private fun orderRides(rides: List<MobileRideRecordDto>, orderedKeys: List<String>): List<MobileRideRecordDto> {
+    val byKey = LinkedHashMap<String, MobileRideRecordDto>(rides.size)
+    for (ride in rides) {
+        byKey.putIfAbsent(rideIdKey(ride.id), ride)
+    }
+    return orderedKeys.mapNotNull { byKey[it] }
+}
+
+/**
+ * Thin Android client over the shared Rust [MobileRideHistoryOwner].
+ * Rust owns query generations, paging cursors, stale callback rejection,
+ * selection/detail admission, filter state, and thumbnail admission.
+ */
 class RideHistoryController(private val runtime: RideMapRuntime, private val now: () -> Long = System::currentTimeMillis) {
     internal fun photoDatabase() = runtime.databaseForNativeOwner()
 
+    internal val owner = MobileRideHistoryOwner()
+
     var state = RideHistoryState()
         private set
-    var searchText = ""
-        private set
-    var vehicleIdentity: String? = null
-        private set
-    var includeShortRides = false
-        private set
-    var last30Days = true
-        private set
+    val searchText: String
+        get() = owner.snapshot().searchText
+    val vehicleIdentity: String?
+        get() = owner.snapshot().vehicleFilter
+    val includeShortRides: Boolean
+        get() = owner.snapshot().includeShortRides
+    val last30Days: Boolean
+        get() = owner.snapshot().dateRange == MobileHistoryDateRangeDto.LAST30_DAYS
     val hasActiveFilters: Boolean
-        get() = searchText.isNotBlank() || !last30Days || vehicleIdentity != null || includeShortRides || state.selectedWeek != null
-    private var queryGeneration = 0L
-    private var weeklyChartClockSnapshotMs: ULong? = null
-    private val selectionRequestEpoch = AtomicLong(0L)
+        get() = owner.snapshot().hasActiveFilters
 
     var onChanged: (() -> Unit)? = null
 
@@ -149,7 +176,6 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
         val personalRecords: MobileRideHistoryPersonalRecordsDto?,
         val vehicleKindsByPlatformId: Map<String, MobileVehicleKindDto>,
         val projectedThumbnails: Map<String, List<MobileRouteThumbnailPointDto>>,
-        val thumbnailPointCounts: Map<String, ULong>,
     )
 
     private data class SelectionLoadPayload(
@@ -158,21 +184,28 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
     )
 
     fun refresh(preserveSelection: Boolean = false) {
-        val generation = ++queryGeneration
         if (!preserveSelection) {
-            selectionRequestEpoch.incrementAndGet()
             runtime.clearHistorySelection()
         }
         val selected = state.selected.takeIf { preserveSelection }
         val preview = state.listPreviewRide.takeIf { preserveSelection }
-        val selectionEpoch = selectionRequestEpoch.get()
         val retainedRide = selected ?: preview
-        val retainedCount = if (preserveSelection) state.rides.size else 0
-        val cachedPointCounts = state.thumbnailPointCounts
-        val chartClockMs = weeklyChartClockSnapshotMs?.takeIf { state.selectedWeek != null } ?: currentWallClockMs()
-        state = state.copy(loading = true, loadingMore = false, error = null, selected = selected,
+        val retainedCount = if (preserveSelection) state.rides.size.toUInt() else 0u
+        val ticket = owner.beginReload(
+            nowWallClockMs = currentWallClockMs(),
+            requestedRideId = null,
+            clearSelection = !preserveSelection,
+            retainCount = retainedCount,
+        )
+        val snap = owner.snapshot()
+        state = state.copy(
+            loading = snap.loading || snap.detailRouteLoading,
+            loadingMore = snap.loadingMore,
+            error = null,
+            selected = selected,
             mapLayerMode = if (selected != null) state.mapLayerMode else RideMapLayerMode.STANDARD,
-            listPreviewRide = preview, listPreviewRoute = if (preserveSelection) state.listPreviewRoute else null,
+            listPreviewRide = preview,
+            listPreviewRoute = if (preserveSelection) state.listPreviewRoute else null,
             route = if (preserveSelection) state.route else null,
             routeRideId = if (preserveSelection) state.routeRideId else null,
             detailTimeline = if (preserveSelection) state.detailTimeline else null,
@@ -181,20 +214,19 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             detailAnchorWallClockMs = if (preserveSelection) state.detailAnchorWallClockMs else null,
             musicHistory = if (preserveSelection) state.musicHistory else null,
             musicHistoryState = if (preserveSelection) state.musicHistoryState else null,
-            musicError = if (preserveSelection) state.musicError else null)
+            musicError = if (preserveSelection) state.musicError else null,
+        )
         notifyChanged()
-        val currentFilter = filter()
+
         runtime.withDatabase({ db ->
-            val limits = mobileRideMapLimits()
-            val pageLimit = limits.historyPageLimit
             val rides = mutableListOf<MobileRideRecordDto>()
             var cursor: MobileRideCursorDto? = null
-            val snapshot = db.rideHistorySnapshot(cursor, pageLimit, chartClockMs, currentFilter)
+            val snapshot = db.rideHistorySnapshot(cursor, ticket.limit, ticket.nowWallClockMs, ticket.filter)
             var page = snapshot.page
             rides.addAll(page.rides)
-            while (page.nextCursor != null && rides.size < retainedCount) {
+            while (page.nextCursor != null && rides.size.toUInt() < ticket.retainCount) {
                 cursor = page.nextCursor
-                page = db.listRidesFiltered(cursor, currentFilter, pageLimit)
+                page = db.listRidesFiltered(cursor, ticket.filter, ticket.limit)
                 rides.addAll(page.rides)
             }
             val vehicles = snapshot.vehicles
@@ -209,9 +241,8 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                 Log.w(TAG, "Failed to load garage vehicle kinds for history rollup", error)
                 emptyMap()
             }
-            val ridesNeedingThumbnails = rides
-                .filter { it.summary.pointCount > 0uL && cachedPointCounts[rideIdKey(it.id)] != it.summary.pointCount }
-                .take(64)
+            val candidateKeys = owner.staleThumbnailCandidates(rides.map(::toHistoryListItem)).toSet()
+            val ridesNeedingThumbnails = rides.filter { rideIdKey(it.id) in candidateKeys }
             val projectedThumbnails = try {
                 if (ridesNeedingThumbnails.isEmpty()) {
                     emptyMap()
@@ -223,12 +254,9 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                 Log.w(TAG, "Failed to project route thumbnails", error)
                 emptyMap()
             }
-            val updatedCounts = ridesNeedingThumbnails
-                .filter { projectedThumbnails.containsKey(rideIdKey(it.id)) }
-                .associate { rideIdKey(it.id) to it.summary.pointCount }
             RefreshPayload(
                 rides = rides,
-                retainedRide = retainedRide?.let { db.findRideFiltered(it.id, currentFilter) },
+                retainedRide = retainedRide?.let { db.findRideFiltered(it.id, ticket.filter) },
                 nextCursor = page.nextCursor,
                 vehicles = vehicles,
                 rollups = rollups,
@@ -236,37 +264,52 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                 personalRecords = snapshot.analytics.personalRecords,
                 vehicleKindsByPlatformId = vehicleKinds,
                 projectedThumbnails = projectedThumbnails,
-                thumbnailPointCounts = updatedCounts,
             )
         }) { result ->
-            if (generation != queryGeneration || runtime.isClosed) return@withDatabase
-            val selectionChanged = selectionRequestEpoch.get() != selectionEpoch
+            if (runtime.isClosed) return@withDatabase
+            var delegatedToSelect = false
             result.fold(
                 onSuccess = { payload ->
-                    weeklyChartClockSnapshotMs = chartClockMs
+                    val outcome = owner.commitReload(
+                        ticket = ticket,
+                        items = payload.rides.map(::toHistoryListItem),
+                        nextCursor = payload.nextCursor,
+                        thumbnailRideIds = payload.projectedThumbnails.keys.toList(),
+                        autoSelectFirst = false,
+                        isCancelled = false,
+                    )
+                    if (!outcome.admitted) return@withDatabase
+                    val orderedRides = orderRides(payload.rides, outcome.uniqueRideIds)
+                    val afterSnap = owner.snapshot()
                     state = state.copy(
-                        rides = payload.rides,
+                        rides = orderedRides,
                         rollups = payload.rollups,
-                        rollupItems = payload.rides.map(::toRollupInput),
+                        rollupItems = orderedRides.map(::toRollupInput),
                         weeklyBuckets = payload.weeklyBuckets,
                         personalRecords = payload.personalRecords,
-                        nextCursor = payload.nextCursor,
+                        nextCursor = outcome.nextCursor,
                         vehicles = payload.vehicles,
                         vehicleKindsByPlatformId = payload.vehicleKindsByPlatformId,
                         projectedThumbnails = state.projectedThumbnails + payload.projectedThumbnails,
-                        thumbnailPointCounts = state.thumbnailPointCounts + payload.thumbnailPointCounts,
-                        loading = selectionChanged && state.loading,
-                        error = state.error.takeIf { selectionChanged },
+                        loading = afterSnap.loading || afterSnap.detailRouteLoading,
+                        loadingMore = afterSnap.loadingMore,
+                        error = state.error.takeIf { outcome.selectionChanged },
                     )
-                    if (selectionChanged) return@fold
+                    if (outcome.selectionChanged) return@fold
                     val retained = payload.retainedRide
                     when {
-                        selected != null && retained != null -> select(retained)
+                        selected != null && retained != null -> {
+                            delegatedToSelect = true
+                            select(retained)
+                        }
                         selected != null -> {
-                            selectionRequestEpoch.incrementAndGet()
                             runtime.clearHistorySelection()
+                            owner.clearSelection()
+                            val closedSnap = owner.snapshot()
                             state = state.copy(
                                 selected = null,
+                                listPreviewRide = null,
+                                listPreviewRoute = null,
                                 mapLayerMode = RideMapLayerMode.STANDARD,
                                 route = null,
                                 routeRideId = null,
@@ -277,6 +320,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                                 musicHistory = null,
                                 musicHistoryState = null,
                                 musicError = null,
+                                loading = closedSnap.loading || closedSnap.detailRouteLoading,
                             )
                         }
                         preview != null -> state = state.copy(
@@ -286,26 +330,33 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                     }
                 },
                 onFailure = { error ->
-                    if (!selectionChanged) state = state.copy(loading = false, error = error.message ?: "")
+                    val message = error.message ?: ""
+                    val outcome = owner.failReload(ticket, message, isCancelled = false)
+                    if (!outcome.admitted) return@withDatabase
+                    if (!outcome.selectionChanged) {
+                        val afterSnap = owner.snapshot()
+                        state = state.copy(
+                            loading = afterSnap.loading || afterSnap.detailRouteLoading,
+                            loadingMore = afterSnap.loadingMore,
+                            error = message,
+                        )
+                    }
                 },
             )
-            notifyChanged()
+            if (!delegatedToSelect) notifyChanged()
         }
     }
 
     fun loadMore() {
-        val cursor = state.nextCursor ?: return
-        if (state.loadingMore || state.loading) return
-        val generation = queryGeneration
-        val cachedPointCounts = state.thumbnailPointCounts
-        val currentFilter = filter()
-        state = state.copy(loadingMore = true, error = null)
+        val ticket = owner.beginLoadMore() ?: return
+        val cursor = ticket.cursor ?: return
+        val snap = owner.snapshot()
+        state = state.copy(loadingMore = snap.loadingMore, error = null)
         notifyChanged()
         runtime.withDatabase({ db ->
-            val page = db.listRidesFiltered(cursor, currentFilter, mobileRideMapLimits().historyPageLimit)
-            val missingRides = page.rides
-                .filter { it.summary.pointCount > 0uL && cachedPointCounts[rideIdKey(it.id)] != it.summary.pointCount }
-                .take(64)
+            val page = db.listRidesFiltered(cursor, ticket.filter, ticket.limit)
+            val candidateKeys = owner.staleThumbnailCandidates(page.rides.map(::toHistoryListItem)).toSet()
+            val missingRides = page.rides.filter { rideIdKey(it.id) in candidateKeys }
             val thumbs = try {
                 if (missingRides.isEmpty()) emptyMap()
                 else db.projectRouteThumbnails(missingRides.map { it.id }, 28u)
@@ -314,36 +365,54 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                 Log.w(TAG, "Failed to project thumbnails for loaded history page", error)
                 emptyMap()
             }
-            val updatedCounts = missingRides
-                .filter { thumbs.containsKey(rideIdKey(it.id)) }
-                .associate { rideIdKey(it.id) to it.summary.pointCount }
-            Triple(page, thumbs, updatedCounts)
+            page to thumbs
         }) { result ->
-            if (generation != queryGeneration) return@withDatabase
             result.fold(
-                onSuccess = { (page, thumbs, updatedCounts) ->
-                    val existing = state.rides.mapTo(hashSetOf()) { it.id.bytes.toList() }
-                    val updated = state.rides + page.rides.filter { existing.add(it.id.bytes.toList()) }
+                onSuccess = { (page, thumbs) ->
+                    val outcome = owner.commitLoadMore(
+                        ticket = ticket,
+                        items = page.rides.map(::toHistoryListItem),
+                        nextCursor = page.nextCursor,
+                        thumbnailRideIds = thumbs.keys.toList(),
+                        isCancelled = false,
+                    )
+                    if (!outcome.admitted) return@withDatabase
+                    val updated = orderRides(state.rides + page.rides, outcome.uniqueRideIds)
+                    val afterSnap = owner.snapshot()
                     state = state.copy(
                         rides = updated,
                         rollupItems = updated.map(::toRollupInput),
-                        nextCursor = page.nextCursor,
+                        nextCursor = outcome.nextCursor,
                         projectedThumbnails = state.projectedThumbnails + thumbs,
-                        thumbnailPointCounts = state.thumbnailPointCounts + updatedCounts,
-                        loadingMore = false,
+                        loadingMore = afterSnap.loadingMore,
                     )
                 },
-                onFailure = { error -> state = state.copy(loadingMore = false, error = error.message ?: "") },
+                onFailure = { error ->
+                    val message = error.message ?: ""
+                    if (!owner.failLoadMore(ticket, message, isCancelled = false)) return@withDatabase
+                    val afterSnap = owner.snapshot()
+                    state = state.copy(loadingMore = afterSnap.loadingMore, error = message)
+                },
             )
             notifyChanged()
         }
     }
 
     fun select(ride: MobileRideRecordDto) {
-        val epoch = selectionRequestEpoch.incrementAndGet()
+        val begin = owner.beginSelection(
+            rideId = rideIdKey(ride.id),
+            routeBudget = 0u,
+            timelineMaxPoints = 600u,
+            requireKnown = false,
+        )
+        val ticket = begin.ticket ?: return
         val syncToken = runtime.beginHistorySelection(ride.id)
-        val retainMatchingRoute = historyRouteMatchesRide(state.routeRideId?.bytes, ride.id.bytes)
-        state = state.copy(selected = ride, listPreviewRide = null, listPreviewRoute = null,
+        val retainMatchingRoute = begin.retainMatchingRoute
+        val snap = owner.snapshot()
+        state = state.copy(
+            selected = ride,
+            listPreviewRide = null,
+            listPreviewRoute = null,
             route = state.route.takeIf { retainMatchingRoute },
             routeRideId = state.routeRideId.takeIf { retainMatchingRoute },
             detailTimeline = state.detailTimeline.takeIf { retainMatchingRoute },
@@ -353,53 +422,64 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             musicHistory = state.musicHistory.takeIf { retainMatchingRoute },
             musicHistoryState = state.musicHistoryState.takeIf { retainMatchingRoute },
             musicError = state.musicError.takeIf { retainMatchingRoute },
-            error = null, loading = true)
+            error = null,
+            loading = snap.loading || snap.detailRouteLoading,
+        )
         notifyChanged()
         runtime.withHistorySelection({ selection ->
-            val token = syncToken ?: runtime.beginHistorySelection(ride.id) { selectionRequestEpoch.get() == epoch }
+            val token = syncToken ?: runtime.beginHistorySelection(ride.id) { owner.isDetailTicketCurrent(ticket) }
                 ?: return@withHistorySelection SelectionLoadPayload(0uL, null)
-            val budget = mobileRideMapLimits().historyPreviewPointLimit
-            val bundle = selection.loadSelectedDetail(token, budget, 600u)
+            val bundle = selection.loadSelectedDetail(token, ticket.routeBudget, ticket.timelineMaxPoints)
             SelectionLoadPayload(token, bundle)
         }) { result ->
-            applySelectionResult(result, epoch, syncToken)
+            applySelectionResult(result, ticket, syncToken)
         }
     }
 
     fun selectRideById(idString: String) {
-        val epoch = selectionRequestEpoch.incrementAndGet()
+        val begin = owner.beginSelection(
+            rideId = idString,
+            routeBudget = 0u,
+            timelineMaxPoints = 600u,
+            requireKnown = false,
+        )
+        val ticket = begin.ticket ?: return
         val syncToken = try {
             runtime.beginHistorySelectionByIdString(idString)
         } catch (error: MobileRideDatabaseException) {
             Log.w(TAG, "Failed to begin history selection for ride $idString", error)
-            state = state.copy(loading = false, error = error.message ?: "")
+            val message = error.message ?: ""
+            owner.failSelection(ticket, message, clearProjection = false, isCancelled = false)
+            val afterSnap = owner.snapshot()
+            state = state.copy(loading = afterSnap.loading || afterSnap.detailRouteLoading, error = message)
             notifyChanged()
             return
         }
-        state = state.copy(error = null, loading = true)
+        val snap = owner.snapshot()
+        state = state.copy(error = null, loading = snap.loading || snap.detailRouteLoading)
         notifyChanged()
         runtime.withHistorySelection({ selection ->
-            val token = syncToken ?: runtime.beginHistorySelectionByIdString(idString) { selectionRequestEpoch.get() == epoch }
+            val token = syncToken ?: runtime.beginHistorySelectionByIdString(idString) { owner.isDetailTicketCurrent(ticket) }
                 ?: return@withHistorySelection SelectionLoadPayload(0uL, null)
-            val budget = mobileRideMapLimits().historyPreviewPointLimit
-            val bundle = selection.loadSelectedDetail(token, budget, 600u)
+            val bundle = selection.loadSelectedDetail(token, ticket.routeBudget, ticket.timelineMaxPoints)
             SelectionLoadPayload(token, bundle)
         }) { result ->
-            applySelectionResult(result, epoch, syncToken)
+            applySelectionResult(result, ticket, syncToken)
         }
     }
 
     private fun applySelectionResult(
         result: Result<SelectionLoadPayload>,
-        epoch: Long,
+        ticket: MobileHistoryDetailTicketDto,
         syncToken: ULong?,
     ) {
-        if (runtime.isClosed || selectionRequestEpoch.get() != epoch) return
+        if (runtime.isClosed || !owner.isDetailTicketCurrent(ticket)) return
         result.fold(
             onSuccess = { payload ->
                 if (payload.token == 0uL) {
-                    if (selectionRequestEpoch.get() == epoch) {
-                        state = state.copy(loading = false)
+                    if (owner.finishSelectionEmpty(ticket, isCancelled = false)) {
+                        val afterSnap = owner.snapshot()
+                        state = state.copy(loading = afterSnap.loading || afterSnap.detailRouteLoading)
                         notifyChanged()
                     }
                     return
@@ -407,11 +487,23 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                 if (!runtime.isHistorySelectionTokenCurrent(payload.token)) return
                 val bundle = payload.bundle
                 if (bundle == null) {
-                    state = state.copy(loading = false)
+                    if (!owner.finishSelectionEmpty(ticket, isCancelled = false)) return
+                    val afterSnap = owner.snapshot()
+                    state = state.copy(loading = afterSnap.loading || afterSnap.detailRouteLoading)
                 } else {
                     val key = rideIdKey(bundle.ride.id)
+                    val outcome = owner.commitSelection(
+                        ticket = ticket,
+                        resolvedRideId = key,
+                        pointsOmittedByBudget = bundle.route.pointsOmittedByBudget,
+                        segmentsOmittedByBudget = bundle.route.segmentsOmittedByBudget,
+                        explicitFit = false,
+                        isCancelled = false,
+                    )
+                    if (!outcome.admitted) return
                     val aggregates = bundle.projectedTimeline.aggregates
                     val enrichedThumb = buildThumbnailInputPointsFromTimeline(bundle.projectedTimeline.timeline.points)
+                    val afterSnap = owner.snapshot()
                     state = state.copy(
                         selected = bundle.ride,
                         listPreviewRide = null,
@@ -426,7 +518,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                             state.contextThumbnailPoints + (key to enrichedThumb)
                         } else state.contextThumbnailPoints,
                         detailAnchorWallClockMs = bundle.projectedTimeline.originWallClockMs,
-                        loading = false,
+                        loading = afterSnap.loading || afterSnap.detailRouteLoading,
                         musicHistory = bundle.musicHistory,
                         musicHistoryState = bundle.musicHistoryState,
                         musicError = bundle.musicError,
@@ -435,16 +527,19 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             },
             onFailure = { error ->
                 if (syncToken != null && !runtime.isHistorySelectionTokenCurrent(syncToken)) return
-                state = state.copy(loading = false, error = error.message ?: "")
+                val message = error.message ?: ""
+                if (!owner.failSelection(ticket, message, clearProjection = false, isCancelled = false)) return
+                val afterSnap = owner.snapshot()
+                state = state.copy(loading = afterSnap.loading || afterSnap.detailRouteLoading, error = message)
             },
         )
         notifyChanged()
     }
 
     fun toggleWeekFilter(bucket: MobileRideHistoryWeeklyBucketDto?) {
-        val nextWeek = if (bucket == null || state.selectedWeek?.weekIndex == bucket.weekIndex) null else bucket
-        if (state.selectedWeek?.weekIndex == nextWeek?.weekIndex && (state.selectedWeek == null) == (nextWeek == null)) return
-        state = state.copy(selectedWeek = nextWeek)
+        val week = bucket?.let { MobileHistoryWeekWindowDto(it.weekIndex, it.weekStartMs, it.weekEndMs) }
+        if (!owner.toggleWeekFilter(week)) return
+        state = state.copy(selectedWeek = if (owner.snapshot().selectedWeek == null) null else bucket)
         refresh()
     }
 
@@ -457,14 +552,14 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
     }
 
     fun forgetMusicHistory(ride: MobileRideRecordDto, completed: (Result<Unit>) -> Unit) {
-        val expectedRideBytes = ride.id.bytes.copyOf()
+        val expectedKey = rideIdKey(ride.id)
         runtime.withDatabase({ db ->
             db.deleteMusicHistory(ride.id)
             val history = db.musicHistory(ride.id)
             val status = db.musicHistoryState(ride.id)
             history to status
         }) { result ->
-            val matchesSelected = state.selected?.id?.bytes?.contentEquals(expectedRideBytes) == true
+            val matchesSelected = owner.snapshot().selectedRideId == expectedKey
             result.fold(
                 onSuccess = { (history, status) ->
                     if (matchesSelected) {
@@ -485,15 +580,30 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
     }
 
     fun closeDetail() {
-        selectionRequestEpoch.incrementAndGet()
         runtime.clearHistorySelection()
-        state = state.copy(selected = null, mapLayerMode = RideMapLayerMode.STANDARD, listPreviewRide = state.selected,
-            listPreviewRoute = state.route.takeIf {
-                state.selected?.let { historyRouteMatchesRide(state.routeRideId?.bytes, it.id.bytes) } == true
-            }, route = null, routeRideId = null, detailTimeline = null, detailAggregates = null,
-            detailMeasurements = null, detailAnchorWallClockMs = null,
-            musicHistory = null, musicHistoryState = null, musicError = null,
-            loading = false, error = null)
+        val previousSelected = state.selected
+        val retainedRoute = state.route.takeIf {
+            previousSelected != null && historyRouteMatchesRide(state.routeRideId?.bytes, previousSelected.id.bytes)
+        }
+        owner.closeDetail()
+        val snap = owner.snapshot()
+        state = state.copy(
+            selected = null,
+            mapLayerMode = RideMapLayerMode.STANDARD,
+            listPreviewRide = previousSelected,
+            listPreviewRoute = retainedRoute,
+            route = null,
+            routeRideId = null,
+            detailTimeline = null,
+            detailAggregates = null,
+            detailMeasurements = null,
+            detailAnchorWallClockMs = null,
+            musicHistory = null,
+            musicHistoryState = null,
+            musicError = null,
+            loading = snap.loading || snap.detailRouteLoading,
+            error = null,
+        )
         notifyChanged()
     }
 
@@ -506,69 +616,36 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
     }
 
     fun setSearch(value: String) {
-        if (searchText == value) return
-        searchText = value
+        if (!owner.setSearchText(value)) return
         state = state.copy(selectedWeek = null)
         refresh()
     }
 
     fun setVehicle(identity: String?) {
-        if (vehicleIdentity == identity) return
-        vehicleIdentity = identity
+        if (!owner.setVehicleFilter(identity)) return
         state = state.copy(selectedWeek = null)
         refresh()
     }
 
     fun setIncludeShortRides(value: Boolean) {
-        if (includeShortRides == value) return
-        includeShortRides = value
+        if (!owner.setIncludeShortRides(value)) return
         state = state.copy(selectedWeek = null)
         refresh()
     }
 
     fun setLast30Days(value: Boolean) {
-        if (last30Days == value) return
-        last30Days = value
+        val range = if (value) MobileHistoryDateRangeDto.LAST30_DAYS else MobileHistoryDateRangeDto.ALL_TIME
+        if (!owner.setDateRange(range)) return
         state = state.copy(selectedWeek = null)
         refresh()
     }
 
     fun clearFilters() {
         if (!hasActiveFilters) return
-        val onlyWeekFilter = searchText.isBlank() && last30Days && vehicleIdentity == null && !includeShortRides && state.selectedWeek != null
-        searchText = ""
-        vehicleIdentity = null
-        includeShortRides = false
-        last30Days = true
-        if (onlyWeekFilter) {
-            toggleWeekFilter(null)
-        } else {
-            state = state.copy(selectedWeek = null)
-            refresh()
-        }
-    }
-
-    private fun filter(): MobileRideHistoryFilterDto {
-        val selectedWeek = state.selectedWeek
-        val createdAfter = when {
-            selectedWeek != null -> selectedWeek.weekStartMs
-            last30Days -> {
-                val current = now().coerceAtLeast(0).toULong()
-                val window = mobileRideMapLimits().historyRecentWindowMilliseconds
-                if (current > window) current - window else 0UL
-            }
-            else -> null
-        }
-        val createdBeforeExclusive = selectedWeek?.let { bucket ->
-            if (bucket.weekIndex == 7u.toUByte()) bucket.weekEndMs + 1uL else bucket.weekEndMs
-        }
-        return MobileRideHistoryFilterDto(
-            createdAfterMilliseconds = createdAfter,
-            vehicleIdentity = vehicleIdentity,
-            searchText = searchText.trim().takeIf(String::isNotEmpty),
-            includeShortRides = includeShortRides,
-            createdBeforeExclusiveMilliseconds = createdBeforeExclusive,
-        )
+        val outcome = owner.clearFilters()
+        if (!outcome.changed) return
+        state = state.copy(selectedWeek = null)
+        refresh()
     }
 
     private fun notifyChanged() { onChanged?.invoke() }

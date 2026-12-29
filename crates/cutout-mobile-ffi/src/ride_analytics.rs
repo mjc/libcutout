@@ -1,6 +1,9 @@
 //! `UniFFI` bindings for ride history period rollups, weekly series, personal records,
 //! route thumbnails, and gap-preserving ride detail timeline and aggregate projections.
 
+mod history_owner;
+pub use history_owner::*;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 

@@ -12,6 +12,11 @@ import lol.cutout.routeSegmentsForStyle
 import uniffi.cutout_mobile_ffi.MobileRideSegmentStartReasonDto
 import lol.cutout.RideMapRuntime
 import org.junit.Test
+import uniffi.cutout_mobile_ffi.MobileHistoryListItemDto
+import uniffi.cutout_mobile_ffi.MobileHistorySelectionActionDto
+import uniffi.cutout_mobile_ffi.MobileRideCursorDto
+import uniffi.cutout_mobile_ffi.MobileRideHistoryOwner
+import uniffi.cutout_mobile_ffi.MobileRideIdDto
 
 open class RideHistoryControllerTest {
     @Test
@@ -145,6 +150,70 @@ open class RideHistoryControllerTest {
         } finally {
             runtime.close()
         }
+    }
+
+    @Test
+    fun rustHistoryOwnerCoordinatesPagingSelectionViewportAndThumbnails() {
+        val owner = MobileRideHistoryOwner()
+        val staleReload = owner.beginReload(1_000uL, null, clearSelection = false, retainCount = 0u)
+        val freshReload = owner.beginReload(2_000uL, null, clearSelection = false, retainCount = 0u)
+        check(
+            !owner.commitReload(
+                staleReload,
+                listOf(MobileHistoryListItemDto("stale", 1uL, 3uL)),
+                null,
+                emptyList(),
+                autoSelectFirst = false,
+                isCancelled = false,
+            ).admitted,
+        ) { "Superseded reload must be rejected by Rust" }
+
+        val cursor = MobileRideCursorDto(10uL, MobileRideIdDto(ByteArray(16) { 2 }))
+        val fresh = owner.commitReload(
+            freshReload,
+            listOf(
+                MobileHistoryListItemDto("a", 20uL, 5uL),
+                MobileHistoryListItemDto("a", 20uL, 5uL),
+                MobileHistoryListItemDto("b", 10uL, 0uL),
+            ),
+            cursor,
+            listOf("a"),
+            autoSelectFirst = false,
+            isCancelled = false,
+        )
+        check(fresh.admitted && fresh.uniqueRideIds == listOf("a", "b") && fresh.canLoadMore)
+        check(!owner.needsThumbnail("a", 5uL))
+        check(owner.needsThumbnail("a", 7uL))
+
+        val page = checkNotNull(owner.beginLoadMore())
+        check(owner.beginLoadMore() == null) { "Concurrent paging requests must be rejected" }
+        val pageOutcome = owner.commitLoadMore(
+            page,
+            listOf(
+                MobileHistoryListItemDto("b", 10uL, 0uL),
+                MobileHistoryListItemDto("c", 5uL, 4uL),
+            ),
+            null,
+            listOf("c"),
+            isCancelled = false,
+        )
+        check(pageOutcome.admitted && pageOutcome.uniqueRideIds == listOf("a", "b", "c") && !pageOutcome.canLoadMore)
+
+        val refresh = owner.beginReload(3_000uL, null, clearSelection = false, retainCount = 0u)
+        val ticket = checkNotNull(owner.beginSelection("c", 512u, 600u, requireKnown = false).ticket)
+        val refreshOutcome = owner.commitReload(
+            refresh,
+            listOf(MobileHistoryListItemDto("a", 20uL, 5uL)),
+            null,
+            emptyList(),
+            autoSelectFirst = false,
+            isCancelled = false,
+        )
+        check(refreshOutcome.selectionChanged && refreshOutcome.selectionAction == MobileHistorySelectionActionDto.None)
+        check(owner.commitSelection(ticket, "c", pointsOmittedByBudget = true, segmentsOmittedByBudget = false, explicitFit = false, isCancelled = false).admitted)
+
+        owner.clearSelection()
+        check(owner.snapshot().selectedRideId == null && owner.snapshot().previewRideId == null)
     }
 
     /** Local Robolectric wrappers override this to drain their paused main looper. */

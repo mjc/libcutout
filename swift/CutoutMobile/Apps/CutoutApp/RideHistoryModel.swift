@@ -3,18 +3,6 @@ import CutoutMobileFFI
 import Foundation
 import Observation
 
-private struct RideHistoryDetailLoadRequest: Sendable {
-    let rideID: String
-    let generation: UInt64
-}
-
-private struct RideHistoryDetailViewportRequest: Sendable {
-    let rideID: String
-    let projectionRideID: String
-    let generation: UInt64
-    let viewportGeneration: UInt64
-}
-
 protocol RideHistoryQuerying: Sendable {
     func projectStoredPoints(
         rideID: String,
@@ -73,45 +61,47 @@ final class RideHistoryModel {
     enum DateFilter: String {
         case last30Days
         case allTime
+
+        fileprivate var rustRange: MobileHistoryDateRangeDto {
+            switch self {
+            case .last30Days: .last30Days
+            case .allTime: .allTime
+            }
+        }
+
+        fileprivate init(_ rustRange: MobileHistoryDateRangeDto) {
+            switch rustRange {
+            case .last30Days: self = .last30Days
+            case .allTime: self = .allTime
+            }
+        }
     }
 
-    enum SelectionAction: Equatable {
-        case none
-        case load(String?)
-        case select(String)
-    }
-
-    nonisolated private static var limits: MobileRideMapLimits { .rustOwned }
-
+    let owner = MobileRideHistoryOwner()
     private let stateProvider: @MainActor () -> (any RideHistoryQuerying)?
     private let dateProvider: @MainActor () -> Date
     private let storageErrorProvider: @MainActor () -> String?
-    private var cursor: MobileRideCursorDto?
-    private var queryDateAfterMilliseconds: UInt64?
+
+    // OS/framework task and cancellation handles only; Rust owns all generations and validity.
     private var searchTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
     private var pageTask: Task<Void, Never>?
-    private var queryGeneration: UInt64 = 0
     private var selectionTask: Task<Void, Never>?
-    private var detailLoadGeneration: UInt64 = 0
-    private var viewportLoadGeneration: UInt64 = 0
     private var selectionCancellation: MobileRideMapProjectionCancellation?
     private var viewportTask: Task<Void, Never>?
     private var viewportCancellation: MobileRideMapProjectionCancellation?
     private var thumbnailTask: Task<Void, Never>?
-    private var thumbnailGeneration: UInt64 = 0
 
     private(set) var error: MobileRideMapError?
     private(set) var rides = [MobileRideMapHistorySummaryDto]()
     private(set) var weeklyBuckets = [MobileRideHistoryWeeklyBucketDto]()
     private(set) var selectedWeekBucket: MobileRideHistoryWeeklyBucketDto?
     private(set) var personalRecords: MobileRideHistoryPersonalRecordsDto?
-    private(set) var weeklyNowWallClockMs: UInt64 = 0
     private(set) var periodRollups = [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto]()
     private(set) var canLoadMore = false
     var searchText = "" {
         didSet {
-            guard searchText != oldValue else { return }
+            guard owner.setSearchText(value: searchText) else { return }
             selectedWeekBucket = nil
             scheduleSearchReload()
         }
@@ -145,7 +135,6 @@ final class RideHistoryModel {
     private(set) var detailMeasurements: MobileRideMeasurementsDto?
     private(set) var detailAggregatesByRideID = [String: MobileRideDetailTelemetryAggregatesDto]()
     private(set) var routeThumbnailsByRideID = [String: [MobileRouteThumbnailPointDto]]()
-    private var routeThumbnailPointCountsByRideID = [String: UInt64]()
     private(set) var detailProjectionRideID: String?
     private(set) var detailCameraRegion: MobileRideMapCameraRegion?
     private(set) var detailEndpointMetadata = MobileRideMapRouteEndpointMetadata.empty
@@ -154,8 +143,6 @@ final class RideHistoryModel {
     private(set) var detailCameraFitVersion: UInt64 = 0
     private(set) var cameraFitVersion: UInt64 = 0
     private(set) var detailPointsTruncated = false
-    private(set) var detailSourcePointsOmittedByBudget = false
-    private(set) var detailSourceSegmentsOmittedByBudget = false
     private(set) var detailSegmentsOmittedByBudget = false
     private(set) var projectionVersion: UInt64 = 0
     private(set) var detailProjectionVersion: UInt64 = 0
@@ -164,12 +151,9 @@ final class RideHistoryModel {
     private(set) var selectedRideID: String?
 
     #if DEBUG
-        /// Read-only fixture evidence from the same model state rendered by History.
+        /// Read-only fixture evidence formatted inside Rust.
         var uiTestHistoryReadback: String {
-            "query=\(queryGeneration);selected=\(selectedRideID ?? "none");"
-                + "loading=\(isLoading || routeLoading || detailRouteLoading);"
-                + "projection=\(detailProjectionRideID ?? "none");"
-                + "listed=\(rides.map(\.rideID).joined(separator: ","))"
+            owner.snapshot().uiTestReadback
         }
     #endif
 
@@ -181,577 +165,49 @@ final class RideHistoryModel {
         self.stateProvider = stateProvider
         self.dateProvider = dateProvider
         self.storageErrorProvider = storageErrorProvider
-    }
-
-    func prepareForReload() {
-        searchTask?.cancel()
-        searchTask = nil
-        loadTask?.cancel()
-        loadTask = nil
-        pageTask?.cancel()
-        pageTask = nil
-        thumbnailTask?.cancel()
-        thumbnailTask = nil
-        thumbnailGeneration &+= 1
-        queryGeneration &+= 1
-        invalidateProjectionWork()
-        error = nil
-        routeError = nil
-        detailRouteError = nil
-        isLoading = true
-        routeLoading = false
-        detailRouteLoading = false
-        clearMusicMetadata()
-    }
-
-    func reload(selecting requestedRideID: String? = nil) {
-        prepareForReload()
-        if let storageError = storageErrorProvider() {
-            applyLoadFailure(.storageError(storageError))
-            return
-        }
-        load(selecting: requestedRideID)
-    }
-
-    func reloadPreservingSelection() {
-        // Normal refresh preserves selection only within the filtered result.
-        // Explicit saved-ride entry uses reload(selecting:) to bypass filters.
-        reload()
-    }
-
-    func applyLoadFailure(_ error: MobileRideMapError) {
-        invalidateProjectionWork()
-        isLoading = false
-        self.error = error
-        if rides.isEmpty {
-            periodRollups = [:]
-            weeklyBuckets = []
-            personalRecords = nil
-        }
-        routeLoading = false
-        routeError = error
-        detailRouteLoading = false
-        detailRouteError = error
-    }
-
-    func applyQueryResult(
-        requestedRideID: String?,
-        selectionError: MobileRideMapError?
-    ) {
-        if let selectionError, requestedRideID == nil {
-            applyLoadFailure(selectionError)
-            return
-        }
-        guard
-            let selectedRideID = Self.preferredHistorySelection(
-                requestedID: requestedRideID,
-                currentID: self.selectedRideID,
-                summaries: knownRides
-            )
-        else {
-            self.selectedRideID = nil
-            clearRouteProjection()
-            routeLoading = false
-            routeError = selectionError
-            detailRouteError = selectionError
-            detailRouteLoading = false
-            return
-        }
-        select(
-            rideID: selectedRideID,
-            requestedPointLimit: Int(Self.limits.historyContextPerRouteBudget)
-        )
+        syncFromOwner()
     }
 
     var knownRides: [MobileRideMapHistorySummaryDto] {
         rides
     }
 
-    private func containsKnownRide(id rideID: String) -> Bool {
-        rides.contains(where: { $0.rideID == rideID })
-    }
-
-    func ensureSelection(requestedRideID: String?) {
-        switch Self.selectionAction(
-            requestedID: requestedRideID,
-            currentID: selectedRideID,
-            summaries: knownRides
-        ) {
-        case .none:
-            return
-        case .load(let rideID):
-            reload(selecting: rideID)
-        case .select(let rideID):
-            selectFromHistoryList(rideID)
-        }
-    }
-
-    func projectDetailViewport(_ viewport: MobileGeoBoundsDto?) {
-        guard let selectedRideID,
-            containsKnownRide(id: selectedRideID),
-            let projectionRideID = detailProjectionRideID,
-            projectionRideID == selectedRideID
-        else {
-            return
-        }
-        viewportLoadGeneration &+= 1
-        let request = RideHistoryDetailViewportRequest(
-            rideID: selectedRideID,
-            projectionRideID: projectionRideID,
-            generation: detailLoadGeneration,
-            viewportGeneration: viewportLoadGeneration
+    func reload(selecting requestedRideID: String? = nil) {
+        cancelQueryAndProjectionTasks()
+        let ticket = owner.beginReload(
+            nowWallClockMs: currentWallClockMilliseconds,
+            requestedRideId: requestedRideID,
+            clearSelection: false,
+            retainCount: 0
         )
-        viewportCancellation?.cancel()
-        viewportTask?.cancel()
-        detailRouteError = nil
-        let cancellation = MobileRideMapProjectionCancellation()
-        viewportCancellation = cancellation
-        guard let viewport else {
-            detailRouteLoading = false
-            detailRouteError = .invalidRouteProjection
-            detailRoutePresence = .emptyRide
-            replaceDetailDisplayPoints([], truncated: false)
-            return
-        }
-        guard let state = stateProvider() else {
-            detailRouteLoading = false
-            detailRouteError = .storageError("Rust ride database is unavailable")
-            detailRoutePresence = .emptyRide
-            replaceDetailDisplayPoints([], truncated: false)
-            return
-        }
-        let budget = Self.limits.historyPreviewPointLimit
-        viewportTask = Task { [weak self] in
-            do {
-                let result = try await withTaskCancellationHandler(
-                    operation: {
-                        try await Self.runCancellableDetached(priority: .userInitiated) {
-                            try state.projectStoredPoints(
-                                rideID: request.rideID,
-                                budget: budget,
-                                viewport: viewport,
-                                privacy: .precise,
-                                cancellation: cancellation
-                            )
-                        }
-                    },
-                    onCancel: {
-                        cancellation.cancel()
-                    })
-                guard let self,
-                    self.admits(request, isCancelled: Task.isCancelled)
-                else { return }
-                self.replaceDetailDisplayPoints(
-                    result.points,
-                    speedColoredSegments: result.speedColoredSegments,
-                    cameraRegion: result.canonicalCameraRegion ?? result.cameraRegion,
-                    endpointMetadata: result.endpointMetadata,
-                    segments: result.segments,
-                    backgroundGapCount: result.backgroundGapCount,
-                    truncated: Self.detailPointsAreTruncated(
-                        sourcePointsOmittedByBudget: self.detailSourcePointsOmittedByBudget,
-                        viewportPointsOmittedByBudget: result.pointsOmittedByBudget
-                    ),
-                    segmentsOmittedByBudget: Self.detailSegmentsAreOmitted(
-                        sourceSegmentsOmittedByBudget: self.detailSourceSegmentsOmittedByBudget,
-                        viewportSegmentsOmittedByBudget: result.segmentsOmittedByBudget
-                    )
-                )
-                self.detailRoutePresence = result.presence
-                self.detailRouteError = nil
-                self.detailRouteLoading = false
-            } catch {
-                guard let self,
-                    self.admits(request, isCancelled: Task.isCancelled)
-                else { return }
-                let mappedError = Self.mapError(error)
-                if mappedError == .cancelled { return }
-                self.detailRouteError = mappedError
-                self.detailRouteLoading = false
-                self.detailRoutePresence = .emptyRide
-                self.replaceDetailDisplayPoints([], truncated: false)
-            }
-        }
-    }
-
-    func loadRoutePreview() {
-        guard let selectedRideID else { return }
-        select(rideID: selectedRideID, requestedPointLimit: nil)
-    }
-
-    func select(rideID: String, requestedPointLimit: Int? = nil) {
-        guard containsKnownRide(id: rideID) else {
-            routeLoading = false
-            routeError = nil
-            detailRouteLoading = false
-            detailRouteError = nil
-            clearMusicMetadata()
-            return
-        }
-        invalidateProjectionWork()
-        let request = RideHistoryDetailLoadRequest(
-            rideID: rideID,
-            generation: detailLoadGeneration
-        )
-        let selectingDifferentRide = selectedRideID != rideID
-        if selectingDifferentRide {
-            clearRouteProjection()
-        }
-        selectedRideID = rideID
-        routeError = nil
-        detailRouteError = nil
         clearMusicMetadata()
-        routeLoading = true
-        detailRouteLoading = true
-        guard let state = stateProvider() else {
-            replaceDisplayPoints([], truncated: false)
-            replaceDetailDisplayPoints([], truncated: false)
-            detailRoutePresence = .emptyRide
-            routeLoading = false
-            detailRouteLoading = false
-            routeError = .storageError("Rust ride database is unavailable")
-            detailRouteError = routeError
-            detailMusicError = routeError
-            return
-        }
-        let cancellation = MobileRideMapProjectionCancellation()
-        selectionCancellation = cancellation
-        let budget = UInt32(
-            min(
-                requestedPointLimit ?? Int(Self.limits.historyPreviewPointLimit),
-                Int(Self.limits.historyPreviewPointLimit)
-            )
-        )
-        selectionTask = Task { [weak self] in
-            do {
-                let bundle = try await withTaskCancellationHandler(
-                    operation: {
-                        try await Self.runCancellableDetached(priority: .userInitiated) {
-                            try await state.loadSelectedDetailBundle(
-                                rideID: request.rideID,
-                                routeBudget: budget,
-                                timelineMaxPoints: 600,
-                                cancellation: cancellation
-                            )
-                        }
-                    },
-                    onCancel: {
-                        cancellation.cancel()
-                    })
-                guard let self,
-                    self.admits(request, isCancelled: Task.isCancelled)
-                else { return }
-                let projection = bundle.route
-                self.detailMeasurements = bundle.measurements
-                self.cameraFitVersion &+= 1
-                self.detailCameraFitVersion &+= 1
-                self.routeError = nil
-                self.detailRouteError = nil
-                self.replaceDisplayPoints(
-                    projection.points,
-                    cameraRegion: projection.canonicalCameraRegion ?? projection.cameraRegion,
-                    endpointMetadata: projection.endpointMetadata,
-                    segments: projection.segments,
-                    backgroundGapCount: projection.backgroundGapCount,
-                    truncated: projection.pointsOmittedByBudget,
-                    segmentsOmittedByBudget: projection.segmentsOmittedByBudget
-                )
-                self.detailSourcePointsOmittedByBudget = projection.pointsOmittedByBudget
-                self.detailSourceSegmentsOmittedByBudget = projection.segmentsOmittedByBudget
-                self.detailMusicTimeline = bundle.musicEvents
-                self.detailMusicTimelineUnavailable = bundle.musicError != nil
-                self.detailMusicState = bundle.musicState
-                self.detailMusicError = bundle.musicError
-                let selectedPointCount =
-                    bundle.ride?.summary.pointCount
-                    ?? self.rides.first(where: { $0.rideID == request.rideID })?.summary.pointCount
-                    ?? 0
-                let projectedTimeline = bundle.projectedTimeline
-                if !projectedTimeline.timeline.points.isEmpty {
-                    let rideCreatedAt =
-                        bundle.ride?.createdAtMilliseconds
-                        ?? self.knownRides.first(where: { $0.rideID == request.rideID })?.createdAtMilliseconds
-                        ?? 0
-                    self.detailTimeline = projectedTimeline.timeline
-                    self.detailTimelineOriginWallClockMs =
-                        projectedTimeline.originWallClockMs > 0
-                        ? projectedTimeline.originWallClockMs
-                        : rideCreatedAt
-                    let aggregates = projectedTimeline.aggregates
-                    self.detailAggregates = aggregates
-                    self.detailAggregatesByRideID[request.rideID] = aggregates
-                    if self.routeThumbnailsByRideID[request.rideID] == nil
-                        || self.routeThumbnailPointCountsByRideID[request.rideID] != selectedPointCount
-                    {
-                        let thumbnail = RideRouteThumbnailView.buildPolyline(
-                            from: RideDetailTimelineBuilder.thumbnailInputPoints(
-                                from: projectedTimeline.timeline.points
-                            )
-                        )
-                        if !thumbnail.isEmpty {
-                            self.routeThumbnailsByRideID[request.rideID] = thumbnail
-                            self.routeThumbnailPointCountsByRideID[request.rideID] = selectedPointCount
-                        }
-                    }
-                } else {
-                    self.detailTimeline = nil
-                    self.detailTimelineOriginWallClockMs = 0
-                    self.detailAggregates = nil
-                    if self.routeThumbnailsByRideID[request.rideID] == nil
-                        || self.routeThumbnailPointCountsByRideID[request.rideID] != selectedPointCount,
-                        !projection.points.isEmpty
-                    {
-                        let thumbnail = RideRouteThumbnailView.buildPolyline(
-                            from: RideDetailTimelineBuilder.thumbnailInputPoints(from: projection.points)
-                        )
-                        if !thumbnail.isEmpty {
-                            self.routeThumbnailsByRideID[request.rideID] = thumbnail
-                            self.routeThumbnailPointCountsByRideID[request.rideID] = selectedPointCount
-                        }
-                    }
-                }
-                self.detailProjectionRideID = request.rideID
-                self.detailRoutePresence = projection.presence
-                self.replaceDetailDisplayPoints(
-                    projection.points,
-                    speedColoredSegments: projection.speedColoredSegments,
-                    cameraRegion: projection.canonicalCameraRegion ?? projection.cameraRegion,
-                    endpointMetadata: projection.endpointMetadata,
-                    segments: projection.segments,
-                    backgroundGapCount: projection.backgroundGapCount,
-                    truncated: projection.pointsOmittedByBudget,
-                    segmentsOmittedByBudget: Self.detailSegmentsAreOmitted(
-                        sourceSegmentsOmittedByBudget: self.detailSourceSegmentsOmittedByBudget,
-                        viewportSegmentsOmittedByBudget: projection.segmentsOmittedByBudget
-                    )
-                )
-                self.routeLoading = false
-                self.detailRouteLoading = false
-            } catch {
-                guard let self,
-                    self.admits(request, isCancelled: Task.isCancelled)
-                else { return }
-                let mappedError = Self.mapError(error)
-                if mappedError == .cancelled { return }
-                self.routeError = mappedError
-                self.routeLoading = false
-                self.detailRouteError = mappedError
-                self.detailRouteLoading = false
-                self.detailMusicTimeline.removeAll(keepingCapacity: true)
-                self.detailMusicTimelineUnavailable = true
-                self.detailMusicState = nil
-                self.detailMusicError = mappedError
-                self.detailTimeline = nil
-                self.detailTimelineOriginWallClockMs = 0
-                self.detailAggregates = nil
-                self.detailMeasurements = nil
-                self.detailProjectionRideID = nil
-                self.detailRoutePresence = .emptyRide
-                self.replaceDisplayPoints([], truncated: false)
-                self.replaceDetailDisplayPoints([], truncated: false)
-            }
-        }
-    }
-
-    private func admits(
-        _ request: RideHistoryDetailLoadRequest,
-        isCancelled: Bool
-    ) -> Bool {
-        Self.shouldApplyHistoryDetailLoad(
-            rideID: request.rideID,
-            selectedRideID: selectedRideID,
-            loadGeneration: request.generation,
-            currentGeneration: detailLoadGeneration,
-            isCancelled: isCancelled
-        )
-    }
-
-    private func admits(
-        _ request: RideHistoryDetailViewportRequest,
-        isCancelled: Bool
-    ) -> Bool {
-        Self.shouldApplyHistoryDetailViewport(
-            rideID: request.rideID,
-            selectedRideID: selectedRideID,
-            expectedProjectionRideID: request.projectionRideID,
-            currentProjectionRideID: detailProjectionRideID,
-            loadGeneration: request.generation,
-            currentGeneration: detailLoadGeneration,
-            viewportLoadGeneration: request.viewportGeneration,
-            currentViewportLoadGeneration: viewportLoadGeneration,
-            isCancelled: isCancelled
-        )
-    }
-
-    private func replaceDisplayPoints(
-        _ points: [MobileRideMapRouteDisplayPoint],
-        cameraRegion: MobileRideMapCameraRegion? = nil,
-        endpointMetadata: MobileRideMapRouteEndpointMetadata = .empty,
-        segments: [MobileRideMapSegmentDisplayMetadata] = [],
-        backgroundGapCount: UInt64 = 0,
-        truncated: Bool,
-        segmentsOmittedByBudget: Bool = false
-    ) {
-        displayPoints = points
-        self.cameraRegion = cameraRegion
-        self.endpointMetadata = endpointMetadata
-        self.segments = segments
-        self.backgroundGapCount = backgroundGapCount
-        pointsTruncated = truncated
-        self.segmentsOmittedByBudget = segmentsOmittedByBudget
-        projectionVersion &+= 1
-    }
-
-    private func replaceDetailDisplayPoints(
-        _ points: [MobileRideMapRouteDisplayPoint],
-        speedColoredSegments: [MobileSpeedColoredRouteSegmentDto] = [],
-        cameraRegion: MobileRideMapCameraRegion? = nil,
-        endpointMetadata: MobileRideMapRouteEndpointMetadata = .empty,
-        segments: [MobileRideMapSegmentDisplayMetadata] = [],
-        backgroundGapCount: UInt64 = 0,
-        truncated: Bool,
-        segmentsOmittedByBudget: Bool = false
-    ) {
-        detailDisplayPoints = points
-        detailSpeedColoredSegments = speedColoredSegments
-        detailCameraRegion = cameraRegion
-        detailEndpointMetadata = endpointMetadata
-        detailSegments = segments
-        detailBackgroundGapCount = backgroundGapCount
-        detailPointsTruncated = truncated
-        detailSegmentsOmittedByBudget = segmentsOmittedByBudget
-        detailProjectionVersion &+= 1
-    }
-
-    func clearRouteProjection() {
-        replaceDisplayPoints([], truncated: false)
-        detailRoutePresence = .emptyRide
-        clearMusicMetadata()
-        detailTimeline = nil
-        detailTimelineOriginWallClockMs = 0
-        detailAggregates = nil
-        detailMeasurements = nil
-        detailProjectionRideID = nil
-        detailSourcePointsOmittedByBudget = false
-        detailSourceSegmentsOmittedByBudget = false
-        routeLoading = false
-        detailRouteLoading = false
-        routeError = nil
-        detailRouteError = nil
-        replaceDetailDisplayPoints([], truncated: false)
-    }
-
-    func invalidateProjectionWork() {
-        selectionTask?.cancel()
-        selectionCancellation?.cancel()
-        viewportCancellation?.cancel()
-        viewportTask?.cancel()
-        detailLoadGeneration &+= 1
-        viewportLoadGeneration &+= 1
-    }
-
-    func removeSpotifyMusicMetadata() {
-        detailMusicTimeline.removeAll { $0.provider == .spotify }
-    }
-
-    func clearMusicMetadata() {
-        detailMusicTimeline.removeAll(keepingCapacity: true)
-        detailMusicTimelineUnavailable = false
-        detailMusicState = nil
-        detailMusicError = nil
-    }
-
-    func invalidateForMusicDeletion() {
-        invalidateProjectionWork()
-        routeLoading = false
-        detailRouteLoading = false
-    }
-
-    isolated deinit {
-        searchTask?.cancel()
-        loadTask?.cancel()
-        pageTask?.cancel()
-        thumbnailTask?.cancel()
-        selectionTask?.cancel()
-        selectionCancellation?.cancel()
-        viewportTask?.cancel()
-        viewportCancellation?.cancel()
-    }
-
-    func loadRouteThumbnailsIfNeeded() {
-        let candidateRides = knownRides
-        guard !candidateRides.isEmpty, let state = stateProvider() else { return }
-        let staleCandidates =
-            candidateRides
-            .filter {
-                $0.summary.pointCount > 0
-                    && (routeThumbnailsByRideID[$0.rideID] == nil
-                        || routeThumbnailPointCountsByRideID[$0.rideID] != $0.summary.pointCount)
-            }
-        guard !staleCandidates.isEmpty else { return }
-
-        thumbnailTask?.cancel()
-        thumbnailGeneration &+= 1
-        let generation = thumbnailGeneration
-        let batch = Array(staleCandidates.prefix(64))
-        let batchIDs = batch.map(\.rideID)
-        let batchPointCounts = Dictionary(
-            uniqueKeysWithValues: batch.map { ($0.rideID, $0.summary.pointCount) }
-        )
-
-        thumbnailTask = Task { [weak self] in
-            do {
-                let thumbnails = try await Self.runCancellableDetached(priority: .utility) {
-                    try state.projectRouteThumbnails(
-                        rideIDs: batchIDs,
-                        maxPointsPerRide: 32
-                    )
-                }
-                guard let self, !Task.isCancelled, self.thumbnailGeneration == generation else { return }
-                self.thumbnailTask = nil
-                for (rideID, polyline) in thumbnails {
-                    self.routeThumbnailsByRideID[rideID] = polyline
-                    if let pointCount = batchPointCounts[rideID] {
-                        self.routeThumbnailPointCountsByRideID[rideID] = pointCount
-                    }
-                }
-            } catch {
-                guard let self, self.thumbnailGeneration == generation else { return }
-                self.thumbnailTask = nil
-            }
-        }
-    }
-
-    private func load(selecting requestedRideID: String? = nil) {
-        let generation = queryGeneration
-        queryDateAfterMilliseconds = historyDateAfterMilliseconds
         error = nil
-        isLoading = true
+        routeError = nil
+        detailRouteError = nil
+        syncFromOwner()
 
+        if let storageError = storageErrorProvider() {
+            failReload(ticket: ticket, error: .storageError(storageError))
+            return
+        }
         guard let state = stateProvider() else {
-            finishLoad(
-                generation: generation,
-                error: .storageError("Rust ride database is unavailable")
-            )
+            failReload(ticket: ticket, error: .storageError("Rust ride database is unavailable"))
             return
         }
 
-        let filter = historyFilter
-        let nowWallClockMs =
-            selectedWeekBucket != nil && weeklyNowWallClockMs > 0
-            ? weeklyNowWallClockMs
-            : currentWallClockMilliseconds
-        let selectionToPreserve = requestedRideID == nil ? selectedRideID : nil
+        let filter = ticket.filter
+        let nowWallClockMs = ticket.nowWallClockMs
+        let limit = ticket.limit
+        let selectionToPreserve = ticket.selectionToPreserve
         loadTask = Task { [weak self] in
             do {
                 let result = try await Self.runCancellableDetached(priority: .userInitiated) {
                     let snapshot = try state.storedHistorySnapshot(
                         cursor: nil,
-                        limit: Self.limits.historyPageLimit,
+                        limit: limit,
                         nowWallClockMs: nowWallClockMs,
                         filter: filter
                     )
-
                     var summaries = snapshot.page.summaries
                     var retainedRide: MobileRideMapHistorySummaryDto?
                     if let requestedRideID,
@@ -777,71 +233,409 @@ final class RideHistoryModel {
                         summaries, snapshot.page.nextCursor, snapshot.vehicles, snapshot.rollups, snapshot.analytics
                     )
                 }
-                guard let self,
-                    self.accepts(generation: generation, isCancelled: Task.isCancelled)
-                else { return }
+                guard let self else { return }
+                let outcome = self.owner.commitReload(
+                    ticket: ticket,
+                    items: result.0.map(Self.listItem),
+                    nextCursor: result.1,
+                    thumbnailRideIds: [],
+                    autoSelectFirst: true,
+                    isCancelled: Task.isCancelled
+                )
+                guard outcome.admitted else { return }
                 self.loadTask = nil
-                self.isLoading = false
-                self.rides = result.0
+                self.rides = Self.orderSummaries(result.0, by: outcome.uniqueRideIds)
                 self.periodRollups = result.3
                 self.weeklyBuckets = result.4.weeklyBuckets
                 self.personalRecords = result.4.personalRecords
-                self.weeklyNowWallClockMs = nowWallClockMs
                 self.vehicleIdentities = Self.mergeVehicleIdentities(
                     existing: result.2.map(\.platformIdentifier),
-                    incoming: result.0.flatMap { [$0.associatedVehicle, $0.candidateVehicle].compactMap { $0 } }
+                    incoming: self.rides.flatMap { [$0.associatedVehicle, $0.candidateVehicle].compactMap { $0 } }
                 )
-                self.vehicleNames = Self.vehicleNames(result.2, summaries: result.0)
-                self.cursor = result.1
-                self.canLoadMore = result.1 != nil
+                self.vehicleNames = Self.vehicleNames(result.2, summaries: self.rides)
                 self.error = nil
-                self.applyQueryResult(
-                    requestedRideID: requestedRideID,
-                    selectionError: Self.selectionError(
-                        requestedID: requestedRideID,
-                        summaries: result.0
+                self.syncFromOwner()
+                if outcome.selectedRideMissing {
+                    self.clearRouteProjectionViews()
+                    self.routeError = .rideNotFound
+                    self.detailRouteError = .rideNotFound
+                } else if case .select(let rideID) = outcome.selectionAction {
+                    self.select(
+                        rideID: rideID,
+                        requestedPointLimit: Int(MobileRideMapLimits.rustOwned.historyContextPerRouteBudget)
                     )
-                )
+                } else if outcome.clearSelected {
+                    self.clearRouteProjectionViews()
+                    self.routeError = nil
+                    self.detailRouteError = nil
+                }
             } catch {
-                guard let self,
-                    self.accepts(generation: generation, isCancelled: Task.isCancelled)
-                else { return }
-                self.finishLoad(
-                    generation: generation,
-                    error: Self.mapError(error)
+                guard let self else { return }
+                self.failReload(ticket: ticket, error: Self.mapError(error), isCancelled: Task.isCancelled)
+            }
+        }
+    }
+
+    func reloadPreservingSelection() {
+        reload()
+    }
+
+    func ensureSelection(requestedRideID: String?) {
+        switch owner.ensureSelectionAction(requestedRideId: requestedRideID) {
+        case .none:
+            return
+        case .load(let rideId):
+            reload(selecting: rideId)
+        case .select(let rideId):
+            selectFromHistoryList(rideId)
+        }
+    }
+
+    func projectDetailViewport(_ viewport: MobileGeoBoundsDto?) {
+        guard let ticket = owner.beginViewport() else { return }
+        viewportCancellation?.cancel()
+        viewportTask?.cancel()
+        detailRouteError = nil
+        syncFromOwner()
+
+        let cancellation = MobileRideMapProjectionCancellation()
+        viewportCancellation = cancellation
+        guard let viewport else {
+            if owner.failViewport(ticket: ticket, error: "invalidRouteProjection", isCancelled: false) {
+                detailRouteError = .invalidRouteProjection
+                detailRoutePresence = .emptyRide
+                detailDisplayPoints = []
+                detailSpeedColoredSegments = []
+                detailCameraRegion = nil
+                detailEndpointMetadata = .empty
+                detailSegments = []
+                detailBackgroundGapCount = 0
+                syncFromOwner()
+            }
+            return
+        }
+        guard let state = stateProvider() else {
+            let message = "Rust ride database is unavailable"
+            if owner.failViewport(ticket: ticket, error: message, isCancelled: false) {
+                detailRouteError = .storageError(message)
+                detailRoutePresence = .emptyRide
+                detailDisplayPoints = []
+                detailSpeedColoredSegments = []
+                detailCameraRegion = nil
+                detailEndpointMetadata = .empty
+                detailSegments = []
+                detailBackgroundGapCount = 0
+                syncFromOwner()
+            }
+            return
+        }
+
+        viewportTask = Task { [weak self] in
+            do {
+                let result = try await Self.runCancellableDetached(priority: .userInitiated) {
+                    try state.projectStoredPoints(
+                        rideID: ticket.rideId,
+                        budget: ticket.budget,
+                        viewport: viewport,
+                        privacy: .precise,
+                        cancellation: cancellation
+                    )
+                }
+                guard let self else { return }
+                let outcome = self.owner.commitViewport(
+                    ticket: ticket,
+                    pointsOmittedByBudget: result.pointsOmittedByBudget,
+                    segmentsOmittedByBudget: result.segmentsOmittedByBudget,
+                    isCancelled: Task.isCancelled
                 )
+                guard outcome.admitted else { return }
+                self.detailDisplayPoints = result.points
+                self.detailSpeedColoredSegments = result.speedColoredSegments
+                self.detailCameraRegion = result.canonicalCameraRegion ?? result.cameraRegion
+                self.detailEndpointMetadata = result.endpointMetadata
+                self.detailSegments = result.segments
+                self.detailBackgroundGapCount = result.backgroundGapCount
+                self.detailRoutePresence = result.presence
+                self.detailRouteError = nil
+                self.syncFromOwner()
+            } catch {
+                guard let self else { return }
+                let mappedError = Self.mapError(error)
+                if mappedError == .cancelled { return }
+                guard
+                    self.owner.failViewport(
+                        ticket: ticket,
+                        error: String(describing: mappedError),
+                        isCancelled: Task.isCancelled
+                    )
+                else { return }
+                self.detailRouteError = mappedError
+                self.detailRoutePresence = .emptyRide
+                self.detailDisplayPoints = []
+                self.detailSpeedColoredSegments = []
+                self.detailCameraRegion = nil
+                self.detailEndpointMetadata = .empty
+                self.detailSegments = []
+                self.detailBackgroundGapCount = 0
+                self.syncFromOwner()
+            }
+        }
+    }
+
+    func loadRoutePreview() {
+        guard let selectedRideID else { return }
+        select(rideID: selectedRideID, requestedPointLimit: nil)
+    }
+
+    func select(rideID: String, requestedPointLimit: Int? = nil) {
+        let budget = UInt32(max(0, requestedPointLimit ?? 0))
+        let begin = owner.beginSelection(
+            rideId: rideID,
+            routeBudget: budget,
+            timelineMaxPoints: 600,
+            requireKnown: true
+        )
+        guard let ticket = begin.ticket else {
+            routeError = nil
+            detailRouteError = nil
+            clearMusicMetadata()
+            syncFromOwner()
+            return
+        }
+
+        cancelProjectionTasks()
+        if begin.selectingDifferentRide {
+            clearRouteProjectionViews()
+        }
+        routeError = nil
+        detailRouteError = nil
+        clearMusicMetadata()
+        syncFromOwner()
+
+        guard let state = stateProvider() else {
+            let unavailable = MobileRideMapError.storageError("Rust ride database is unavailable")
+            if owner.failSelection(
+                ticket: ticket,
+                error: String(describing: unavailable),
+                clearProjection: true,
+                isCancelled: false
+            ) {
+                clearRouteProjectionViews()
+                routeError = unavailable
+                detailRouteError = unavailable
+                detailMusicError = unavailable
+                syncFromOwner()
+            }
+            return
+        }
+
+        let cancellation = MobileRideMapProjectionCancellation()
+        selectionCancellation = cancellation
+        selectionTask = Task { [weak self] in
+            do {
+                let bundle = try await Self.runCancellableDetached(priority: .userInitiated) {
+                    try await state.loadSelectedDetailBundle(
+                        rideID: ticket.rideId,
+                        routeBudget: ticket.routeBudget,
+                        timelineMaxPoints: ticket.timelineMaxPoints,
+                        cancellation: cancellation
+                    )
+                }
+                guard let self else { return }
+                let projection = bundle.route
+                let outcome = self.owner.commitSelection(
+                    ticket: ticket,
+                    resolvedRideId: ticket.rideId,
+                    pointsOmittedByBudget: projection.pointsOmittedByBudget,
+                    segmentsOmittedByBudget: projection.segmentsOmittedByBudget,
+                    explicitFit: true,
+                    isCancelled: Task.isCancelled
+                )
+                guard outcome.admitted else { return }
+
+                self.detailMeasurements = bundle.measurements
+                self.routeError = nil
+                self.detailRouteError = nil
+                self.displayPoints = projection.points
+                self.cameraRegion = projection.canonicalCameraRegion ?? projection.cameraRegion
+                self.endpointMetadata = projection.endpointMetadata
+                self.segments = projection.segments
+                self.backgroundGapCount = projection.backgroundGapCount
+                self.detailMusicTimeline = bundle.musicEvents
+                self.detailMusicTimelineUnavailable = bundle.musicError != nil
+                self.detailMusicState = bundle.musicState
+                self.detailMusicError = bundle.musicError
+
+                let selectedPointCount =
+                    bundle.ride?.summary.pointCount
+                    ?? self.rides.first(where: { $0.rideID == ticket.rideId })?.summary.pointCount
+                    ?? 0
+                let projectedTimeline = bundle.projectedTimeline
+                if !projectedTimeline.timeline.points.isEmpty {
+                    let rideCreatedAt =
+                        bundle.ride?.createdAtMilliseconds
+                        ?? self.knownRides.first(where: { $0.rideID == ticket.rideId })?.createdAtMilliseconds
+                        ?? 0
+                    self.detailTimeline = projectedTimeline.timeline
+                    self.detailTimelineOriginWallClockMs =
+                        projectedTimeline.originWallClockMs > 0
+                        ? projectedTimeline.originWallClockMs
+                        : rideCreatedAt
+                    let aggregates = projectedTimeline.aggregates
+                    self.detailAggregates = aggregates
+                    self.detailAggregatesByRideID[ticket.rideId] = aggregates
+                    if self.routeThumbnailsByRideID[ticket.rideId] == nil
+                        || self.owner.needsThumbnail(rideId: ticket.rideId, pointCount: selectedPointCount)
+                    {
+                        let thumbnail = RideRouteThumbnailView.buildPolyline(
+                            from: RideDetailTimelineBuilder.thumbnailInputPoints(
+                                from: projectedTimeline.timeline.points
+                            )
+                        )
+                        if !thumbnail.isEmpty {
+                            self.routeThumbnailsByRideID[ticket.rideId] = thumbnail
+                            self.owner.recordThumbnail(rideId: ticket.rideId, pointCount: selectedPointCount)
+                        }
+                    }
+                } else {
+                    self.detailTimeline = nil
+                    self.detailTimelineOriginWallClockMs = 0
+                    self.detailAggregates = nil
+                    if self.routeThumbnailsByRideID[ticket.rideId] == nil
+                        || self.owner.needsThumbnail(rideId: ticket.rideId, pointCount: selectedPointCount),
+                        !projection.points.isEmpty
+                    {
+                        let thumbnail = RideRouteThumbnailView.buildPolyline(
+                            from: RideDetailTimelineBuilder.thumbnailInputPoints(from: projection.points)
+                        )
+                        if !thumbnail.isEmpty {
+                            self.routeThumbnailsByRideID[ticket.rideId] = thumbnail
+                            self.owner.recordThumbnail(rideId: ticket.rideId, pointCount: selectedPointCount)
+                        }
+                    }
+                }
+
+                self.detailRoutePresence = projection.presence
+                self.detailDisplayPoints = projection.points
+                self.detailSpeedColoredSegments = projection.speedColoredSegments
+                self.detailCameraRegion = projection.canonicalCameraRegion ?? projection.cameraRegion
+                self.detailEndpointMetadata = projection.endpointMetadata
+                self.detailSegments = projection.segments
+                self.detailBackgroundGapCount = projection.backgroundGapCount
+                self.syncFromOwner()
+            } catch {
+                guard let self else { return }
+                let mappedError = Self.mapError(error)
+                if mappedError == .cancelled { return }
+                guard
+                    self.owner.failSelection(
+                        ticket: ticket,
+                        error: String(describing: mappedError),
+                        clearProjection: true,
+                        isCancelled: Task.isCancelled
+                    )
+                else { return }
+                self.clearRouteProjectionViews()
+                self.detailMusicTimelineUnavailable = true
+                self.detailMusicError = mappedError
+                self.routeError = mappedError
+                self.detailRouteError = mappedError
+                self.syncFromOwner()
+            }
+        }
+    }
+
+    func clearRouteProjection() {
+        owner.clearRouteProjection()
+        clearRouteProjectionViews()
+        routeError = nil
+        detailRouteError = nil
+        syncFromOwner()
+    }
+
+    func invalidateProjectionWork() {
+        cancelProjectionTasks()
+        owner.invalidateProjectionWork()
+        syncFromOwner()
+    }
+
+    func removeSpotifyMusicMetadata() {
+        detailMusicTimeline.removeAll { $0.provider == .spotify }
+    }
+
+    func clearMusicMetadata() {
+        detailMusicTimeline.removeAll(keepingCapacity: true)
+        detailMusicTimelineUnavailable = false
+        detailMusicState = nil
+        detailMusicError = nil
+    }
+
+    func invalidateForMusicDeletion() {
+        cancelProjectionTasks()
+        owner.invalidateForMusicDeletion()
+        syncFromOwner()
+    }
+
+    func loadRouteThumbnailsIfNeeded() {
+        guard let state = stateProvider(),
+            let ticket = owner.beginThumbnails(maxPointsPerRide: 32)
+        else { return }
+        thumbnailTask?.cancel()
+        thumbnailTask = Task { [weak self] in
+            do {
+                let thumbnails = try await Self.runCancellableDetached(priority: .utility) {
+                    try state.projectRouteThumbnails(
+                        rideIDs: ticket.rideIds,
+                        maxPointsPerRide: ticket.maxPointsPerRide
+                    )
+                }
+                guard let self,
+                    self.owner.commitThumbnails(
+                        ticket: ticket,
+                        updatedRideIds: Array(thumbnails.keys),
+                        isCancelled: Task.isCancelled
+                    )
+                else { return }
+                self.thumbnailTask = nil
+                for (rideID, polyline) in thumbnails {
+                    self.routeThumbnailsByRideID[rideID] = polyline
+                }
+            } catch {
+                guard let self, self.owner.isThumbnailTicketCurrent(ticket: ticket) else { return }
+                self.thumbnailTask = nil
             }
         }
     }
 
     func loadMore() {
-        guard canLoadMore,
-            loadTask == nil,
-            isLoading == false,
-            let cursor,
-            let state = stateProvider()
+        guard let state = stateProvider(),
+            let ticket = owner.beginLoadMore(),
+            let cursor = ticket.cursor
         else { return }
         pageTask?.cancel()
-        queryGeneration &+= 1
-        let generation = queryGeneration
-        let filter = historyFilter
+        syncFromOwner()
+        let filter = ticket.filter
+        let limit = ticket.limit
         pageTask = Task { [weak self] in
             do {
                 let page = try await Self.runCancellableDetached(priority: .userInitiated) {
                     try state.storedHistoryPage(
                         cursor: cursor,
-                        limit: Self.limits.historyPageLimit,
+                        limit: limit,
                         filter: filter
                     )
                 }
-                guard let self,
-                    self.accepts(generation: generation, isCancelled: Task.isCancelled)
-                else { return }
-                self.pageTask = nil
-                self.rides = Self.appendingUniqueHistory(
-                    existing: self.rides,
-                    incoming: page.summaries
+                guard let self else { return }
+                let outcome = self.owner.commitLoadMore(
+                    ticket: ticket,
+                    items: page.summaries.map(Self.listItem),
+                    nextCursor: page.nextCursor,
+                    thumbnailRideIds: [],
+                    isCancelled: Task.isCancelled
                 )
+                guard outcome.admitted else { return }
+                self.pageTask = nil
+                self.rides = Self.orderSummaries(self.rides + page.summaries, by: outcome.uniqueRideIds)
                 self.vehicleIdentities = Self.mergeVehicleIdentities(
                     existing: self.vehicleIdentities,
                     incoming: page.summaries.flatMap { [$0.associatedVehicle, $0.candidateVehicle].compactMap { $0 } }
@@ -850,167 +644,89 @@ final class RideHistoryModel {
                     existing: self.vehicleNames,
                     incoming: Self.vehicleNames([], summaries: page.summaries)
                 )
-                self.cursor = page.nextCursor
-                self.canLoadMore = page.nextCursor != nil
                 self.error = nil
+                self.syncFromOwner()
             } catch {
-                guard let self,
-                    self.accepts(generation: generation, isCancelled: Task.isCancelled)
+                guard let self else { return }
+                let mappedError = Self.mapError(error)
+                guard
+                    self.owner.failLoadMore(
+                        ticket: ticket,
+                        error: String(describing: mappedError),
+                        isCancelled: Task.isCancelled
+                    )
                 else { return }
                 self.pageTask = nil
-                self.error = Self.mapError(error)
+                self.error = mappedError
+                self.syncFromOwner()
             }
         }
     }
 
     func setDateFilter(_ filter: DateFilter) {
-        guard dateFilter != filter || selectedWeekBucket != nil else { return }
-        dateFilter = filter
+        guard owner.setDateRange(range: filter.rustRange) else { return }
         selectedWeekBucket = nil
+        syncFromOwner()
         reload()
     }
 
     func setVehicleFilter(_ identity: String?) {
-        guard vehicleFilter != identity else { return }
-        vehicleFilter = identity
+        guard owner.setVehicleFilter(identity: identity) else { return }
         selectedWeekBucket = nil
+        syncFromOwner()
         reload()
     }
 
     func setIncludeShortRides(_ include: Bool) {
-        guard includeShortRides != include else { return }
-        includeShortRides = include
+        guard owner.setIncludeShortRides(include: include) else { return }
         selectedWeekBucket = nil
+        syncFromOwner()
         reload()
     }
 
     func setSelectedWeek(_ bucket: MobileRideHistoryWeeklyBucketDto?) {
-        guard selectedWeekBucket != bucket else { return }
+        let week = bucket.map {
+            MobileHistoryWeekWindowDto(
+                weekIndex: $0.weekIndex,
+                weekStartMs: $0.weekStartMs,
+                weekEndMs: $0.weekEndMs
+            )
+        }
+        guard owner.setSelectedWeek(week: week) else { return }
         selectedWeekBucket = bucket
+        syncFromOwner()
         reload()
     }
 
     func clearFilters() {
-        let searchChanged = !searchText.isEmpty
-        let filtersChanged =
-            dateFilter != .last30Days
-            || vehicleFilter != nil
-            || includeShortRides
-            || selectedWeekBucket != nil
-        guard searchChanged || filtersChanged else { return }
-        searchText = ""
-        dateFilter = .last30Days
-        vehicleFilter = nil
-        includeShortRides = false
+        let outcome = owner.clearFilters()
+        guard outcome.changed else { return }
         selectedWeekBucket = nil
-        if !searchChanged {
-            reload()
+        if outcome.searchChanged {
+            searchText = ""
         }
+        syncFromOwner()
+        reload()
     }
 
     func selectFromHistoryList(_ rideID: String) {
-        if containsKnownRide(id: rideID) {
-            select(rideID: rideID, requestedPointLimit: Int(Self.limits.historyContextPerRouteBudget))
-        } else {
-            reload(selecting: rideID)
+        switch owner.selectFromListAction(rideId: rideID) {
+        case .select(let target):
+            select(rideID: target, requestedPointLimit: Int(MobileRideMapLimits.rustOwned.historyContextPerRouteBudget))
+        case .load(let target):
+            reload(selecting: target)
+        case .none:
+            break
         }
     }
 
     func setError(_ error: MobileRideMapError?) {
+        owner.setError(error: error.map { String(describing: $0) })
         self.error = error
     }
 
-    private func scheduleSearchReload() {
-        searchTask?.cancel()
-        let delay = Self.searchDebounce(for: searchText)
-        searchTask = Task { [weak self] in
-            if delay != .zero {
-                do {
-                    try await Task.sleep(for: delay)
-                } catch {
-                    return
-                }
-            }
-            guard !Task.isCancelled, let self else { return }
-            self.searchTask = nil
-            self.reload()
-        }
-    }
-
-    private func finishLoad(
-        generation: UInt64,
-        error: MobileRideMapError
-    ) {
-        guard accepts(generation: generation, isCancelled: false) else { return }
-        loadTask = nil
-        isLoading = false
-        self.error = error
-        applyLoadFailure(error)
-    }
-
-    private func accepts(generation: UInt64, isCancelled: Bool) -> Bool {
-        Self.shouldApplyHistoryQuery(
-            generation: generation,
-            currentGeneration: queryGeneration,
-            isCancelled: isCancelled
-        )
-    }
-
-    private var currentWallClockMilliseconds: UInt64 {
-        let milliseconds = dateProvider().timeIntervalSince1970 * 1_000
-        guard milliseconds.isFinite, milliseconds > 0 else { return 0 }
-        return UInt64(milliseconds)
-    }
-
-    private var historyDateAfterMilliseconds: UInt64? {
-        guard dateFilter == .last30Days else { return nil }
-        let milliseconds = currentWallClockMilliseconds
-        let window = Self.limits.historyRecentWindowMilliseconds
-        return milliseconds > window ? milliseconds - window : 0
-    }
-
-    private var historyFilter: MobileRideHistoryFilterDto {
-        let createdAfter: UInt64?
-        let createdBeforeExclusive: UInt64?
-        if let selectedWeekBucket {
-            createdAfter = selectedWeekBucket.weekStartMs
-            if selectedWeekBucket.weekIndex == 7 {
-                createdBeforeExclusive =
-                    selectedWeekBucket.weekEndMs < UInt64.max
-                    ? selectedWeekBucket.weekEndMs + 1
-                    : nil
-            } else {
-                createdBeforeExclusive = selectedWeekBucket.weekEndMs
-            }
-        } else {
-            createdAfter = queryDateAfterMilliseconds ?? historyDateAfterMilliseconds
-            createdBeforeExclusive = nil
-        }
-        return MobileRideHistoryFilterDto(
-            createdAfterMilliseconds: createdAfter,
-            vehicleIdentity: vehicleFilter,
-            searchText: Self.normalizedSearchText(searchText),
-            includeShortRides: includeShortRides,
-            createdBeforeExclusiveMilliseconds: createdBeforeExclusive
-        )
-    }
-
-    static func selectionError(
-        requestedID: String?,
-        summaries: [MobileRideMapHistorySummaryDto]
-    ) -> MobileRideMapError? {
-        guard let requestedID, summaries.contains(where: { $0.rideID == requestedID }) == false else {
-            return nil
-        }
-        return .rideNotFound
-    }
-
-    static func appendingUniqueHistory(
-        existing: [MobileRideMapHistorySummaryDto],
-        incoming: [MobileRideMapHistorySummaryDto]
-    ) -> [MobileRideMapHistorySummaryDto] {
-        var seen = Set(existing.map(\.rideID))
-        return existing + incoming.filter { seen.insert($0.rideID).inserted }
+    static func normalizedSearchText(_ text: String) -> String? {
+        mobileNormalizeHistorySearchText(text: text)
     }
 
     static func mergeVehicleIdentities(existing: [String], incoming: [String]) -> [String] {
@@ -1042,97 +758,161 @@ final class RideHistoryModel {
         return names
     }
 
+    isolated deinit {
+        searchTask?.cancel()
+        loadTask?.cancel()
+        pageTask?.cancel()
+        thumbnailTask?.cancel()
+        selectionTask?.cancel()
+        selectionCancellation?.cancel()
+        viewportTask?.cancel()
+        viewportCancellation?.cancel()
+    }
+
+    private func failReload(
+        ticket: MobileHistoryQueryTicketDto,
+        error: MobileRideMapError,
+        isCancelled: Bool = false
+    ) {
+        cancelProjectionTasks()
+        let outcome = owner.failReload(
+            ticket: ticket,
+            error: String(describing: error),
+            isCancelled: isCancelled
+        )
+        guard outcome.admitted else { return }
+        loadTask = nil
+        if outcome.clearAnalytics {
+            periodRollups = [:]
+            weeklyBuckets = []
+            personalRecords = nil
+        }
+        self.error = error
+        routeError = error
+        detailRouteError = error
+        syncFromOwner()
+    }
+
+    private func cancelQueryAndProjectionTasks() {
+        searchTask?.cancel()
+        searchTask = nil
+        loadTask?.cancel()
+        loadTask = nil
+        pageTask?.cancel()
+        pageTask = nil
+        thumbnailTask?.cancel()
+        thumbnailTask = nil
+        cancelProjectionTasks()
+    }
+
+    private func cancelProjectionTasks() {
+        selectionTask?.cancel()
+        selectionCancellation?.cancel()
+        viewportCancellation?.cancel()
+        viewportTask?.cancel()
+    }
+
+    private func clearRouteProjectionViews() {
+        displayPoints = []
+        cameraRegion = nil
+        endpointMetadata = .empty
+        segments = []
+        backgroundGapCount = 0
+        detailDisplayPoints = []
+        detailSpeedColoredSegments = []
+        detailCameraRegion = nil
+        detailEndpointMetadata = .empty
+        detailSegments = []
+        detailBackgroundGapCount = 0
+        detailRoutePresence = .emptyRide
+        clearMusicMetadata()
+        detailTimeline = nil
+        detailTimelineOriginWallClockMs = 0
+        detailAggregates = nil
+        detailMeasurements = nil
+    }
+
+    private func syncFromOwner() {
+        let snapshot = owner.snapshot()
+        selectedRideID = snapshot.selectedRideId
+        detailProjectionRideID = snapshot.projectionRideId
+        canLoadMore = snapshot.canLoadMore
+        isLoading = snapshot.loading
+        routeLoading = snapshot.routeLoading
+        detailRouteLoading = snapshot.detailRouteLoading
+        dateFilter = DateFilter(snapshot.dateRange)
+        vehicleFilter = snapshot.vehicleFilter
+        includeShortRides = snapshot.includeShortRides
+        pointsTruncated = snapshot.pointsTruncated
+        detailPointsTruncated = snapshot.pointsTruncated
+        segmentsOmittedByBudget = snapshot.segmentsOmittedByBudget
+        detailSegmentsOmittedByBudget = snapshot.segmentsOmittedByBudget
+        cameraFitVersion = snapshot.cameraFitVersion
+        detailCameraFitVersion = snapshot.detailCameraFitVersion
+        projectionVersion = snapshot.projectionVersion
+        detailProjectionVersion = snapshot.detailProjectionVersion
+        if snapshot.selectedWeek == nil {
+            selectedWeekBucket = nil
+        }
+        if snapshot.error == nil {
+            error = nil
+        }
+        if snapshot.routeError == nil {
+            routeError = nil
+        }
+        if snapshot.detailRouteError == nil {
+            detailRouteError = nil
+        }
+    }
+
+    private func scheduleSearchReload() {
+        searchTask?.cancel()
+        let debounceMs = owner.snapshot().searchDebounceMs
+        searchTask = Task { [weak self] in
+            if debounceMs > 0 {
+                do {
+                    try await Task.sleep(for: .milliseconds(Int64(debounceMs)))
+                } catch {
+                    return
+                }
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.searchTask = nil
+            self.reload()
+        }
+    }
+
+    private var currentWallClockMilliseconds: UInt64 {
+        let milliseconds = dateProvider().timeIntervalSince1970 * 1_000
+        guard milliseconds.isFinite, milliseconds > 0 else { return 0 }
+        return UInt64(milliseconds)
+    }
+
+    private static func listItem(_ summary: MobileRideMapHistorySummaryDto) -> MobileHistoryListItemDto {
+        MobileHistoryListItemDto(
+            rideId: summary.rideID,
+            createdAtMs: summary.createdAtMilliseconds,
+            pointCount: summary.summary.pointCount
+        )
+    }
+
+    private static func orderSummaries(
+        _ summaries: [MobileRideMapHistorySummaryDto],
+        by orderedIDs: [String]
+    ) -> [MobileRideMapHistorySummaryDto] {
+        var byID = [String: MobileRideMapHistorySummaryDto]()
+        byID.reserveCapacity(summaries.count)
+        for summary in summaries where byID[summary.rideID] == nil {
+            byID[summary.rideID] = summary
+        }
+        return orderedIDs.compactMap { byID[$0] }
+    }
+
     private static func mergeVehicleNames(
         existing: [String: String],
         incoming: [String: String]
     ) -> [String: String] {
         existing.merging(incoming) { _, incoming in incoming }
-    }
-
-    static func preferredHistorySelection(
-        requestedID: String?,
-        currentID: String?,
-        summaries: [MobileRideMapHistorySummaryDto]
-    ) -> String? {
-        if let requestedID {
-            return summaries.first(where: { $0.rideID == requestedID })?.rideID
-        }
-        return summaries.first(where: { $0.rideID == currentID })?.rideID
-            ?? summaries.first?.rideID
-    }
-
-    static func selectionAction(
-        requestedID: String?,
-        currentID: String?,
-        summaries: [MobileRideMapHistorySummaryDto]
-    ) -> SelectionAction {
-        guard let requestedID else {
-            return summaries.isEmpty ? .load(nil) : .none
-        }
-        guard summaries.contains(where: { $0.rideID == requestedID }) else {
-            return .load(requestedID)
-        }
-        return currentID == requestedID ? .none : .select(requestedID)
-    }
-
-    static func detailPointsAreTruncated(
-        sourcePointsOmittedByBudget: Bool,
-        viewportPointsOmittedByBudget: Bool
-    ) -> Bool {
-        sourcePointsOmittedByBudget || viewportPointsOmittedByBudget
-    }
-
-    static func detailSegmentsAreOmitted(
-        sourceSegmentsOmittedByBudget: Bool,
-        viewportSegmentsOmittedByBudget: Bool
-    ) -> Bool {
-        sourceSegmentsOmittedByBudget || viewportSegmentsOmittedByBudget
-    }
-
-    static func shouldApplyHistoryDetailLoad(
-        rideID: String,
-        selectedRideID: String?,
-        loadGeneration: UInt64,
-        currentGeneration: UInt64,
-        isCancelled: Bool
-    ) -> Bool {
-        !isCancelled && loadGeneration == currentGeneration && selectedRideID == rideID
-    }
-
-    static func shouldApplyHistoryDetailViewport(
-        rideID: String,
-        selectedRideID: String?,
-        expectedProjectionRideID: String?,
-        currentProjectionRideID: String?,
-        loadGeneration: UInt64,
-        currentGeneration: UInt64,
-        viewportLoadGeneration: UInt64,
-        currentViewportLoadGeneration: UInt64,
-        isCancelled: Bool
-    ) -> Bool {
-        !isCancelled
-            && loadGeneration == currentGeneration
-            && selectedRideID == rideID
-            && expectedProjectionRideID == rideID
-            && currentProjectionRideID == expectedProjectionRideID
-            && viewportLoadGeneration == currentViewportLoadGeneration
-    }
-
-    static func shouldApplyHistoryQuery(
-        generation: UInt64,
-        currentGeneration: UInt64,
-        isCancelled: Bool
-    ) -> Bool {
-        !isCancelled && generation == currentGeneration
-    }
-
-    static func searchDebounce(for searchText: String) -> Duration {
-        normalizedSearchText(searchText) == nil ? .zero : .milliseconds(250)
-    }
-
-    static func normalizedSearchText(_ text: String) -> String? {
-        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return normalized.isEmpty ? nil : normalized
     }
 
     private nonisolated static func runCancellableDetached<Success: Sendable>(
