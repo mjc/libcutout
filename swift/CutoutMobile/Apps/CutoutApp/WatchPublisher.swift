@@ -314,7 +314,7 @@ extension RideOperatingState {
                     force: force,
                     hasNotice: notice != nil)
             else { return }
-            guard var frame = snapshot(), let frameData = try? JSONEncoder().encode(frame) else { return }
+            guard var frame = snapshot() else { return }
             let transition = MobileWatchTransitionStateDto(
                 state: frame.state.rawValue,
                 rideMode: frame.rideMode.rawValue,
@@ -332,6 +332,9 @@ extension RideOperatingState {
                 force: force,
                 hasNotice: notice != nil)
 
+            guard decision.updateApplicationContext || decision.sendMessage else { return }
+            if decision.includeNotice { frame.notice = notice }
+            guard let frameData = try? JSONEncoder().encode(frame) else { return }
             if decision.updateApplicationContext {
                 do {
                     try session.updateApplicationContext([WatchSnapshot.key: frameData])
@@ -344,11 +347,7 @@ extension RideOperatingState {
             }
 
             guard decision.sendMessage else { return }
-            if decision.includeNotice {
-                frame.notice = notice
-            }
-            guard let messageData = try? JSONEncoder().encode(frame) else { return }
-            Self.sendFrameData(messageData, session: session, log: log)
+            Self.sendFrameData(frameData, session: session, log: log)
             delivery.recordMessageDispatched(nowMs: now)
         }
 

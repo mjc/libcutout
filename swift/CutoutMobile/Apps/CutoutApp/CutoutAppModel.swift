@@ -1545,7 +1545,7 @@ final class CutoutAppModel {
         self.garageView = garageOwner.snapshot()
         chargingStops = ChargingStopPromptModel(
             state: core.rideMapStateHandle, session: core.rideSessionStateHandle,
-            now: { core.now().rawValue }
+            now: { core.now().rawValue }, database: garageDatabase
         )
         liveRide = LiveRideModel(
             state: core.rideMapStateHandle,

@@ -30,7 +30,7 @@ final class ChargingStopPromptModel {
     convenience init(
         state: MobileRideMapState?, session: CutoutSessionStateHandle,
         now: @escaping @MainActor () -> UInt64,
-        database: RideDatabaseHandle? = RustPersistenceStore.shared
+        database: RideDatabaseHandle?
     ) {
         let policy = MobileChargingStopPrompts(database: database)
         self.init(
@@ -112,20 +112,14 @@ final class ChargingStopPromptModel {
         }
 
         let accepted = await acknowledge(candidate)
-        guard accepted else {
-            if generation == self.generation,
-                promptPresentation?.candidate == candidate,
-                promptPresentation?.generation == generation
-            {
-                retirePrompt()
-            }
-            return false
-        }
-        guard generation == self.generation,
-            promptPresentation?.candidate == candidate,
+        guard promptPresentation?.candidate == candidate,
             promptPresentation?.generation == generation,
             isNativePresentationAvailable
         else { return false }
+        guard accepted else {
+            retirePrompt()
+            return false
+        }
         acknowledgedGeneration = generation
         return true
     }

@@ -36,6 +36,19 @@ struct WatchDeliveryState {
     last_message_at_ms: Option<u64>,
 }
 
+impl WatchDeliveryState {
+    fn due(&self, now_ms: u64) -> (bool, bool) {
+        let elapsed = |last: Option<u64>, interval| {
+            last.and_then(|at| now_ms.checked_sub(at))
+                .is_none_or(|ms| ms >= interval)
+        };
+        (
+            elapsed(self.last_context_at_ms, 15_000),
+            elapsed(self.last_message_at_ms, 500),
+        )
+    }
+}
+
 /// Owns Watch delivery timing and state-change coalescing for one WCSession.
 #[derive(Debug, Default, uniffi::Object)]
 pub struct MobileWatchDeliveryHandle {
@@ -64,20 +77,8 @@ impl MobileWatchDeliveryHandle {
         force: bool,
         has_notice: bool,
     ) -> bool {
-        let state = self.lock();
-        force
-            || (has_notice && reachable)
-            || state.last_context_at_ms.is_none_or(|last| {
-                now_ms
-                    .checked_sub(last)
-                    .is_none_or(|elapsed| elapsed >= 15_000)
-            })
-            || (reachable
-                && state.last_message_at_ms.is_none_or(|last| {
-                    now_ms
-                        .checked_sub(last)
-                        .is_none_or(|elapsed| elapsed >= 500)
-                }))
+        let (context_due, message_due) = self.lock().due(now_ms);
+        force || context_due || (reachable && (has_notice || message_due))
     }
 
     /// Decide which effects to perform for the transition state at monotonic `now_ms`.
@@ -97,17 +98,7 @@ impl MobileWatchDeliveryHandle {
     ) -> MobileWatchDeliveryDecision {
         let state = self.lock();
         let changed = state.last_context_state.as_ref() != Some(&transition);
-        let context_due = state.last_context_at_ms.is_none_or(|last| {
-            now_ms
-                .checked_sub(last)
-                .is_none_or(|elapsed| elapsed >= 15_000)
-        });
-        let message_due = state.last_message_at_ms.is_none_or(|last| {
-            now_ms
-                .checked_sub(last)
-                .is_none_or(|elapsed| elapsed >= 500)
-        });
-
+        let (context_due, message_due) = state.due(now_ms);
         let update_application_context = !has_notice && (force || changed || context_due);
         let send_message =
             reachable && (has_notice || force || update_application_context || message_due);
