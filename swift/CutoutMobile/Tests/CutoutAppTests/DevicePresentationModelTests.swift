@@ -514,7 +514,7 @@ final class DevicePresentationModelTests: XCTestCase {
 }
 
 @MainActor
-private final class FixtureLinkSource: DeviceLinkReading {
+final class FixtureLinkSource: DeviceLinkReading {
     let session = CutoutSessionStateHandle()
     var stage: MobileLinkStageDto?
     var snapshot: MobileDeviceSessionSnapshotDto?

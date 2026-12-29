@@ -417,8 +417,10 @@ final class LockedRideMainThreadTests: XCTestCase {
             return previous
         }.value
         let snapshot = await store.load()
-        let model = DevicePresentationModel(selectedDeviceStore: store, restoredSelection: snapshot)
-        model.scanState = DevicePickerScanState(
+        let source = FixtureLinkSource()
+        let model = DevicePresentationModel(
+            session: source.session, source: source, selectedDeviceStore: store, restoredSelection: snapshot)
+        source.scanState = DevicePickerScanState(
             status: .scanning,
             rows: [
                 DevicePickerRow(
