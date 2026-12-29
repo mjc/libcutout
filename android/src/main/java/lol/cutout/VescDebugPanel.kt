@@ -9,6 +9,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.Locale
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileLinkStageDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
 import uniffi.cutout_mobile_ffi.MobileRiderHeadroomValueDto
 import uniffi.cutout_mobile_ffi.MobileRiderSafetyMetricDescriptorDto
@@ -134,9 +135,11 @@ internal class VescDebugPanel(context: Context) : HorizonPageView(
         val phase = context.getString(when {
             presentation.problem -> R.string.connection_failed
             session?.connection?.readiness == MobileConnectionReadinessDto.VERIFIED -> R.string.connected
-            presentation.phase == NativePhase.CONNECTING -> R.string.connecting
-            presentation.phase == NativePhase.DISCOVERING -> R.string.discovering
-            presentation.phase == NativePhase.IDENTIFYING -> R.string.identifying
+            presentation.link?.stage == MobileLinkStageDto.CONNECTING ||
+                presentation.link?.stage == MobileLinkStageDto.RETRYING -> R.string.connecting
+            presentation.link?.stage == MobileLinkStageDto.DISCOVERING -> R.string.discovering
+            presentation.link?.stage == MobileLinkStageDto.IDENTIFIED ||
+                presentation.link?.stage == MobileLinkStageDto.SUBSCRIBING -> R.string.identifying
             else -> R.string.disconnected
         })
         val stale = snapshot != null && !telemetrySampleIsFresh(

@@ -57,7 +57,9 @@ import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 import uniffi.cutout_mobile_ffi.MobileDetectionActionDto
 import uniffi.cutout_mobile_ffi.MobileDetectionEventDto
 import uniffi.cutout_mobile_ffi.MobileLinkEventDto
+import uniffi.cutout_mobile_ffi.MobileLinkViewDto
 import uniffi.cutout_mobile_ffi.MobileLinkStageDto
+import uniffi.cutout_mobile_ffi.MobileGarageActionStateDto
 import uniffi.cutout_mobile_ffi.MobileDeviceActionIdDto
 import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileGattFingerprintDto
@@ -93,11 +95,10 @@ import uniffi.cutout_mobile_ffi.protocolDetectionResponseTimeoutMs
 data class NearbyPev(val id: String, val name: String, val rssi: Int, val suggested: Boolean,
     val candidate: DiscoveryCandidate? = null, val advertisedName: String? = null,
     val advertisedServices: List<ByteArray> = emptyList())
-enum class NativePhase { IDLE, CONNECTING, DISCOVERING, IDENTIFYING }
 data class BlePresentation(
     val scanning: Boolean = false,
     val devices: List<NearbyPev> = emptyList(),
-    val phase: NativePhase = NativePhase.IDLE,
+    val link: MobileLinkViewDto? = null,
     val session: MobileDeviceSessionSnapshotDto? = null,
     val telemetry: MobileTelemetrySnapshotDto? = null,
     val vescMotorConfiguration: MobileVescMotorConfigurationDto? = null,
@@ -106,7 +107,6 @@ data class BlePresentation(
     val settings: MobileSettingsDto? = null,
     val bms: MobileBmsSnapshotDto? = null,
     val problem: Boolean = false,
-    val selectedVehicleIdentifier: String? = null,
     val notificationCount: ULong = 0UL,
     val chargeEstimate: MobileChargeEstimateStateDto? = null,
     val phoneDrive: MobilePhoneDriveSnapshotDto? = null,
@@ -150,6 +150,10 @@ class AndroidBleClient(
     fun browseNearby() = postOnOwner {
         state.applyLinkEvent(MobileLinkEventDto.RestorationStarted)
     }
+
+    /** Reads the Rust-owned garage action projection without touching vehicle storage. */
+    fun garageActionState(platformIdentifier: String): MobileGarageActionStateDto =
+        state.garageActionState(platformIdentifier)
     private data class BatteryEstimatorObservation(
         val token: MobileConnectionAttemptTokenDto,
         val callback: (MobileBatteryEstimatorProjectionSnapshotDto) -> Unit,
@@ -233,7 +237,7 @@ class AndroidBleClient(
                 Log.w("CutoutBle", "Bluetooth operation could not complete", error)
                 val active = connection
                 if (active != null) active.finishTransport(failed = true)
-                else view = view.copy(scanning = false, phase = NativePhase.IDLE, session = null,
+                else view = view.copy(scanning = false, link = null, session = null,
                     telemetry = null, vescMotorConfiguration = null, batterySetup = null,
                     batteryEstimatorPreferences = null,
                     settings = null, bms = null, problem = true)
@@ -450,7 +454,7 @@ class AndroidBleClient(
         if (closing) return@postOnOwner
         val canResolveSavedAddress = found[id] != null || BluetoothAdapter.checkBluetoothAddress(id)
         if (!canResolveSavedAddress) {
-            view = if (connection == null) view.copy(phase = NativePhase.IDLE, problem = true)
+            view = if (connection == null) view.copy(problem = true)
                 else view.copy(problem = true)
             publish()
             return@postOnOwner
@@ -543,7 +547,7 @@ class AndroidBleClient(
         } else {
             cancelBatteryEstimatorObservationsOnOwner()
             state.disconnectConnectionAttempt()
-            view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
+            view = view.copy(link = state.linkView(), session = state.deviceSessionSnapshot(),
                 telemetry = null, vescMotorConfiguration = null, batterySetup = null,
                 batteryEstimatorPreferences = null, settings = null, bms = null)
             publish()
@@ -753,7 +757,7 @@ class AndroidBleClient(
                     cancelRetryTimer?.invoke()
                     cancelRetryTimer = null
                 }
-                view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(), telemetry = null,
+                view = view.copy(link = state.linkView(), session = state.deviceSessionSnapshot(), telemetry = null,
                     vescMotorConfiguration = null, batterySetup = null,
                     batteryEstimatorPreferences = null, settings = null, bms = null, problem = true)
             }
@@ -774,7 +778,7 @@ class AndroidBleClient(
             val device = resolveBluetoothDevice(activeRetry.platformIdentifier)
             if (device == null) {
                 state.cancelConnectionRetry(activeRetry.token)
-                view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
+                view = view.copy(link = state.linkView(), session = state.deviceSessionSnapshot(),
                     telemetry = null, vescMotorConfiguration = null, batterySetup = null,
                     batteryEstimatorPreferences = null, settings = null, bms = null, problem = true)
                 publish()
@@ -1058,12 +1062,11 @@ class AndroidBleClient(
             val link = if (stateOwner.isInitialized()) state.linkView() else null
             val session = link?.session ?: view.session
             val owned = view.copy(
-                phase = link?.stage?.nativePhase() ?: view.phase,
+                link = link,
                 session = session,
                 phoneDrive = connection?.takeIf {
                     it.token == session?.connection?.token && it.acceptsDrive()
                 }?.let { state.phoneDriveSnapshot() },
-                selectedVehicleIdentifier = link?.platformIdentifier ?: link?.savedIdentifier,
                 chargeEstimate = chargeEstimates.observe(session, view.settings, view.telemetry),
                 sessionBacked = stateOwner.isInitialized(),
             )
@@ -1489,7 +1492,7 @@ class AndroidBleClient(
                         val replacement = state.finishTransportDrain()
                         retire(invalidate = false)
                         connection = null
-                        view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
+                        view = view.copy(link = state.linkView(), session = state.deviceSessionSnapshot(),
                             telemetry = null, vescMotorConfiguration = null, batterySetup = null,
                             batteryEstimatorPreferences = null, settings = null, bms = null, problem = true)
                         publish()
@@ -1528,7 +1531,7 @@ class AndroidBleClient(
                         }
                         retire(invalidate = false)
                         connection = null
-                        view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
+                        view = view.copy(link = state.linkView(), session = state.deviceSessionSnapshot(),
                             telemetry = null, vescMotorConfiguration = null, batterySetup = null,
                             batteryEstimatorPreferences = null,
                             settings = null, bms = null, problem = !replaced)
@@ -1655,7 +1658,7 @@ class AndroidBleClient(
                 state.connectionLinkDown(token)
                 retire(invalidate = false)
                 connection = null
-                view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
+                view = view.copy(link = state.linkView(), session = state.deviceSessionSnapshot(),
                     telemetry = null, vescMotorConfiguration = null, batterySetup = null,
                     batteryEstimatorPreferences = null,
                     settings = null, bms = null, problem = true)
@@ -1664,7 +1667,7 @@ class AndroidBleClient(
                 if (failed && !replaced) state.connectionTransportFailed(token) else replacement = state.finishTransportDrain()
                 retire(invalidate = false)
                 connection = null
-                view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
+                view = view.copy(link = state.linkView(), session = state.deviceSessionSnapshot(),
                     telemetry = null, vescMotorConfiguration = null, batterySetup = null,
                     batteryEstimatorPreferences = null,
                     settings = null, bms = null, problem = failed && !replaced)
@@ -1704,18 +1707,4 @@ class AndroidBleClient(
         private val secureRandom = SecureRandom()
         private val VESC_NOTIFY: UUID = UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e")
     }
-}
-
-private fun MobileLinkStageDto.nativePhase(): NativePhase = when (this) {
-    MobileLinkStageDto.CONNECTING, MobileLinkStageDto.RETRYING -> NativePhase.CONNECTING
-    MobileLinkStageDto.DISCOVERING -> NativePhase.DISCOVERING
-    MobileLinkStageDto.IDENTIFIED,
-    MobileLinkStageDto.SUBSCRIBING,
-    MobileLinkStageDto.LIVE -> NativePhase.IDENTIFYING
-    MobileLinkStageDto.STARTING,
-    MobileLinkStageDto.SCANNING,
-    MobileLinkStageDto.PERMISSION_DENIED,
-    MobileLinkStageDto.UNAVAILABLE,
-    MobileLinkStageDto.FAILED,
-    MobileLinkStageDto.CAPTURING -> NativePhase.IDLE
 }

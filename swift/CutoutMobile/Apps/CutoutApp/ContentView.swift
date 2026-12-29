@@ -972,7 +972,7 @@ struct ContentView: View {
         case .garage:
             GarageRouteView(
                 vehicles: model.garageVehicles,
-                connectionState: model.device.connectionState,
+                garageActionState: model.device.garageActionState(for:),
                 onBack: { closeNestedDestination() },
                 onConnect: connectGarageVehicle,
                 onRename: { id, nickname in
@@ -992,8 +992,7 @@ struct ContentView: View {
                 GarageVehicleDetailView(
                     vehicle: vehicle,
                     actionState: GarageRouteView.actionState(
-                        for: vehicle,
-                        connectionState: model.device.connectionState
+                        model.device.garageActionState(for: platformIdentifier)
                     ),
                     onBack: { closeNestedDestination() },
                     onConnect: {

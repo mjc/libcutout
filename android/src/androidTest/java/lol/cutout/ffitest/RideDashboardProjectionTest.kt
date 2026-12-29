@@ -123,7 +123,6 @@ open class RideDashboardProjectionTest {
         check(verifiedSpeed.isNotBlank() && verifiedSpeed != activity.getString(lol.cutout.R.string.unavailable))
 
         val pending = replay.copy(
-            phase = lol.cutout.NativePhase.IDENTIFYING,
             session = checkNotNull(replay.session).copy(
                 connection = checkNotNull(replay.session).connection.copy(
                     readiness = MobileConnectionReadinessDto.PENDING,

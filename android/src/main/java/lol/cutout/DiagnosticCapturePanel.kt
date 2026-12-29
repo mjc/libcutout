@@ -63,6 +63,7 @@ import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionException
 import uniffi.cutout_mobile_ffi.MobileChargingIdentityDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
+import uniffi.cutout_mobile_ffi.MobileLinkStageDto
 import uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryEntryDto
 import uniffi.cutout_mobile_ffi.captureBatchAdmission
 import uniffi.cutout_mobile_ffi.captureHistorySendBadge
@@ -285,7 +286,7 @@ class DiagnosticCapturePanel(
         }
     }
     private val bleObserver = bluetooth.addObserver { next ->
-        val relevantChange = next.phase != bleState.phase || next.session?.connection != bleState.session?.connection ||
+        val relevantChange = next.link != bleState.link || next.session?.connection != bleState.session?.connection ||
             next.devices.map { it.id to (it.advertisedName ?: it.name) } !=
             bleState.devices.map { it.id to (it.advertisedName ?: it.name) }
         if (!disposed) {
@@ -1680,9 +1681,15 @@ class DiagnosticCapturePanel(
     ): Boolean {
         if (!captureState.ready || !lifecycle.canStart) return false
         val connectedId = connectedCapturePlatformIdentifier()
+        val stage = bleState.link?.stage
+        val connectionInProgress = stage == MobileLinkStageDto.IDENTIFIED ||
+            stage == MobileLinkStageDto.CONNECTING ||
+            stage == MobileLinkStageDto.DISCOVERING ||
+            stage == MobileLinkStageDto.SUBSCRIBING ||
+            stage == MobileLinkStageDto.RETRYING
         return when {
             connectedId != null -> platformId == null || platformId == connectedId
-            bleState.phase == NativePhase.IDLE -> true
+            !connectionInProgress -> true
             else -> false
         }
     }

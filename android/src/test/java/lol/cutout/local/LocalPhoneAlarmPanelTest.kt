@@ -56,7 +56,8 @@ class LocalPhoneAlarmPanelTest : PhoneAlarmPanelTest() {
             val panel = PhoneAlarmPanel(activity, client) {}
             activity.setContentView(panel)
 
-            client.onSessionObservation(BlePresentation(selectedVehicleIdentifier = savedId), state)
+            state.setSavedLink(savedId)
+            client.onSessionObservation(BlePresentation(link = state.linkView()), state)
             awaitCondition("Saved vehicle preferences did not load while disconnected") {
                 client.currentPresentation().preferences?.deviceIdentity == savedId
             }

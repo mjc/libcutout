@@ -513,7 +513,6 @@ class LocalMusicNavigationTest {
             session = session.copy(
                 connection = session.connection.copy(readiness = MobileConnectionReadinessDto.FAILED),
             ),
-            selectedVehicleIdentifier = session.connection.token?.platformIdentifier,
         )
         val vehicleId = checkNotNull(session.connection.token?.platformIdentifier)
         awaitDatabase(context) { db ->

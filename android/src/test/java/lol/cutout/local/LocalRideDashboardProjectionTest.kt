@@ -11,7 +11,6 @@ import android.widget.TextView
 import lol.cutout.BlePresentation
 import lol.cutout.DemoModeController
 import lol.cutout.HorizonBackdropDrawable
-import lol.cutout.NativePhase
 import lol.cutout.PevSession
 import lol.cutout.R
 import lol.cutout.RideDashboardView
@@ -315,7 +314,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         val token = MobileConnectionAttemptTokenDto(generation = generation, platformIdentifier = platformIdentifier)
         val baseTelemetry = checkNotNull(harness.projection.telemetry)
         BlePresentation(
-            phase = NativePhase.IDENTIFYING,
+            link = state.linkView(),
             session = baseSession.copy(
                 connection = baseSession.connection.copy(
                     generation = generation,
@@ -1666,10 +1665,9 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertEquals(5_000UL, privateField<ULong?>(ride, "lastKnownHorizonTripMm"))
         val speedBefore = checkNotNull(findTag(ride, "ride.hero.speed"))
 
-        // Trigger signal loss (phase = IDLE -> Disconnected/SignalLost) then restoration on generation 1 so restored banner becomes visible.
+        // Trigger signal loss (Disconnected/SignalLost) then restoration on generation 1 so restored banner becomes visible.
         ride.render(
             gen1.copy(
-                phase = NativePhase.IDLE,
                 session = gen1Session.copy(
                     connection = gen1Session.connection.copy(
                         readiness = MobileConnectionReadinessDto.DISCONNECTED,

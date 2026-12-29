@@ -12,6 +12,7 @@ struct DevicePickerView: View {
     var connectionPhase: SessionConnectionPhase? = nil
     let pair: (DevicePickerRow) -> Void
     var connectionState: ConnectionState = .picker
+    var garageActionState: (String) -> MobileGarageActionStateDto
     var garageVehicles: [MobileGarageVehicleDto] = []
     var connectGarageVehicle: (MobileGarageVehicleDto) -> Void = { _ in }
     var startDemo: (MobileDemoVehicleProfileDto) -> Void = { _ in }
@@ -183,7 +184,7 @@ struct DevicePickerView: View {
     }
 
     private func lastConnectedHeroCard(vehicle: MobileGarageVehicleDto) -> some View {
-        let actionState = GarageRouteView.actionState(for: vehicle, connectionState: connectionState)
+        let actionState = GarageRouteView.actionState(garageActionState(vehicle.platformIdentifier))
         let title = trimmedNickname(vehicle) ?? vehicle.displayName
         let isNearby = isVehicleNearby(vehicle)
         let vehicleKindLabel = vehicle.vehicleKind == .unknown ? nil : vescVehicleKindText(vehicle.vehicleKind)
@@ -437,7 +438,7 @@ struct DevicePickerView: View {
 
 struct GarageRouteView: View {
     let vehicles: [MobileGarageVehicleDto]
-    let connectionState: ConnectionState
+    let garageActionState: (String) -> MobileGarageActionStateDto
     let onBack: () -> Void
     let onConnect: (MobileGarageVehicleDto) -> Void
     let onRename: (String, String?) -> Void
@@ -469,7 +470,7 @@ struct GarageRouteView: View {
                         ForEach(Array(vehicles.enumerated()), id: \.element.platformIdentifier) { index, vehicle in
                             GarageVehicleCard(
                                 vehicle: vehicle,
-                                actionState: Self.actionState(for: vehicle, connectionState: connectionState),
+                                actionState: Self.actionState(garageActionState(vehicle.platformIdentifier)),
                                 isPrimary: index == 0,
                                 showsActionStatus: true,
                                 subtitleOverride: vescVehicleKindText(vehicle.vehicleKind),
@@ -502,16 +503,13 @@ struct GarageRouteView: View {
         .accessibilityIdentifier("garage.screen")
     }
 
-    static func actionState(
-        for vehicle: MobileGarageVehicleDto,
-        connectionState: ConnectionState
-    ) -> GarageVehicleConnectionActionState {
-        let matches = connectionState.selection?.matches(vehicle.platformIdentifier) == true
-        switch connectionState {
-        case .connected: return matches ? .connected : .saved
-        case .identified, .connecting, .retrying: return matches ? .connecting : .connect
-        case .failed: return matches ? .retry : .connect
-        case .picker: return .connect
+    static func actionState(_ state: MobileGarageActionStateDto) -> GarageVehicleConnectionActionState {
+        switch state {
+        case .connect: return .connect
+        case .connecting: return .connecting
+        case .connected: return .connected
+        case .saved: return .saved
+        case .retry: return .retry
         }
     }
 }

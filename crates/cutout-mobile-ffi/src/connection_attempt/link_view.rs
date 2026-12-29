@@ -288,6 +288,8 @@ impl From<MobileLinkDiagnosticDto> for LinkDiagnostic {
 pub struct MobileLinkViewDto {
     pub stage: MobileLinkStageDto,
     pub platform_identifier: Option<String>,
+    /// Current explicit target, falling back to the saved link preference.
+    pub selected_identifier: Option<String>,
     pub can_auto_pair: bool,
     pub draining: bool,
     pub selection_revision: u64,
@@ -303,11 +305,59 @@ pub struct MobileLinkViewDto {
     pub disconnect_unidentified: bool,
 }
 
+/// Rust-owned connect control state for one saved garage vehicle.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileGarageActionStateDto {
+    Connect,
+    Connecting,
+    Connected,
+    Saved,
+    Retry,
+}
+
+fn garage_action_state(
+    stage: MobileLinkStageDto,
+    active_identifier: Option<&str>,
+    identifier: &str,
+) -> MobileGarageActionStateDto {
+    let matches_active =
+        active_identifier.is_some_and(|active| active.eq_ignore_ascii_case(identifier));
+    if !matches_active {
+        return if stage == MobileLinkStageDto::Live {
+            MobileGarageActionStateDto::Saved
+        } else {
+            MobileGarageActionStateDto::Connect
+        };
+    }
+    match stage {
+        MobileLinkStageDto::Live => MobileGarageActionStateDto::Connected,
+        MobileLinkStageDto::Failed => MobileGarageActionStateDto::Retry,
+        MobileLinkStageDto::Identified
+        | MobileLinkStageDto::Connecting
+        | MobileLinkStageDto::Discovering
+        | MobileLinkStageDto::Subscribing
+        | MobileLinkStageDto::Retrying => MobileGarageActionStateDto::Connecting,
+        MobileLinkStageDto::Starting
+        | MobileLinkStageDto::Scanning
+        | MobileLinkStageDto::PermissionDenied
+        | MobileLinkStageDto::Unavailable
+        | MobileLinkStageDto::Capturing => MobileGarageActionStateDto::Connect,
+    }
+}
+
 impl MobileLinkViewDto {
     fn read(inner: &crate::MobileSessionState, effect: LinkEffect) -> Self {
         let view = inner.session_state().link_view();
         Self {
             stage: view.stage.into(),
+            selected_identifier: view.platform_identifier.clone().or_else(|| {
+                inner
+                    .session_state()
+                    .connection
+                    .preferences()
+                    .saved_identifier
+                    .clone()
+            }),
             draining: view.drain.is_some(),
             selection_revision: inner.session_state().connection.selection_revision(),
             pending_saved_identifier: inner
@@ -344,6 +394,17 @@ impl CutoutSessionStateHandle {
     /// A read never starts or resets a connection.
     pub fn link_view(&self) -> MobileLinkViewDto {
         MobileLinkViewDto::read(&self.lock_inner(), LinkEffect::Applied)
+    }
+
+    /// Selects the garage control state from the same Rust link owner as connection admission.
+    pub fn garage_action_state(&self, platform_identifier: String) -> MobileGarageActionStateDto {
+        let inner = self.lock_inner();
+        let view = inner.session_state().connection.link_view();
+        garage_action_state(
+            view.stage.into(),
+            view.platform_identifier.as_deref(),
+            &platform_identifier,
+        )
     }
 
     /// Borrowed recordings keep their verified Ride. Only an owned capture
@@ -519,6 +580,95 @@ pub struct MobileCockpitScopeChangeDto {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn garage_action_states_follow_the_rust_link_stage_and_identifier() {
+        let cases = [
+            (
+                MobileLinkStageDto::Starting,
+                MobileGarageActionStateDto::Connect,
+            ),
+            (
+                MobileLinkStageDto::Scanning,
+                MobileGarageActionStateDto::Connect,
+            ),
+            (
+                MobileLinkStageDto::PermissionDenied,
+                MobileGarageActionStateDto::Connect,
+            ),
+            (
+                MobileLinkStageDto::Unavailable,
+                MobileGarageActionStateDto::Connect,
+            ),
+            (
+                MobileLinkStageDto::Identified,
+                MobileGarageActionStateDto::Connecting,
+            ),
+            (
+                MobileLinkStageDto::Connecting,
+                MobileGarageActionStateDto::Connecting,
+            ),
+            (
+                MobileLinkStageDto::Discovering,
+                MobileGarageActionStateDto::Connecting,
+            ),
+            (
+                MobileLinkStageDto::Subscribing,
+                MobileGarageActionStateDto::Connecting,
+            ),
+            (
+                MobileLinkStageDto::Retrying,
+                MobileGarageActionStateDto::Connecting,
+            ),
+            (
+                MobileLinkStageDto::Live,
+                MobileGarageActionStateDto::Connected,
+            ),
+            (
+                MobileLinkStageDto::Failed,
+                MobileGarageActionStateDto::Retry,
+            ),
+            (
+                MobileLinkStageDto::Capturing,
+                MobileGarageActionStateDto::Connect,
+            ),
+        ];
+        for (stage, expected) in cases {
+            assert_eq!(
+                garage_action_state(stage, Some("device-a"), "DEVICE-A"),
+                expected
+            );
+            assert_eq!(
+                garage_action_state(stage, Some("device-a"), "device-b"),
+                if stage == MobileLinkStageDto::Live {
+                    MobileGarageActionStateDto::Saved
+                } else {
+                    MobileGarageActionStateDto::Connect
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn selected_identifier_prefers_the_active_rust_link_then_saved_preference() {
+        let session = CutoutSessionStateHandle::new();
+        assert_eq!(session.link_view().selected_identifier, None);
+
+        session.set_saved_link(Some("saved-device".into()));
+        assert_eq!(
+            session.link_view().selected_identifier.as_deref(),
+            Some("saved-device")
+        );
+
+        session.apply_link_event(MobileLinkEventDto::Select {
+            identifier: "active-device".into(),
+        });
+        assert_eq!(
+            session.link_view().selected_identifier.as_deref(),
+            Some("active-device")
+        );
+    }
+
     #[test]
     fn transport_drain_preserves_only_the_latest_explicit_target() {
         let session = CutoutSessionStateHandle::new();

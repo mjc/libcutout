@@ -23,7 +23,6 @@ import java.util.concurrent.atomic.AtomicReference
 import lol.cutout.BlePresentation
 import lol.cutout.CutoutUi
 import lol.cutout.DevicePickerPanel
-import lol.cutout.NativePhase
 import lol.cutout.NearbyPev
 import lol.cutout.R
 import lol.cutout.RideDetailTimelineView
@@ -188,7 +187,6 @@ class LocalGarageAndRideAnalyticsTest {
             val replay = productionReplayPresentation()
             val replaySession = checkNotNull(replay.session)
             val connectingPresentation = replay.copy(
-                phase = NativePhase.CONNECTING,
                 session = replaySession.copy(
                     connection = replaySession.connection.copy(
                         token = replaySession.connection.token?.copy(platformIdentifier = vehicleId),
@@ -203,7 +201,6 @@ class LocalGarageAndRideAnalyticsTest {
 
             val connectingSession = checkNotNull(connectingPresentation.session)
             val failedPresentation = connectingPresentation.copy(
-                phase = NativePhase.IDLE,
                 problem = true,
                 session = connectingSession.copy(
                     connection = connectingSession.connection.copy(

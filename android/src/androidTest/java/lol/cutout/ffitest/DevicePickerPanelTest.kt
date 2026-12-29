@@ -9,7 +9,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.util.UUID
 import lol.cutout.BlePresentation
 import lol.cutout.DevicePickerPanel
-import lol.cutout.NativePhase
 import lol.cutout.NearbyPev
 import lol.cutout.wireBytes
 import org.junit.Test
@@ -94,7 +93,7 @@ open class DevicePickerPanelTest {
     }
 
     @Test
-    fun verifiedRustReadinessStopsSpinnerWhileNativePhaseRemainsIdentifying() {
+    fun liveRustLinkStopsThePickerSpinner() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val replay = productionReplayPresentation()
         check(replay.session?.connection?.readiness?.name == "VERIFIED") {
@@ -103,7 +102,7 @@ open class DevicePickerPanelTest {
         lateinit var panel: DevicePickerPanel
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             panel = DevicePickerPanel(context, {}, {}, {})
-            panel.render(replay.copy(phase = NativePhase.IDENTIFYING), permitted = true, enabled = true, hasScanned = true)
+            panel.render(replay, permitted = true, enabled = true, hasScanned = true)
             check(tagged<ProgressBar>(panel, "picker_spinner").visibility == View.GONE) {
                 "Verified connection remained in a connecting state after native phase lagged"
             }
@@ -113,7 +112,6 @@ open class DevicePickerPanelTest {
                 MobileConnectionReadinessDto.CONFLICTED,
             )) {
                 val terminal = replay.copy(
-                    phase = NativePhase.IDENTIFYING,
                     session = replay.session!!.copy(
                         connection = replay.session!!.connection.copy(readiness = readiness),
                     ),

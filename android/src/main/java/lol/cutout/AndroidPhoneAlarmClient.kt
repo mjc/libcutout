@@ -233,7 +233,7 @@ class AndroidPhoneAlarmClient(private val context: Context) {
         }?.connection?.token?.platformIdentifier
         val liveConnected = connectedIdentity != null
         val targetIdentity = connectedIdentity
-            ?: value.selectedVehicleIdentifier?.takeIf(String::isNotBlank)
+            ?: value.link?.selectedIdentifier?.takeIf(String::isNotBlank)
             ?: savedDeviceIdentity
 
         if (activeSessionLive && !liveConnected) {

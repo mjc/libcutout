@@ -20,7 +20,6 @@ import lol.cutout.CutoutUi
 import lol.cutout.HorizonTokens
 import lol.cutout.HorizonAlertLevel
 import lol.cutout.MainActivity
-import lol.cutout.NativePhase
 import lol.cutout.PevSession
 import lol.cutout.R
 import lol.cutout.RideCockpitPalette
@@ -1280,7 +1279,7 @@ class LocalRideCockpitTest {
             val baseIdentity = checkNotNull(baseSession.identity)
 
             fun presentationFor(id: String, kind: MobileVehicleKindDto, protocol: MobileProtocolFamilyDto) = base.copy(
-                selectedVehicleIdentifier = id,
+                link = base.link?.copy(selectedIdentifier = id, platformIdentifier = id),
                 session = baseSession.copy(
                     connection = baseSession.connection.copy(
                         token = baseToken.copy(platformIdentifier = id),
@@ -1405,14 +1404,12 @@ class LocalRideCockpitTest {
                 batteryPercent: UByte? = 84u,
                 transportState: MobileConnectionTransportStateDto = MobileConnectionTransportStateDto.CONNECTED,
                 readiness: MobileConnectionReadinessDto = MobileConnectionReadinessDto.VERIFIED,
-                phase: NativePhase = NativePhase.IDLE,
             ): lol.cutout.BlePresentation {
                 val base = freshReplay()
                 val session = checkNotNull(base.session)
                 val telemetry = checkNotNull(base.telemetry)
                 val sampleMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
                 return base.copy(
-                    phase = phase,
                     session = session.copy(
                         connection = session.connection.copy(
                             transport = transportState,

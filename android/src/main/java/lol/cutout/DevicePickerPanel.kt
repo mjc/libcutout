@@ -39,6 +39,8 @@ import uniffi.cutout_mobile_ffi.DiscoveryCandidateAction
 import uniffi.cutout_mobile_ffi.DiscoveryCandidateSection
 import uniffi.cutout_mobile_ffi.DiscoveryCandidateSupport
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileGarageActionStateDto
+import uniffi.cutout_mobile_ffi.MobileLinkStageDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto
@@ -79,6 +81,7 @@ class DevicePickerPanel(
     private val onStopScan: () -> Unit = {},
     private val onToggleRecordOnConnect: (Boolean) -> Unit = {},
     private val presentationProvider: (() -> BlePresentation)? = null,
+    private val garageActionStateProvider: (String) -> MobileGarageActionStateDto = { MobileGarageActionStateDto.CONNECT },
 ) : ScrollView(context), HorizonTopInsetTarget {
     private val appContext = context
     private val ui = CutoutUi(appContext)
@@ -772,9 +775,13 @@ class DevicePickerPanel(
         val permissionNeeded = !permitted
         val bluetoothOff = permitted && !enabled
         val readiness = value.session?.connection?.readiness
-        val connecting = readiness == MobileConnectionReadinessDto.PENDING ||
-            readiness == null && value.phase != NativePhase.IDLE
-        val connected = readiness == MobileConnectionReadinessDto.VERIFIED
+        val stage = value.link?.stage
+        val connecting = stage == MobileLinkStageDto.IDENTIFIED ||
+            stage == MobileLinkStageDto.CONNECTING ||
+            stage == MobileLinkStageDto.DISCOVERING ||
+            stage == MobileLinkStageDto.SUBSCRIBING ||
+            stage == MobileLinkStageDto.RETRYING
+        val connected = stage == MobileLinkStageDto.LIVE
 
         lastSubtitleText = when {
             permissionNeeded -> "Access needed"
@@ -797,7 +804,7 @@ class DevicePickerPanel(
             bluetoothOff -> appContext.getString(R.string.picker_status_bluetooth_unavailable)
             connecting -> appContext.getString(R.string.picker_status_connecting)
             connected -> appContext.getString(R.string.picker_status_live)
-            readiness == MobileConnectionReadinessDto.FAILED -> appContext.getString(R.string.picker_status_connection_failed)
+            stage == MobileLinkStageDto.FAILED -> appContext.getString(R.string.picker_status_connection_failed)
             readiness == MobileConnectionReadinessDto.RECORD_ONLY -> appContext.getString(R.string.picker_status_record_only)
             readiness == MobileConnectionReadinessDto.CONFLICTED -> appContext.getString(R.string.picker_status_conflicted)
             value.scanning -> appContext.getString(R.string.picker_status_scanning)
@@ -1377,26 +1384,13 @@ class DevicePickerPanel(
     }
 
     private fun garageActionState(platformId: String): GarageActionState {
-        val presentation = currentPresentation()
-        val connection = presentation.session?.connection
-        val tokenId = connection?.token?.platformIdentifier
-        val readiness = connection?.readiness
-        if (tokenId.equals(platformId, ignoreCase = true)) {
-            return when {
-                readiness == MobileConnectionReadinessDto.PENDING ||
-                    (readiness == null && presentation.phase != NativePhase.IDLE) -> GarageActionState.CONNECTING
-                readiness == MobileConnectionReadinessDto.FAILED ||
-                    readiness == MobileConnectionReadinessDto.CONFLICTED ||
-                    readiness == MobileConnectionReadinessDto.RECORD_ONLY ||
-                    (presentation.problem && readiness != MobileConnectionReadinessDto.VERIFIED) -> GarageActionState.RETRY
-                else -> GarageActionState.CONNECT
-            }
+        return when (garageActionStateProvider(platformId)) {
+            MobileGarageActionStateDto.CONNECT -> GarageActionState.CONNECT
+            MobileGarageActionStateDto.CONNECTING -> GarageActionState.CONNECTING
+            MobileGarageActionStateDto.CONNECTED -> GarageActionState.CONNECTED
+            MobileGarageActionStateDto.SAVED -> GarageActionState.SAVED
+            MobileGarageActionStateDto.RETRY -> GarageActionState.RETRY
         }
-        if (tokenId == null && presentation.selectedVehicleIdentifier.equals(platformId, ignoreCase = true)) {
-            if (presentation.phase == NativePhase.CONNECTING) return GarageActionState.CONNECTING
-            if (presentation.problem) return GarageActionState.RETRY
-        }
-        return GarageActionState.CONNECT
     }
 
     private fun reorderRowsIfNeeded(order: List<String>) {

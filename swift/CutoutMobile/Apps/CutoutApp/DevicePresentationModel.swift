@@ -206,6 +206,10 @@ final class DevicePresentationModel {
         }
     }
 
+    func garageActionState(for platformIdentifier: String) -> MobileGarageActionStateDto {
+        session.garageActionState(platformIdentifier: platformIdentifier)
+    }
+
     // Callbacks invalidate observations. A delayed callback never writes an old view back.
     func refreshLink() {
         withMutation(keyPath: \.link) {}

@@ -2,7 +2,6 @@ package lol.cutout.ffitest
 
 import android.os.SystemClock
 import lol.cutout.BlePresentation
-import lol.cutout.NativePhase
 import lol.cutout.PevSession
 import lol.cutout.smoke.eucReplayGatt
 import lol.cutout.smoke.eucReplayInputs
@@ -18,7 +17,7 @@ internal fun productionReplayPresentation(): BlePresentation = CutoutSessionStat
     state.observeConnectionGatt(token, eucReplayGatt())
     var latest = BlePresentation()
     val session = PevSession(state, token, { clock }, {}) { snapshot, telemetry, settings ->
-        latest = BlePresentation(phase = NativePhase.IDENTIFYING, session = snapshot,
+        latest = BlePresentation(link = state.linkView(), session = snapshot,
             telemetry = telemetry, settings = settings)
     }
     for (input in eucReplayInputs().filter { it.kind == MobileSessionInputKindDto.NOTIFICATION }) {

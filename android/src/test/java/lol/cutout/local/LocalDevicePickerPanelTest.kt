@@ -11,7 +11,6 @@ import java.util.UUID
 import lol.cutout.BlePresentation
 import lol.cutout.CutoutUi
 import lol.cutout.DevicePickerPanel
-import lol.cutout.NativePhase
 import lol.cutout.NearbyPev
 import lol.cutout.R
 import lol.cutout.ffitest.DevicePickerPanelTest
@@ -33,6 +32,8 @@ import org.robolectric.shadows.ShadowPopupMenu
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.DiscoveryServiceUuid
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileLinkEventDto
+import uniffi.cutout_mobile_ffi.MobileLinkStageDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto
 import uniffi.cutout_mobile_ffi.MobileRideIdDto
@@ -151,6 +152,7 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
         val connectedIds = mutableListOf<String>()
+        val state = CutoutSessionStateHandle()
         try {
             val ui = CutoutUi(activity)
             val panel = DevicePickerPanel(
@@ -159,6 +161,7 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
                 onOpenSettings = {},
                 onConnect = { connectedIds += it },
                 nowWallClockMs = { 1_800_000_000_000L },
+                garageActionStateProvider = state::garageActionState,
             )
             activity.setContentView(panel)
 
@@ -228,13 +231,12 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             assertEquals(listOf(vehicleId), connectedIds)
             // A tap is only a request. A pending Rust attempt drives every row.
             assertTrue(connectButton.isEnabled)
-            CutoutSessionStateHandle().use { state ->
-                state.beginConnectionAttempt(vehicleId, 1uL)
-                panel.render(
-                    BlePresentation(phase = NativePhase.CONNECTING, session = state.linkView().session),
-                    permitted = true, enabled = true, hasScanned = true,
-                )
-            }
+            state.beginConnectionAttempt(vehicleId, 1uL)
+            state.applyLinkEvent(MobileLinkEventDto.Progress(state.connectionAttemptSnapshot(), MobileLinkStageDto.CONNECTING))
+            panel.render(
+                BlePresentation(link = state.linkView(), session = state.linkView().session),
+                permitted = true, enabled = true, hasScanned = true,
+            )
             assertEquals(activity.getString(R.string.garage_connecting), connectButton.text.toString())
             assertFalse(connectButton.isEnabled)
             layoutAtPhoneSize(activity, panel)
@@ -242,19 +244,10 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             assertEquals(ui.dp(56), connectButton.height)
             assertEquals(topBefore, connectButton.top)
 
-            val replay = productionReplayPresentation()
-            val replaySession = checkNotNull(replay.session)
+            state.applyLinkEvent(MobileLinkEventDto.Progress(state.connectionAttemptSnapshot(), MobileLinkStageDto.FAILED))
+            val failedLink = state.linkView()
             panel.render(
-                replay.copy(
-                    phase = NativePhase.IDLE,
-                    problem = true,
-                    session = replaySession.copy(
-                        connection = replaySession.connection.copy(
-                            token = replaySession.connection.token?.copy(platformIdentifier = vehicleId),
-                            readiness = MobileConnectionReadinessDto.FAILED,
-                        ),
-                    ),
-                ),
+                BlePresentation(link = failedLink, session = failedLink.session, problem = true),
                 permitted = true,
                 enabled = true,
                 hasScanned = true,
@@ -266,6 +259,7 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             assertEquals(ui.dp(56), connectButton.height)
             assertEquals(topBefore, connectButton.top)
         } finally {
+            state.close()
             controller.pause().stop().destroy()
         }
     }

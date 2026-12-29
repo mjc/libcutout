@@ -223,6 +223,7 @@ struct DevicePickerRouteView: View {
             connectionPhase: device.phase,
             pair: pair,
             connectionState: device.connectionState,
+            garageActionState: device.garageActionState(for:),
             garageVehicles: garageVehicles,
             connectGarageVehicle: connectGarageVehicle,
             startDemo: startDemo,
@@ -461,7 +462,7 @@ enum HorizonRideRouteProjection {
             footpad: nil,
             isRefloatPackage: isRefloatPackage,
             isStale: isStale,
-            connectionPhase: state?.phase ?? model.device.phase,
+            linkStage: model.device.link.stage,
             freshReadingsAt: now
         )
     }
@@ -1300,7 +1301,7 @@ struct VescRideRouteView: View {
                                     isRefloatPackage: snapshot?.application == .refloat
                                         || snapshot?.application == .float,
                                     isStale: stale,
-                                    connectionPhase: model.device.phase,
+                                    linkStage: model.device.link.stage,
                                     freshReadingsAt: now
                                 )
                             }(),
