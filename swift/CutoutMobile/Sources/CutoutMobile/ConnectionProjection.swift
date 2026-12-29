@@ -50,20 +50,25 @@ extension MobileLinkDiagnosticDto {
     }
 }
 
+extension SessionConnectionPhase {
+    func linkStage(recordOnly: Bool = false) -> MobileLinkStageDto {
+        switch self {
+        case .starting: .starting
+        case .scanning: .scanning
+        case .bluetoothPermissionDenied: .permissionDenied
+        case .bluetoothUnavailable: .unavailable
+        case .connecting: .connecting
+        case .discoveringServices: .discovering
+        case .subscribing: .subscribing
+        case .live: recordOnly ? .capturing : .live
+        case .failed: .failed
+        }
+    }
+}
+
 extension SessionConnectionPresentation {
     public var linkEvent: MobileLinkEventDto {
-        let stage: MobileLinkStageDto =
-            switch phase {
-            case .starting: .starting
-            case .scanning: .scanning
-            case .bluetoothPermissionDenied: .permissionDenied
-            case .bluetoothUnavailable: .unavailable
-            case .connecting: .connecting
-            case .discoveringServices: .discovering
-            case .subscribing: .subscribing
-            case .live: isRecordOnly ? .capturing : .live
-            case .failed: .failed
-            }
+        let stage = phase.linkStage(recordOnly: isRecordOnly)
         return .progress(connection: connection, stage: stage)
     }
 

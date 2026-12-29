@@ -161,64 +161,32 @@ public func resolveHorizonConnectionCondition(
     mobileResolveHorizonConnectionCondition(state: state)
 }
 
-/// Builds a Rust operating-state input from Swift `CutoutMobile` telemetry models.
-public func makeHorizonOperatingInput(
-    condition: MobileHorizonConnectionConditionDto,
-    vehicleKind: MobileVehicleKindDto,
-    operatingState: RideOperatingState?,
-    chargeMode: ChargeMode?,
-    speedMmPerS: UInt32?,
-    powerMilliwatts: Int64?,
-    batteryPercent: UInt8?,
-    isRefloatPackage: Bool,
-    footpadActive: Bool
-) -> MobileHorizonOperatingInputDto {
-    let ffiOperating: CutoutMobileFFI.RideOperatingState? = operatingState.map {
-        switch $0 {
-        case .unknown: .unknown
-        case .parked: .parked
-        case .standing: .standing
-        case .riding: .riding
-        case .charging: .charging
-        }
+extension TelemetrySnapshot {
+    public func horizonPowerFlowInput(
+        now: MonotonicMilliseconds, isLive: Bool = true,
+        activeCharging: Bool = false, fallbackSpeed: UInt32? = nil
+    ) -> MobileHorizonPowerFlowInputDto {
+        let presentation = powerPresentation
+        let telemetrySpeed = self.speed.map { $0.value.magnitude }
+        return MobileHorizonPowerFlowInputDto(
+            powerMilliwatts: isLive ? presentation.power?.value : nil,
+            powerSource: isLive ? presentation.horizonPowerSource : nil,
+            powerDomain: self.powerDomain,
+            powerObservedAtMs: isLive ? self.powerObservedAt?.rawValue : nil,
+            reportedPowerFallbackMilliwatts: isLive && self.powerDomain == .batteryPack
+                ? self.reportedPowerFallback?.value : nil,
+            reportedPowerFallbackObservedAtMs: isLive
+                && self.powerDomain == .batteryPack
+                ? self.reportedPowerFallbackObservedAt?.rawValue : nil,
+            batteryCurrent: isLive ? self.batteryCurrent : nil,
+            batteryCurrentObservedAtMs: isLive ? self.batteryCurrentObservedAt?.rawValue : nil,
+            voltageObservedAtMs: isLive ? self.voltageObservedAt?.rawValue : nil,
+            operatingState: activeCharging ? .charging : self.operatingState,
+            speedMmPerS: isLive ? (telemetrySpeed ?? fallbackSpeed) : nil,
+            speedObservedAtMs: isLive && telemetrySpeed != nil ? self.speedObservedAt?.rawValue : nil,
+            nowMs: now.rawValue
+        )
     }
-    let ffiCharge = chargeMode?.mobileValue
-    return MobileHorizonOperatingInputDto(
-        condition: condition,
-        vehicleKind: vehicleKind,
-        operatingState: ffiOperating,
-        chargeMode: ffiCharge,
-        speedMmPerS: speedMmPerS,
-        powerMilliwatts: powerMilliwatts,
-        batteryPercent: batteryPercent,
-        isRefloatPackage: isRefloatPackage,
-        footpadActive: footpadActive
-    )
-}
-
-/// Builds a Rust operating-state input by resolving `connectionState` via Rust.
-public func makeHorizonOperatingInput(
-    connectionState: MobileHorizonConnectionStateDto,
-    vehicleKind: MobileVehicleKindDto,
-    operatingState: RideOperatingState?,
-    chargeMode: ChargeMode?,
-    speedMmPerS: UInt32?,
-    powerMilliwatts: Int64?,
-    batteryPercent: UInt8?,
-    isRefloatPackage: Bool,
-    footpadActive: Bool
-) -> MobileHorizonOperatingInputDto {
-    makeHorizonOperatingInput(
-        condition: mobileResolveHorizonConnectionCondition(state: connectionState),
-        vehicleKind: vehicleKind,
-        operatingState: operatingState,
-        chargeMode: chargeMode,
-        speedMmPerS: speedMmPerS,
-        powerMilliwatts: powerMilliwatts,
-        batteryPercent: batteryPercent,
-        isRefloatPackage: isRefloatPackage,
-        footpadActive: footpadActive
-    )
 }
 
 extension TelemetryPowerPresentation {
@@ -297,7 +265,6 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     let topBar: TopBar
     let footer: Footer
     let hasFooter: Bool
-    @State private var restoredBannerLifecycle = RideHorizonRestoredBannerLifecycle()
 
     private var usesLargeTextReflow: Bool {
         HorizonPortraitLayout.usesLargeTextReflow(for: dynamicTypeSize)
@@ -460,26 +427,9 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 nowMs: resolvedNow.rawValue
             )
         }
-        let presentation = telemetry.powerPresentation
-        let isLive = !commonStale && rideLayout.showsPowerFlow
-        let telemetrySpeed = telemetry.speed.map { $0.value.magnitude }
-        return MobileHorizonPowerFlowInputDto(
-            powerMilliwatts: isLive ? presentation.power?.value : nil,
-            powerSource: isLive ? presentation.horizonPowerSource : nil,
-            powerDomain: telemetry.powerDomain,
-            powerObservedAtMs: isLive ? telemetry.powerObservedAt?.rawValue : nil,
-            reportedPowerFallbackMilliwatts: isLive && telemetry.powerDomain == .batteryPack
-                ? telemetry.reportedPowerFallback?.value : nil,
-            reportedPowerFallbackObservedAtMs: isLive
-                && telemetry.powerDomain == .batteryPack
-                ? telemetry.reportedPowerFallbackObservedAt?.rawValue : nil,
-            batteryCurrent: isLive ? telemetry.batteryCurrent : nil,
-            batteryCurrentObservedAtMs: isLive ? telemetry.batteryCurrentObservedAt?.rawValue : nil,
-            voltageObservedAtMs: isLive ? telemetry.voltageObservedAt?.rawValue : nil,
-            operatingState: activeCharging ? .charging : telemetry.operatingState,
-            speedMmPerS: isLive ? (telemetrySpeed ?? speedMmPerS) : nil,
-            speedObservedAtMs: isLive && telemetrySpeed != nil ? telemetry.speedObservedAt?.rawValue : nil,
-            nowMs: resolvedNow.rawValue
+        return telemetry.horizonPowerFlowInput(
+            now: resolvedNow, isLive: !commonStale && rideLayout.showsPowerFlow,
+            activeCharging: activeCharging, fallbackSpeed: speedMmPerS
         )
     }
 
@@ -570,15 +520,6 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
         .foregroundStyle(RideHorizonTheme.ink)
         .preference(key: RideHorizonAlertPreferenceKey.self, value: visualAlert)
-        .onAppear {
-            restoredBannerLifecycle.update(from: nil, to: operatingProjection)
-        }
-        .onChange(of: operatingProjection) { previous, updated in
-            restoredBannerLifecycle.update(from: previous, to: updated)
-        }
-        .onDisappear {
-            restoredBannerLifecycle.stop()
-        }
     }
 
     private var isChargePanelActive: Bool {
@@ -705,7 +646,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     maxWidth: maxWidth,
                     accessibilityIdentifier: pill.identifier
                 )
-            } else if restoredBannerLifecycle.isVisible {
+            } else if operatingProjection?.restoredUntilMs != nil {
                 RideHorizonPillBadge(
                     text: "Signal restored",
                     fill: RideHorizonTheme.badgeDarkFill,

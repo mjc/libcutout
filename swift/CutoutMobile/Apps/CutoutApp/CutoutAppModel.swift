@@ -70,8 +70,6 @@ final class CutoutAppModel {
     var rideDisplayPreferencesError: String? { displayView.saveError }
     let rideEfficiencyTracker = MobileRideEfficiencyTrackerHandle()
     let horizonOperatingTracker = MobileHorizonOperatingTrackerHandle()
-    @ObservationIgnored private var lastHorizonOperatingInput: MobileHorizonOperatingInputDto?
-    @ObservationIgnored private(set) var horizonOperatingProjection: MobileHorizonOperatingProjectionDto?
     private static let logger = Logger(subsystem: "lol.cutout.app", category: "battery-estimator")
 
     private(set) var batterySetup: MobileBatterySetupDto?
@@ -1025,15 +1023,13 @@ final class CutoutAppModel {
 
     func resetHorizonOperatingState() {
         horizonOperatingTracker.reset()
-        lastHorizonOperatingInput = nil
-        horizonOperatingProjection = nil
     }
 
     func resolveHorizonOperatingProjection(
         vehicleKind: MobileVehicleKindDto,
         telemetry: TelemetrySnapshot?,
         batteryPercent: Int?,
-        isRefloatPackage: Bool,
+        displayKind: MobileRideDisplayKindDto,
         isStale: Bool,
         linkStage: MobileLinkStageDto,
         isDemoActive: Bool = false,
@@ -1044,88 +1040,21 @@ final class CutoutAppModel {
             demoLost: isDemoActive || isDemoTelemetryLost ? isDemoTelemetryLost : nil,
             hasReadings: telemetry?.hasVisibleRideValues == true, stale: isStale
         ).condition
-        let isMetricFresh: (MonotonicMilliseconds?) -> Bool = { stamp in
-            guard let freshReadingsAt, let fallback = telemetry?.at ?? freshReadingsAt as MonotonicMilliseconds? else {
-                return true
-            }
-            return RideDisplayPolicy.telemetryIsFresh(observedAt: stamp ?? fallback, now: freshReadingsAt)
-        }
         let sampleNow = freshReadingsAt ?? telemetry?.at ?? core.now()
-        let ridge = horizonFootpadProjection(telemetry: telemetry, vehicleKind: vehicleKind, now: sampleNow)
-        let speedMmPerS =
-            isMetricFresh(telemetry?.speedObservedAt)
-            ? telemetry?.speed.map { RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: $0.value) }
-            : nil
-        let operatingPowerMw = resolvedHorizonOperatingPower(
-            telemetry: telemetry,
-            now: sampleNow
-        )
-        let input = makeHorizonOperatingInput(
+        let input = mobileRideOperatingInput(
             condition: condition,
             vehicleKind: vehicleKind,
-            operatingState: telemetry?.operatingState,
-            chargeMode: telemetry?.chargeMode,
-            speedMmPerS: speedMmPerS,
-            powerMilliwatts: operatingPowerMw,
-            batteryPercent: batteryPercent.map { UInt8(clamping: max(0, min(100, $0))) },
-            isRefloatPackage: isRefloatPackage,
-            footpadActive: ridge.leftContact || ridge.rightContact
+            displayKind: displayKind,
+            flow: telemetry?.horizonPowerFlowInput(now: sampleNow),
+            chargeMode: telemetry?.chargeMode?.mobileValue,
+            batteryPercent: batteryPercent.map { UInt8(clamping: $0) },
+            ridge: horizonFootpadProjection(telemetry: telemetry, vehicleKind: vehicleKind, now: sampleNow)
         )
-        if lastHorizonOperatingInput == input, let cached = horizonOperatingProjection {
-            return cached
-        }
-        let next = horizonOperatingTracker.update(input: input)
-        lastHorizonOperatingInput = input
-        horizonOperatingProjection = next
-        return next
-    }
-
-    /// Uses the same freshness, domain and current-sign checks as the Horizon power rail before
-    /// allowing signed watts to influence the operating-state subtitle.
-    private func resolvedHorizonOperatingPower(
-        telemetry: TelemetrySnapshot?,
-        now: MonotonicMilliseconds
-    ) -> Int64? {
-        guard let telemetry else { return nil }
-        let projection = mobileProjectHorizonPowerFlow(input: horizonPowerFlowInput(telemetry: telemetry, now: now))
-        return switch projection.state {
-        case .draw, .coasting, .regen, .charging, .idle, .stoppedZero:
-            projection.powerMilliwatts
-        case .unknownDirection, .unavailable:
-            nil
-        }
-    }
-
-    private func horizonPowerFlowInput(
-        telemetry: TelemetrySnapshot,
-        now: MonotonicMilliseconds
-    ) -> MobileHorizonPowerFlowInputDto {
-        let presentation = telemetry.powerPresentation
-        let source: MobileRiderPowerSourceDto?
-        switch presentation {
-        case .calculatedPackCurrent: source = .calculatedPackCurrent
-        case .calculated: source = .calculated
-        case .estimated: source = .estimated
-        case .reported: source = .reported
-        case .unavailable: source = nil
-        }
-        return MobileHorizonPowerFlowInputDto(
-            powerMilliwatts: presentation.power?.value,
-            powerSource: source,
-            powerDomain: telemetry.powerDomain,
-            powerObservedAtMs: telemetry.powerObservedAt?.rawValue,
-            reportedPowerFallbackMilliwatts: telemetry.reportedPowerFallback?.value,
-            reportedPowerFallbackObservedAtMs: telemetry.reportedPowerFallbackObservedAt?.rawValue,
-            batteryCurrent: telemetry.batteryCurrent,
-            batteryCurrentObservedAtMs: telemetry.batteryCurrentObservedAt?.rawValue,
-            voltageObservedAtMs: telemetry.voltageObservedAt?.rawValue,
-            operatingState: telemetry.operatingState,
-            speedMmPerS: telemetry.speed.map {
-                RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: $0.value)
-            },
-            speedObservedAtMs: telemetry.speedObservedAt?.rawValue,
-            nowMs: now.rawValue
-        )
+        return horizonOperatingTracker.observe(
+            input: input,
+            attempt: device.deviceSessionSnapshot?.connection.token,
+            nowMs: sampleNow.rawValue
+        ).projection
     }
 
     private func observeCockpitTelemetry(from displayState: RideDisplayState) {
@@ -1154,7 +1083,7 @@ final class CutoutAppModel {
         )
         let session = device.deviceSessionSnapshot
         _ = rideEfficiencyTracker.observeHorizon(
-            input: horizonPowerFlowInput(telemetry: telemetry, now: now),
+            input: telemetry.horizonPowerFlowInput(now: now),
             scope: MobileRideEfficiencyScopeDto(
                 attempt: session?.connection.token,
                 vehicleKind: currentCockpitVehicleKind,
@@ -2707,7 +2636,6 @@ final class CutoutAppModel {
         let sessionIdentity = device.deviceSessionSnapshot?.identity
         let vehicle = sessionIdentity?.rideVehicle
         let vehicleKind = vehicle?.vehicleKind ?? .unknown
-        let isRefloat = vehicle?.displayKind == .balanceVesc
         frame.setRideMode(vehicleKind: vehicleKind)
         frame.authorized = phoneAlarmAuthorization.capability.canSchedule
         frame.alarmsEnabled = phoneAlarmSettings?.enabled == true
@@ -2741,7 +2669,7 @@ final class CutoutAppModel {
                     vehicleKind: vehicleKind,
                     telemetry: telemetry,
                     batteryPercent: freshBattery,
-                    isRefloatPackage: isRefloat,
+                    displayKind: vehicle?.displayKind ?? .unknown,
                     isStale: stale,
                     linkStage: device.link.stage,
                     isDemoActive: isDemoActive,

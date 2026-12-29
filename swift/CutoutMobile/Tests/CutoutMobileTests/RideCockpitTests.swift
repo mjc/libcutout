@@ -89,79 +89,31 @@ final class RideCockpitTests: XCTestCase {
     }
 
     func testRestoredBannerSurvivesLiveSamplesAndRejectsStaleDismissal() {
-        var scheduledDelays: [Duration] = []
-        var dismissals: [@MainActor () -> Void] = []
-        var cancellationCount = 0
-        let lifecycle = RideHorizonRestoredBannerLifecycle(scheduleDismissal: { delay, dismiss in
-            scheduledDelays.append(delay)
-            dismissals.append(dismiss)
-            return { cancellationCount += 1 }
-        })
-
-        func projection(
-            _ label: MobileHorizonOperatingLabelDto,
-            text: String,
-            isMissing: Bool = false,
-            isRestoredTransition: Bool = false
-        ) -> MobileHorizonOperatingProjectionDto {
-            MobileHorizonOperatingProjectionDto(
-                label: label,
-                displayText: text,
-                isMissing: isMissing,
-                isOfflineDesaturated: isMissing,
-                isRestoredTransition: isRestoredTransition,
-                usesChargeHero: false,
-                usesChargePanel: false,
-                chargeSparkActive: false,
-                isMoving: label == .riding,
-                padGlowEngaged: false
-            )
+        let tracker = MobileHorizonOperatingTrackerHandle()
+        func read(
+            _ condition: MobileHorizonConnectionConditionDto, _ now: UInt64, speed: UInt32 = 0
+        ) -> UInt64? {
+            tracker.observe(
+                input: MobileHorizonOperatingInputDto(
+                    condition: condition, vehicleKind: .onewheel, operatingState: .riding, chargeMode: nil,
+                    speedMmPerS: speed, powerMilliwatts: nil, batteryPercent: nil,
+                    isRefloatPackage: true, footpadActive: false
+                ),
+                attempt: nil, nowMs: now
+            ).projection.restoredUntilMs
         }
-
-        let firstLoss = projection(.signalLost, text: "Signal lost", isMissing: true)
-        let firstRestoration = projection(.signalRestored, text: "Riding", isRestoredTransition: true)
-        lifecycle.update(from: nil, to: firstLoss)
-        XCTAssertFalse(lifecycle.isVisible)
-
-        lifecycle.update(from: firstLoss, to: firstRestoration)
-        XCTAssertTrue(lifecycle.isVisible)
-        XCTAssertEqual(scheduledDelays, [.seconds(2.5)])
-
-        var previous = firstRestoration
+        XCTAssertNil(read(.dataStale, 100))
+        XCTAssertEqual(read(.live, 200), 2700)
         for sample in 1...5 {
-            let updated = projection(.riding, text: "Riding sample \(sample)")
-            lifecycle.update(from: previous, to: updated)
-            previous = updated
-            XCTAssertTrue(lifecycle.isVisible)
-            XCTAssertEqual(dismissals.count, 1, "Live samples must not reset the restore timeout")
-            XCTAssertEqual(cancellationCount, 0, "Live samples must not cancel the restore timeout")
+            XCTAssertEqual(read(.live, 200 + UInt64(sample), speed: UInt32(sample)), 2700)
         }
-
-        // Firing the scheduled callback represents the original 2.5 s expiry.
-        dismissals[0]()
-        XCTAssertFalse(lifecycle.isVisible)
-
-        let secondLoss = projection(.signalLost, text: "Signal lost", isMissing: true)
-        lifecycle.update(from: previous, to: secondLoss)
-        XCTAssertFalse(lifecycle.isVisible)
-
-        let secondRestoration = projection(.signalRestored, text: "Riding", isRestoredTransition: true)
-        lifecycle.update(from: secondLoss, to: secondRestoration)
-        XCTAssertTrue(lifecycle.isVisible)
-        XCTAssertEqual(dismissals.count, 2)
-
-        // A canceled older timer can still race to completion after a newer restoration.
-        let thirdLoss = projection(.signalLost, text: "Signal lost", isMissing: true)
-        lifecycle.update(from: secondRestoration, to: thirdLoss)
-        XCTAssertEqual(cancellationCount, 1, "Signal loss must cancel the pending restore timeout")
-        let thirdRestoration = projection(.signalRestored, text: "Riding", isRestoredTransition: true)
-        lifecycle.update(from: thirdLoss, to: thirdRestoration)
-        XCTAssertTrue(lifecycle.isVisible)
-        XCTAssertEqual(dismissals.count, 3)
-        dismissals[1]()
-        XCTAssertTrue(lifecycle.isVisible, "A stale timer must not dismiss a newer restoration")
-        dismissals[2]()
-        XCTAssertFalse(lifecycle.isVisible)
+        XCTAssertNil(read(.live, 2700, speed: 5))
+        XCTAssertNil(read(.dataStale, 2800))
+        XCTAssertEqual(read(.live, 2900), 5400)
+        XCTAssertNil(read(.dataStale, 3000))
+        XCTAssertEqual(read(.live, 3100), 5600)
+        XCTAssertEqual(read(.live, 5400), 5600)
+        XCTAssertNil(read(.live, 5600))
     }
 
     func testHorizonCockpitScreenRendersPortraitLandscapeAndPreservesTripOnStale() throws {
@@ -1242,7 +1194,8 @@ final class RideCockpitTests: XCTestCase {
                 usesChargePanel: true,
                 chargeSparkActive: true,
                 isMoving: false,
-                padGlowEngaged: false
+                padGlowEngaged: false,
+                restoredUntilMs: nil
             ),
             chargePowerWattsText: "250 W"
         ) {
@@ -2288,7 +2241,8 @@ final class RideCockpitTests: XCTestCase {
             usesChargePanel: true,
             chargeSparkActive: false,
             isMoving: false,
-            padGlowEngaged: false
+            padGlowEngaged: false,
+            restoredUntilMs: nil
         )
         let staleOp = mobileProjectHorizonOperatingState(
             input: MobileHorizonOperatingInputDto(
@@ -2794,7 +2748,8 @@ final class RideCockpitTests: XCTestCase {
             usesChargePanel: true,
             chargeSparkActive: true,
             isMoving: false,
-            padGlowEngaged: false
+            padGlowEngaged: false,
+            restoredUntilMs: nil
         )
         let fullRestored = MobileHorizonOperatingProjectionDto(
             label: .batteryFull,
@@ -2806,7 +2761,8 @@ final class RideCockpitTests: XCTestCase {
             usesChargePanel: true,
             chargeSparkActive: false,
             isMoving: false,
-            padGlowEngaged: false
+            padGlowEngaged: false,
+            restoredUntilMs: nil
         )
         let riding = MobileHorizonOperatingProjectionDto(
             label: .riding,
@@ -2818,7 +2774,8 @@ final class RideCockpitTests: XCTestCase {
             usesChargePanel: false,
             chargeSparkActive: false,
             isMoving: true,
-            padGlowEngaged: true
+            padGlowEngaged: true,
+            restoredUntilMs: nil
         )
 
         let cases = [

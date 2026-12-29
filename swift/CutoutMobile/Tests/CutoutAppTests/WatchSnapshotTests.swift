@@ -541,7 +541,7 @@ final class WatchSnapshotTests: XCTestCase {
 
     func testWatchExpiryIncludesFootpadFreshnessWithOperatingProjection() {
         let operatingProjection = mobileProjectHorizonOperatingState(
-            input: makeHorizonOperatingInput(
+            input: MobileHorizonOperatingInputDto(
                 condition: .live,
                 vehicleKind: .onewheel,
                 operatingState: .riding,
@@ -806,11 +806,11 @@ final class WatchSnapshotTests: XCTestCase {
             footpadActive: Bool = false
         ) -> MobileHorizonOperatingProjectionDto {
             tracker.update(
-                input: makeHorizonOperatingInput(
+                input: MobileHorizonOperatingInputDto(
                     condition: .live,
                     vehicleKind: .onewheel,
                     operatingState: operatingState,
-                    chargeMode: chargeMode,
+                    chargeMode: chargeMode?.mobileValue,
                     speedMmPerS: speedMmPerS,
                     powerMilliwatts: 0,
                     batteryPercent: batteryPercent,

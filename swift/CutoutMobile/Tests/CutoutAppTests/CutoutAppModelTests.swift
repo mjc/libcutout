@@ -5769,10 +5769,11 @@ extension CutoutAppModelTests {
             telemetry: TelemetrySnapshot(
                 at: MonotonicMilliseconds(1_000),
                 speed: Speed(value: 0),
+                speedObservedAt: MonotonicMilliseconds(1_000),
                 operatingState: .parked
             ),
             batteryPercent: 72,
-            isRefloatPackage: true,
+            displayKind: .balanceVesc,
             isStale: false,
             linkStage: .live
         )
@@ -5785,12 +5786,13 @@ extension CutoutAppModelTests {
             telemetry: TelemetrySnapshot(
                 at: MonotonicMilliseconds(2_000),
                 speed: Speed(value: 0),
+                speedObservedAt: MonotonicMilliseconds(2_000),
                 operatingState: .riding,
                 footpad: footpadBoth,
                 footpadContactObservedAt: MonotonicMilliseconds(2_000)
             ),
             batteryPercent: 72,
-            isRefloatPackage: true,
+            displayKind: .balanceVesc,
             isStale: false,
             linkStage: .live
         )
@@ -5809,7 +5811,7 @@ extension CutoutAppModelTests {
                 footpadContactObservedAt: MonotonicMilliseconds(2_000)
             ),
             batteryPercent: 72,
-            isRefloatPackage: true,
+            displayKind: .balanceVesc,
             isStale: false,
             linkStage: .live,
             freshReadingsAt: MonotonicMilliseconds(9_000)
@@ -5821,10 +5823,11 @@ extension CutoutAppModelTests {
             telemetry: TelemetrySnapshot(
                 at: MonotonicMilliseconds(3_000),
                 speed: Speed(value: 0),
+                speedObservedAt: MonotonicMilliseconds(3_000),
                 operatingState: .parked
             ),
             batteryPercent: 72,
-            isRefloatPackage: true,
+            displayKind: .balanceVesc,
             isStale: false,
             linkStage: .live
         )
@@ -5837,11 +5840,12 @@ extension CutoutAppModelTests {
             telemetry: TelemetrySnapshot(
                 at: MonotonicMilliseconds(4_000),
                 speed: Speed(value: 0),
+                speedObservedAt: MonotonicMilliseconds(4_000),
                 operatingState: .unknown,
                 chargeMode: .charging
             ),
             batteryPercent: 84,
-            isRefloatPackage: true,
+            displayKind: .balanceVesc,
             isStale: false,
             linkStage: .live
         )
@@ -5855,11 +5859,12 @@ extension CutoutAppModelTests {
             telemetry: TelemetrySnapshot(
                 at: MonotonicMilliseconds(5_000),
                 speed: Speed(value: 0),
+                speedObservedAt: MonotonicMilliseconds(5_000),
                 operatingState: .unknown,
                 chargeMode: .charging
             ),
             batteryPercent: 100,
-            isRefloatPackage: true,
+            displayKind: .balanceVesc,
             isStale: false,
             linkStage: .live
         )
@@ -5872,11 +5877,12 @@ extension CutoutAppModelTests {
             telemetry: TelemetrySnapshot(
                 at: MonotonicMilliseconds(6_000),
                 speed: Speed(value: 0),
+                speedObservedAt: MonotonicMilliseconds(6_000),
                 operatingState: .unknown,
                 chargeMode: .notCharging
             ),
             batteryPercent: 92,
-            isRefloatPackage: true,
+            displayKind: .balanceVesc,
             isStale: false,
             linkStage: .live
         )
@@ -5889,11 +5895,12 @@ extension CutoutAppModelTests {
             telemetry: TelemetrySnapshot(
                 at: MonotonicMilliseconds(7_000),
                 speed: Speed(value: 4_500),
+                speedObservedAt: MonotonicMilliseconds(7_000),
                 operatingState: .riding,
                 power: Power(value: 350_000)
             ),
             batteryPercent: 91,
-            isRefloatPackage: true,
+            displayKind: .balanceVesc,
             isStale: true,
             linkStage: .live
         )
@@ -5905,11 +5912,12 @@ extension CutoutAppModelTests {
             telemetry: TelemetrySnapshot(
                 at: MonotonicMilliseconds(8_000),
                 speed: Speed(value: 4_500),
+                speedObservedAt: MonotonicMilliseconds(8_000),
                 operatingState: .riding,
                 power: Power(value: 350_000)
             ),
             batteryPercent: 91,
-            isRefloatPackage: true,
+            displayKind: .balanceVesc,
             isStale: false,
             linkStage: .live
         )
@@ -5922,10 +5930,11 @@ extension CutoutAppModelTests {
             telemetry: TelemetrySnapshot(
                 at: MonotonicMilliseconds(9_000),
                 speed: Speed(value: 0),
+                speedObservedAt: MonotonicMilliseconds(9_000),
                 operatingState: .parked
             ),
             batteryPercent: 91,
-            isRefloatPackage: true,
+            displayKind: .balanceVesc,
             isStale: false,
             linkStage: .live
         )
@@ -5946,7 +5955,7 @@ extension CutoutAppModelTests {
                 operatingState: .riding
             ),
             batteryPercent: 72,
-            isRefloatPackage: false,
+            displayKind: .standardVesc,
             isStale: false,
             linkStage: .live
         )
@@ -6043,7 +6052,7 @@ extension CutoutAppModelTests {
             model: model,
             state: state,
             vehicleKind: .onewheel,
-            isRefloatPackage: true,
+            displayKind: .balanceVesc,
             isStale: false,
             now: now
         )
@@ -6161,7 +6170,7 @@ extension CutoutAppModelTests {
                 powerObservedAt: drawAt
             ),
             batteryPercent: 72,
-            isRefloatPackage: false,
+            displayKind: .standardVesc,
             isStale: false,
             linkStage: .live,
             freshReadingsAt: drawAt
@@ -6184,7 +6193,7 @@ extension CutoutAppModelTests {
                 powerObservedAt: regenAt
             ),
             batteryPercent: 72,
-            isRefloatPackage: false,
+            displayKind: .standardVesc,
             isStale: false,
             linkStage: .live,
             freshReadingsAt: regenAt

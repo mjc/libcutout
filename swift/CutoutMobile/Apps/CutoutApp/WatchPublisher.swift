@@ -140,9 +140,7 @@ extension WatchSnapshot {
         if wristFrame.currentFresh {
             current = t.batteryCurrent?.displayText
         }
-        var freshPowerMilliwatts: Int64?
         func publishPower(_ raw: Power) {
-            freshPowerMilliwatts = raw.value
             watts = Double(raw.value) / 1000
             power = RideUnits.powerText(milliwatts: raw.value, fractionDigits: 2) + " " + RideUnits.powerUnit
         }
@@ -162,18 +160,15 @@ extension WatchSnapshot {
         if let operatingProjection {
             projection = operatingProjection
         } else {
-            let speedMmPerS = freshSpeedRaw.map { RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: $0.value) }
             projection = mobileProjectHorizonOperatingState(
-                input: makeHorizonOperatingInput(
+                input: mobileRideOperatingInput(
                     condition: .live,
                     vehicleKind: vehicleKind,
-                    operatingState: t.operatingState,
-                    chargeMode: t.chargeMode,
-                    speedMmPerS: speedMmPerS,
-                    powerMilliwatts: freshPowerMilliwatts,
-                    batteryPercent: battery.map { UInt8(clamping: max(0, min(100, $0))) },
-                    isRefloatPackage: displayKind == .balanceVesc,
-                    footpadActive: ridge.leftContact || ridge.rightContact
+                    displayKind: displayKind,
+                    flow: t.horizonPowerFlowInput(now: now),
+                    chargeMode: t.chargeMode?.mobileValue,
+                    batteryPercent: wristFrame.battery?.percent,
+                    ridge: ridge
                 )
             )
         }

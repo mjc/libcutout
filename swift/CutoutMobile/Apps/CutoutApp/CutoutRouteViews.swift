@@ -352,7 +352,7 @@ struct EucRideRouteView: View {
                         model: model,
                         state: currentState,
                         vehicleKind: rideLayoutProjection.resolvedVehicleKind,
-                        isRefloatPackage: vehicle?.displayKind == .balanceVesc,
+                        displayKind: vehicle?.displayKind ?? .unknown,
                         isStale: !telemetryFresh,
                         now: now
                     ),
@@ -447,7 +447,7 @@ enum HorizonRideRouteProjection {
         model: CutoutAppModel,
         state: EucRideScreenState?,
         vehicleKind: MobileVehicleKindDto,
-        isRefloatPackage: Bool,
+        displayKind: MobileRideDisplayKindDto,
         isStale: Bool,
         now: MonotonicMilliseconds
     ) -> MobileHorizonOperatingProjectionDto {
@@ -460,7 +460,7 @@ enum HorizonRideRouteProjection {
             vehicleKind: vehicleKind,
             telemetry: telemetry,
             batteryPercent: batteryPercent,
-            isRefloatPackage: isRefloatPackage,
+            displayKind: displayKind,
             isStale: isStale,
             linkStage: model.device.link.stage,
             freshReadingsAt: now
@@ -1295,7 +1295,7 @@ struct VescRideRouteView: View {
                                     vehicleKind: resolvedVehicleKind,
                                     telemetry: telemetry,
                                     batteryPercent: battery,
-                                    isRefloatPackage: vehicle?.displayKind == .balanceVesc,
+                                    displayKind: vehicle?.displayKind ?? .unknown,
                                     isStale: stale,
                                     linkStage: model.device.link.stage,
                                     freshReadingsAt: now

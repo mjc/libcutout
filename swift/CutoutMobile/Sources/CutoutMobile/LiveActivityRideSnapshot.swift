@@ -555,7 +555,7 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
             input: MobileLiveActivityInputDto(
                 identitySource: identity.source.mobileDto,
                 displayKind: deviceIdentity?.rideVehicle.displayKind,
-                linkStage: rideState.phase.mobileLiveActivityLinkStage,
+                linkStage: rideState.phase.linkStage(),
                 hasVisibleTelemetry: rideState.telemetryAvailability == .populated,
                 updatedAtMs: (rideState.telemetry?.at ?? rideState.displayState.lastUpdate)?.rawValue,
                 nowMs: now?.rawValue,
@@ -843,22 +843,6 @@ extension LiveActivityRideValue {
     }
 }
 
-extension SessionConnectionPhase {
-    fileprivate var mobileLiveActivityLinkStage: MobileLinkStageDto {
-        switch self {
-        case .starting: .starting
-        case .scanning: .scanning
-        case .bluetoothPermissionDenied: .permissionDenied
-        case .bluetoothUnavailable: .unavailable
-        case .connecting: .connecting
-        case .discoveringServices: .discovering
-        case .subscribing: .subscribing
-        case .live: .live
-        case .failed: .failed
-        }
-    }
-}
-
 extension EucRideMetricApplicability {
     fileprivate var mobileLiveActivityDto: MobileLiveActivityMetricApplicabilityDto {
         switch self {
@@ -892,7 +876,7 @@ extension LiveActivityRideSnapshot {
     ) -> LiveActivityRideConnectionState {
         LiveActivityRideConnectionState(
             mobileLiveActivityConnectionState(
-                stage: rideState.phase.mobileLiveActivityLinkStage,
+                stage: rideState.phase.linkStage(),
                 hasVisibleTelemetry: rideState.telemetryAvailability == .populated,
                 updatedAtMs: (rideState.telemetry?.at ?? rideState.displayState.lastUpdate)?.rawValue,
                 nowMs: now?.rawValue,
