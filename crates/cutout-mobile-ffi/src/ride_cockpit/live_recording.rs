@@ -20,6 +20,29 @@ pub struct MobileLiveRideSnapshotPolicyDto {
     pub route_progress_changed: bool,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileLiveRideCursorDto {
+    pub ride_id: String,
+    pub revision: u64,
+    pub point_count: u64,
+    pub state: MobileRideLifecycleStateDto,
+}
+
+/// A paused ride needs telemetry health updates only while its map is visible.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_live_ride_refresh_enabled(
+    state: Option<MobileRideLifecycleStateDto>,
+    scene_active: bool,
+    map_visible: bool,
+) -> bool {
+    scene_active
+        && state.is_some_and(|state| {
+            super::mobile_ride_is_open(state)
+                && (state != MobileRideLifecycleStateDto::Paused || map_visible)
+        })
+}
+
 /// Decide whether a live snapshot may replace the current one and whether route progress changed.
 ///
 /// Equal revisions are accepted only for the same ride. A larger revision may identify a
@@ -28,55 +51,34 @@ pub struct MobileLiveRideSnapshotPolicyDto {
 #[uniffi::export]
 #[must_use]
 pub fn mobile_live_ride_snapshot_policy(
-    current_ride_id: Option<String>,
-    current_revision: Option<u64>,
-    current_point_count: Option<u64>,
-    current_state: Option<MobileRideLifecycleStateDto>,
-    next_ride_id: String,
-    next_revision: u64,
-    next_point_count: u64,
-    next_state: MobileRideLifecycleStateDto,
+    current: Option<MobileLiveRideCursorDto>,
+    next: MobileLiveRideCursorDto,
     update: MobileLiveRideSnapshotUpdateDto,
     scene_active: bool,
     map_visible: bool,
 ) -> MobileLiveRideSnapshotPolicyDto {
-    let revision_is_current = match current_revision {
-        None => true,
-        Some(revision) if next_revision < revision => false,
-        Some(revision) if next_revision == revision => {
-            current_ride_id.as_deref() == Some(next_ride_id.as_str())
-        }
-        Some(_) => true,
-    };
-
-    let duration_refresh_is_current = match update {
-        MobileLiveRideSnapshotUpdateDto::Snapshot => true,
-        MobileLiveRideSnapshotUpdateDto::DurationRefresh => {
-            let next_duration_state = next_state == MobileRideLifecycleStateDto::Active
-                || (next_state == MobileRideLifecycleStateDto::Paused && map_visible);
-            let current_pause_allows_refresh =
-                current_state != Some(MobileRideLifecycleStateDto::Paused) || map_visible;
-            // A duration read may observe a pause that happened while it was in flight, but it
-            // must not revive a ride that was already paused when the read was requested.
-            let paused_ride_is_not_resumed = !(current_state
-                == Some(MobileRideLifecycleStateDto::Paused)
-                && next_state == MobileRideLifecycleStateDto::Active);
-            let refresh_preserves_ride = current_ride_id
-                .as_deref()
-                .map_or(true, |ride_id| ride_id == next_ride_id);
-
-            scene_active
-                && current_pause_allows_refresh
-                && next_duration_state
-                && paused_ride_is_not_resumed
-                && refresh_preserves_ride
-        }
-    };
-
+    let same_ride = current.as_ref().is_some_and(|c| c.ride_id == next.ride_id);
+    let revision_is_current = current
+        .as_ref()
+        .is_none_or(|c| next.revision > c.revision || (same_ride && next.revision == c.revision));
+    let accepted = revision_is_current
+        && match update {
+            MobileLiveRideSnapshotUpdateDto::Snapshot => true,
+            MobileLiveRideSnapshotUpdateDto::DurationRefresh => {
+                // The timer may observe a pause, but only a recording event can
+                // resume, replace or start a ride.
+                let state = current.as_ref().map(|c| c.state);
+                same_ride
+                    && mobile_live_ride_refresh_enabled(state, scene_active, map_visible)
+                    && mobile_live_ride_refresh_enabled(Some(next.state), scene_active, map_visible)
+                    && (state != Some(MobileRideLifecycleStateDto::Paused)
+                        || next.state == MobileRideLifecycleStateDto::Paused)
+            }
+        };
     MobileLiveRideSnapshotPolicyDto {
-        accepted: revision_is_current && duration_refresh_is_current,
-        route_progress_changed: current_ride_id.as_deref() != Some(next_ride_id.as_str())
-            || current_point_count != Some(next_point_count),
+        accepted,
+        route_progress_changed: !same_ride
+            || current.is_some_and(|c| c.point_count != next.point_count),
     }
 }
 
@@ -94,15 +96,18 @@ mod tests {
         scene_active: bool,
         map_visible: bool,
     ) -> MobileLiveRideSnapshotPolicyDto {
+        let cursor =
+            |(id, revision, point_count, state): (&str, u64, u64, MobileRideLifecycleStateDto)| {
+                MobileLiveRideCursorDto {
+                    ride_id: id.to_owned(),
+                    revision,
+                    point_count,
+                    state,
+                }
+            };
         mobile_live_ride_snapshot_policy(
-            current.map(|(ride_id, _, _, _)| ride_id.to_owned()),
-            current.map(|(_, revision, _, _)| revision),
-            current.map(|(_, _, point_count, _)| point_count),
-            current.map(|(_, _, _, state)| state),
-            next.0.to_owned(),
-            next.1,
-            next.2,
-            next.3,
+            current.map(cursor),
+            cursor(next),
             update,
             scene_active,
             map_visible,
@@ -268,5 +273,22 @@ mod tests {
             )
             .accepted
         );
+    }
+
+    #[test]
+    fn timer_cannot_start_or_revive_a_ride() {
+        use MobileRideLifecycleStateDto::{Active, Stopped};
+        for current in [None, Some(("ride-a", 9, 4, Stopped))] {
+            assert!(
+                !decide(
+                    current,
+                    ("ride-a", 10, 4, Active),
+                    DurationRefresh,
+                    true,
+                    true
+                )
+                .accepted
+            );
+        }
     }
 }

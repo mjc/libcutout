@@ -247,8 +247,9 @@ final class LiveRideModel {
 
     func setMapVisible(_ visible: Bool) {
         guard isMapVisible != visible else { return }
+        let wasRefreshing = allowsSnapshotRefresh
         isMapVisible = visible
-        if snapshot?.state == .paused {
+        if allowsSnapshotRefresh != wasRefreshing {
             if visible { refreshDuration() } else { pendingDurationRead = nil }
             updateDurationTicker()
         }
@@ -312,7 +313,7 @@ final class LiveRideModel {
     }
 
     private var allowsSnapshotRefresh: Bool {
-        isSceneActive && (snapshot?.state != .paused || isMapVisible)
+        mobileLiveRideRefreshEnabled(state: snapshot?.state, sceneActive: isSceneActive, mapVisible: isMapVisible)
     }
 
     private func takePendingDurationRead() -> (atMs: UInt64, generation: UInt64)? {
@@ -334,7 +335,7 @@ final class LiveRideModel {
     }
 
     private func updateDurationTicker() {
-        guard allowsSnapshotRefresh, snapshot?.state == .active || snapshot?.state == .paused else {
+        guard allowsSnapshotRefresh else {
             durationTask?.cancel()
             durationTask = nil
             return
@@ -352,15 +353,12 @@ final class LiveRideModel {
         _ next: MobileRideMapSnapshotDto,
         update: MobileLiveRideSnapshotUpdateDto
     ) -> MobileLiveRideSnapshotPolicyDto {
-        mobileLiveRideSnapshotPolicy(
-            currentRideId: snapshot?.rideID,
-            currentRevision: snapshot?.revision,
-            currentPointCount: snapshot?.summary.pointCount,
-            currentState: snapshot?.state,
-            nextRideId: next.rideID,
-            nextRevision: next.revision,
-            nextPointCount: next.summary.pointCount,
-            nextState: next.state,
+        func cursor(_ ride: MobileRideMapSnapshotDto) -> MobileLiveRideCursorDto {
+            .init(rideId: ride.rideID, revision: ride.revision, pointCount: ride.summary.pointCount, state: ride.state)
+        }
+        return mobileLiveRideSnapshotPolicy(
+            current: snapshot.map(cursor),
+            next: cursor(next),
             update: update,
             sceneActive: isSceneActive,
             mapVisible: isMapVisible

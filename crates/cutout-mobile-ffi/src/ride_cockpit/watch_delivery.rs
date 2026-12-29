@@ -30,7 +30,8 @@ pub struct MobileWatchDeliveryDecision {
 }
 
 #[derive(Debug, Default)]
-struct WatchDeliveryState {
+pub(super) struct WatchDeliveryState {
+    pub(super) complications: super::watch_complications::WatchComplications,
     last_context_state: Option<MobileWatchTransitionStateDto>,
     last_context_at_ms: Option<u64>,
     last_message_at_ms: Option<u64>,
@@ -56,7 +57,7 @@ pub struct MobileWatchDeliveryHandle {
 }
 
 impl MobileWatchDeliveryHandle {
-    fn lock(&self) -> std::sync::MutexGuard<'_, WatchDeliveryState> {
+    pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, WatchDeliveryState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
