@@ -489,11 +489,8 @@ public final class CutoutSessionCore: NSObject {
     public var electricUnicycleModel: ElectricUnicycleModel? {
         let view = rustSessionState.linkView()
         if case .connecting(let model) = SessionConnectionPhase.fromLink(view) { return model }
-        switch view.label?.family {
-        case .veteranLeaperkimNosfet: .aero
-        case .begodeGotway: .falcon
-        case .vesc, .backfire, .catalog, nil: nil
-        }
+        let family = view.session.identity?.protocol ?? view.label?.family
+        return family.map(DeviceDetectionProtocolFamily.init)?.electricUnicycleModel
     }
     public var settings: DeviceSettings {
         rustSessionState.settings()
