@@ -58,7 +58,7 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
                 displayName = "Commuter board",
                 nickname = "Daily",
                 vehicleKind = MobileVehicleKindDto.ESKATE,
-                lastConnectedAtMs = null,
+                lastConnectedAtMs = 1UL,
                 lastBatteryPercent = null,
                 lastVoltageMv = null,
                 lastOdometerMm = null,
