@@ -455,8 +455,9 @@ public final class CutoutSessionCore: NSObject {
     }
     private let presentationActive = Mutex(true)
     private let logicalRideSnapshot = Mutex<MobileRideMapSnapshotDto?>(nil)
-    public private(set) var phase = SessionConnectionPhase.starting
-    private var publishedPhaseGeneration: UInt64?
+    public var phase: SessionConnectionPhase {
+        SessionConnectionPhase.fromLink(rustSessionState.linkView())
+    }
     public var records: [String] { diagnosticLog.values }
     public var droppedRecordCount: Int { diagnosticLog.droppedCount }
     public private(set) var hasObservedSpeedSnapshot = false
@@ -486,7 +487,13 @@ public final class CutoutSessionCore: NSObject {
         onBleQueue { isRecordOnly }
     }
     public var electricUnicycleModel: ElectricUnicycleModel? {
-        onBleQueue { selectedModel }
+        let view = rustSessionState.linkView()
+        if case .connecting(let model) = SessionConnectionPhase.fromLink(view) { return model }
+        switch view.label?.family {
+        case .veteranLeaperkimNosfet: .aero
+        case .begodeGotway: .falcon
+        case .vesc, .backfire, .catalog, nil: nil
+        }
     }
     public var settings: DeviceSettings {
         rustSessionState.settings()
@@ -537,7 +544,6 @@ public final class CutoutSessionCore: NSObject {
     private var advertisement: CoreBluetoothAdvertisement?
     private var discoveredPeripherals: [CoreBluetoothPeripheralIdentifier: CBPeripheral] = [:]
     private var liveOwner: DeviceSessionTransport?
-    private var selectedModel: ElectricUnicycleModel?
     private var chargeEstimateProfile: ChargeEstimateProfile?
     private var vescBoardProfile: VescBoardProfile?
     private var isRecordOnly: Bool { rustSessionState.isRecordOnlyConnection() }
@@ -572,10 +578,6 @@ public final class CutoutSessionCore: NSObject {
     )
     private var pendingServiceDiscoveries = Set<CBUUID>()
     private var connectionGattInventory: [MobileGattFingerprintDto] = []
-    private var suppressReconnect = false
-    private var pendingReconnectToken: UInt64?
-    private var pendingSavedConnect: (platformIdentifier: String, displayName: String?, generation: UInt64)?
-    private var pendingSavedConnectGeneration: UInt64 = 0
     private var pendingSavedConnectTimeoutWorkItem: DispatchWorkItem?
     private let savedVehicleConnectTimeoutMilliseconds: UInt64
     private var admittedRetryTokenForPreparation: ConnectionAttemptToken?
@@ -1027,8 +1029,7 @@ public final class CutoutSessionCore: NSObject {
             }
 
             queuePendingSavedConnectOnBleQueue(
-                platformIdentifier: trimmedIdentifier,
-                displayName: displayName
+                platformIdentifier: trimmedIdentifier
             )
             return true
         }
@@ -1074,18 +1075,15 @@ public final class CutoutSessionCore: NSObject {
     }
 
     private func queuePendingSavedConnectOnBleQueue(
-        platformIdentifier: String,
-        displayName: String?
+        platformIdentifier: String
     ) {
         assertOnBleQueue()
-        cancelPendingSavedConnect()
-        pendingSavedConnectGeneration &+= 1
-        let generation = pendingSavedConnectGeneration
-        pendingSavedConnect = (
-            platformIdentifier: platformIdentifier,
-            displayName: displayName,
-            generation: generation
-        )
+        _ = cancelPendingSavedConnect()
+        let view = rustSessionState.observeLink(
+            event: .queueSaved(identifier: platformIdentifier), label: nil, diagnostic: nil)
+        guard view.accepted, view.pendingSavedIdentifier == platformIdentifier else { return }
+        pendingSavedConnectTimeoutWorkItem?.cancel()
+        let revision = view.selectionRevision
         cancelPendingReconnect()
         if let central, central.state == .poweredOn {
             if !central.isScanning {
@@ -1104,12 +1102,15 @@ public final class CutoutSessionCore: NSObject {
             setPhase(.scanning)
         }
         let timeout = DispatchWorkItem { [weak self] in
-            guard let self,
-                let pending = self.pendingSavedConnect,
-                pending.generation == generation,
-                pending.platformIdentifier == platformIdentifier
+            guard let self else { return }
+            let current = self.rustSessionState.linkView()
+            guard current.pendingSavedIdentifier == platformIdentifier,
+                current.selectionRevision == revision
             else { return }
-            self.cancelPendingSavedConnect()
+            let cancelled = self.rustSessionState.observeLink(
+                event: .cancelSaved(revision: revision), label: nil, diagnostic: nil)
+            guard cancelled.accepted, cancelled.pendingSavedIdentifier == nil else { return }
+            self.pendingSavedConnectTimeoutWorkItem = nil
             self.setPhase(.failed(.connectFailed("Device is no longer available")))
         }
         pendingSavedConnectTimeoutWorkItem = timeout
@@ -1124,27 +1125,39 @@ public final class CutoutSessionCore: NSObject {
         snapshot: DiscoverySnapshot
     ) {
         assertOnBleQueue()
-        guard let pending = pendingSavedConnect,
-            pending.platformIdentifier == advertisement.peripheralIdentifier.rawValue,
+        let view = rustSessionState.linkView()
+        guard let platformIdentifier = view.pendingSavedIdentifier,
+            platformIdentifier == advertisement.peripheralIdentifier.rawValue,
             let peripheral = discoveredPeripherals[advertisement.peripheralIdentifier]
         else { return }
-        cancelPendingSavedConnect()
-        let selected = rustSessionState.selectDiscoveredPlatform(platformIdentifier: pending.platformIdentifier)
+        guard cancelPendingSavedConnect(expectedRevision: view.selectionRevision) else { return }
+        let selected = rustSessionState.selectDiscoveredPlatform(platformIdentifier: platformIdentifier)
         let resolvedAdvertisement =
-            selected.advertisement(platformIdentifier: pending.platformIdentifier)
-            ?? snapshot.advertisement(platformIdentifier: pending.platformIdentifier)
+            selected.advertisement(platformIdentifier: platformIdentifier)
+            ?? snapshot.advertisement(platformIdentifier: platformIdentifier)
             ?? advertisement
         if !connectForProtocolDetection(to: peripheral, using: resolvedAdvertisement) {
             setPhase(.failed(.connectFailed("Device is no longer available")))
         }
     }
 
-    private func cancelPendingSavedConnect() {
+    @discardableResult
+    private func cancelPendingSavedConnect(expectedRevision: UInt64? = nil) -> Bool {
         assertOnBleQueue()
+        let current = rustSessionState.linkView()
+        guard let revision = expectedRevision ?? current.pendingSavedIdentifier.map({ _ in current.selectionRevision })
+        else {
+            pendingSavedConnectTimeoutWorkItem?.cancel()
+            pendingSavedConnectTimeoutWorkItem = nil
+            return true
+        }
+        guard current.pendingSavedIdentifier != nil, current.selectionRevision == revision else { return false }
+        let view = rustSessionState.observeLink(
+            event: .cancelSaved(revision: revision), label: nil, diagnostic: nil)
+        guard view.accepted, view.pendingSavedIdentifier == nil else { return false }
         pendingSavedConnectTimeoutWorkItem?.cancel()
         pendingSavedConnectTimeoutWorkItem = nil
-        pendingSavedConnect = nil
-        pendingSavedConnectGeneration &+= 1
+        return true
     }
 
     @discardableResult
@@ -1486,9 +1499,10 @@ public final class CutoutSessionCore: NSObject {
             self.scanState = DevicePickerScanState(
                 status: .scanning, discoverySnapshot: self.rustSessionState.discoverySnapshot())
             self.publishScanState()
+            let link = self.rustSessionState.linkView()
             if self.connectionSnapshot.token == nil,
-                self.pendingReconnectToken == nil,
-                self.pendingSavedConnect == nil,
+                link.retry == nil,
+                link.pendingSavedIdentifier == nil,
                 self.phase != .scanning
             {
                 self.setPhase(.scanning)
@@ -1848,8 +1862,7 @@ public final class CutoutSessionCore: NSObject {
                 return pair(testScript: testScript, platformIdentifier: platformIdentifier)
             }
             queuePendingSavedConnectOnBleQueue(
-                platformIdentifier: platformIdentifier,
-                displayName: displayName
+                platformIdentifier: platformIdentifier
             )
             return true
         }
@@ -1880,15 +1893,14 @@ public final class CutoutSessionCore: NSObject {
                 .rejectedNoise, .manualEntry, .unsupported:
                 return false
             }
-            let selectedModel = model ?? candidateModel
-            if route == .electricUnicycle, selectedModel == nil, detectedProtocol != .catalog {
+            let resolvedModel = model ?? candidateModel
+            if route == .electricUnicycle, resolvedModel == nil, detectedProtocol != .catalog {
                 return false
             }
 
             guard rustSessionState.captureLifecycleSnapshot().canPair else { return false }
             finishCaptureAfterLinkDown()
 
-            self.selectedModel = selectedModel
             testScriptWorkItem?.cancel()
             testScriptUpdateWorkItem?.cancel()
             liveOwner?.invalidate()
@@ -2187,7 +2199,6 @@ public final class CutoutSessionCore: NSObject {
             testScriptUpdateWorkItem?.cancel()
             testScriptUpdateWorkItem = nil
         #endif
-        suppressReconnect = true
         cancelPendingReconnect()
         cancelPendingSavedConnect()
         #if DEBUG
@@ -2201,7 +2212,6 @@ public final class CutoutSessionCore: NSObject {
         #else
             finishCaptureAfterLinkDown()
         #endif
-        selectedModel = nil
         chargeEstimateProfile = nil
         vescBoardProfile = nil
         liveOwner = nil
@@ -2259,8 +2269,8 @@ public final class CutoutSessionCore: NSObject {
         record("link_operations=\(step.operations.map(String.init(describing:)).joined(separator: ","))")
         let linkUpCaptureOutcome = recordCaptureLinkUp()
         let receivedAt = clock.now()
-        var captureOutcomes = applyAcceptedSessionStep(step, receivedAt: receivedAt, displayUpdateKind: .linkUp)
         setPhase(.subscribing)
+        var captureOutcomes = applyAcceptedSessionStep(step, receivedAt: receivedAt, displayUpdateKind: .linkUp)
         captureOutcomes.append(linkUpCaptureOutcome)
         applyCaptureWriteOutcomes(captureOutcomes)
     }
@@ -2270,12 +2280,9 @@ public final class CutoutSessionCore: NSObject {
         receivedAt: MonotonicMilliseconds,
         captureOutcome: MobileCaptureWriteOutcomeDto? = nil
     ) {
-        if case .failed = phase {
-            return
-        }
+        setPhase(.live)
         cancelPendingReconnect()
         var captureOutcomes = applyAcceptedSessionStep(step, receivedAt: receivedAt, displayUpdateKind: .notification)
-        setPhase(.live)
         if let captureOutcome {
             captureOutcomes.append(captureOutcome)
         }
@@ -2416,6 +2423,13 @@ public final class CutoutSessionCore: NSObject {
     }
 
     private func setPhase(_ phase: SessionConnectionPhase) {
+        let previousPhase = self.phase
+        let previousConnection = connectionSnapshot
+        let requested = SessionConnectionPresentation(
+            phase: phase, isRecordOnly: isRecordOnly, connection: connectionSnapshot)
+        let view = rustSessionState.observeLink(
+            event: requested.linkEvent, label: nil, diagnostic: phase.linkDiagnostic)
+        applyLinkTransportEffect(view)
         if case .failed = phase, let token = connectionSnapshot.token {
             liveOwner?.invalidate()
             let wasPending = connectionSnapshot.readiness == .pending
@@ -2423,16 +2437,23 @@ public final class CutoutSessionCore: NSObject {
             publishConnectionSnapshot()
             if wasPending {
                 recordUnresolvedProtocolDetection(.unsupported, on: peripheral?.state == .connected ? peripheral : nil)
-                return
             }
         }
+        publishObservedPhase(view, previousPhase: previousPhase, previousConnection: previousConnection)
+    }
+
+    private func publishObservedPhase(
+        _ view: MobileLinkViewDto,
+        previousPhase: SessionConnectionPhase,
+        previousConnection: ConnectionSnapshot
+    ) {
+        guard view.accepted else { return }
+        let projectedPhase = SessionConnectionPhase.fromLink(view)
         let connection = connectionSnapshot
         let generation = connection.generation
-        guard self.phase != phase || publishedPhaseGeneration != generation else { return }
-        self.phase = phase
-        publishedPhaseGeneration = generation
+        guard previousPhase != projectedPhase || previousConnection != connection else { return }
         let presentation = SessionConnectionPresentation(
-            phase: phase, isRecordOnly: isRecordOnly, connection: connection)
+            phase: projectedPhase, isRecordOnly: isRecordOnly, connection: connection)
         let value = settings
         let originatedOnMain = Thread.isMainThread
         settingsPublisher.beginRequiredWork(value)
@@ -2443,6 +2464,11 @@ public final class CutoutSessionCore: NSObject {
             guard self.connectionSnapshot.generation == generation else { return }
             self.onPhaseChange?(presentation)
         }
+    }
+
+    private func applyLinkTransportEffect(_ view: MobileLinkViewDto) {
+        guard view.accepted, view.disconnectUnidentified, let peripheral else { return }
+        central?.cancelPeripheralConnection(peripheral)
     }
 
     func acceptsConnectionCallback(_ peripheral: CBPeripheral, token: ConnectionAttemptToken) -> Bool {
@@ -2567,10 +2593,8 @@ public final class CutoutSessionCore: NSObject {
         cancelPendingReconnect()
         rustSessionState.setDeviceConnectionIntent(intent: .recordOnly)
         prepareConnectionAttempt(to: peripheral)
-        suppressReconnect = false
         self.peripheral = peripheral
         self.advertisement = advertisement
-        selectedModel = nil
         liveOwner = nil
         deviceDetectionSession.reset()
         _ = deviceDetectionSession.observeAdvertisement(name: advertisement.localName.map { Data($0.utf8) })
@@ -2610,11 +2634,9 @@ public final class CutoutSessionCore: NSObject {
         cancelPendingReconnect()
         rustSessionState.setDeviceConnectionIntent(intent: intent)
         prepareConnectionAttempt(to: peripheral)
-        suppressReconnect = false
         clearProtocolDetectionExpiry()
         self.peripheral = peripheral
         self.advertisement = advertisement
-        selectedModel = nil
         liveOwner = nil
         deviceDetectionSession.reset()
         _ = deviceDetectionSession.observeAdvertisement(name: advertisement.localName.map { Data($0.utf8) })
@@ -2764,11 +2786,6 @@ public final class CutoutSessionCore: NSObject {
         clearPendingWithoutResponseWrites()
         pendingServiceDiscoveries.removeAll()
 
-        guard !suppressReconnect else {
-            suppressReconnect = false
-            return
-        }
-
         guard !wasRecordOnlyConnection else {
             _ = rustSessionState.disconnectConnectionAttempt()
             connectionAttempt = nil
@@ -2799,14 +2816,21 @@ public final class CutoutSessionCore: NSObject {
         )
         switch decision {
         case .scheduled(let retry):
-            pendingReconnectToken = retry.token
             let delay = scheduleReconnectTimer(
                 retry,
                 connectionGeneration: connectionGeneration,
                 reconnect: reconnect
             )
 
-            setPhase(.discoveringServices)
+            let previousPhase = phase
+            let previousConnection = connectionSnapshot
+            let view = rustSessionState.observeLink(
+                event: .retry(token: retry.token),
+                label: nil,
+                diagnostic: SessionConnectionFailure.connectFailed(error.sessionMessage).linkDiagnostic
+            )
+            applyLinkTransportEffect(view)
+            publishObservedPhase(view, previousPhase: previousPhase, previousConnection: previousConnection)
             publishConnectionSnapshot()
 
             let retryEvent = SessionConnectionRetry(
@@ -2821,7 +2845,6 @@ public final class CutoutSessionCore: NSObject {
             }
             record("reconnect_attempt=\(retry.attempt) delay_ms=\(delay)")
         case .exhausted:
-            pendingReconnectToken = nil
             reconnectController.cancel()
             setPhase(.failed(.connectFailed(error.sessionMessage)))
             central?.scanForPeripherals(withServices: CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids)
@@ -2841,11 +2864,9 @@ public final class CutoutSessionCore: NSObject {
         _ = reconnectController.schedule(after: delay) { [weak self] in
             guard let self else { return }
             self.onBleQueue {
-                guard !self.suppressReconnect,
-                    self.connectionSnapshot.generation == connectionGeneration
+                guard self.connectionSnapshot.generation == connectionGeneration
                 else {
                     _ = self.rustSessionState.cancelConnectionRetry(token: retry.token)
-                    self.pendingReconnectToken = nil
                     return
                 }
                 guard
@@ -2855,7 +2876,6 @@ public final class CutoutSessionCore: NSObject {
                     ), let admittedToken = admitted.token
                 else {
                     guard self.rustSessionState.connectionRetryDeadline(token: retry.token) != nil else {
-                        self.pendingReconnectToken = nil
                         return
                     }
                     self.scheduleReconnectTimer(
@@ -2865,7 +2885,6 @@ public final class CutoutSessionCore: NSObject {
                     )
                     return
                 }
-                self.pendingReconnectToken = nil
                 self.admittedRetryTokenForPreparation = admittedToken
                 if let peripheral = self.peripheral {
                     self.connectionAttempt = CoreBluetoothConnectionAttempt(
@@ -2884,9 +2903,8 @@ public final class CutoutSessionCore: NSObject {
 
     private func cancelPendingReconnect() {
         reconnectController.cancel()
-        if let token = pendingReconnectToken {
+        if let token = rustSessionState.linkView().retry?.token {
             _ = rustSessionState.cancelConnectionRetry(token: token)
-            pendingReconnectToken = nil
         }
     }
 
@@ -3609,8 +3627,6 @@ extension CutoutSessionCore {
         prepareConnectionAttempt(to: restoredPeripheral)
         advertisement = restoredAdvertisement
         peripheral = restoredPeripheral
-        selectedModel = nil
-        suppressReconnect = false
         restoredPeripheral.delegate = connectionAttempt
         deviceDetectionSession.reset()
         _ = deviceDetectionSession.observeAdvertisement(
@@ -3641,7 +3657,6 @@ extension CutoutSessionCore {
             cancelFailedConnectionAttempt()
             publishConnectionSnapshot()
             advertisement = nil
-            selectedModel = nil
         @unknown default:
             record("central_restore=unknown_peripheral_state")
         }
@@ -3697,6 +3712,7 @@ extension CutoutSessionCore: CBCentralManagerDelegate {
         willRestoreState dict: [String: Any]
     ) {
         assertOnBleQueue()
+        _ = rustSessionState.observeLink(event: .restorationStarted, label: nil, diagnostic: nil)
         let restoredPeripherals = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
         record("central_restore=callback peripherals=\(restoredPeripherals.count)")
         restoreSelectedPeripheral(from: restoredPeripherals)
@@ -3713,6 +3729,7 @@ extension CutoutSessionCore: CBCentralManagerDelegate {
     private func resolveBluetoothRestorationIfNeeded() {
         assertOnBleQueue()
         guard didResolveBluetoothRestoration == false else { return }
+        _ = rustSessionState.observeLink(event: .restorationFinished, label: nil, diagnostic: nil)
         didResolveBluetoothRestoration = true
         let restoredPlatformIdentifier: String? =
             if let peripheral,
@@ -3811,10 +3828,11 @@ extension CutoutSessionCore: CBCentralManagerDelegate {
         let services = CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids
         record("scan_supported_services=\(services.map(\.uuidString).joined(separator: ","))")
         startScan()
-        if let pending = pendingSavedConnect {
+        let link = rustSessionState.linkView()
+        if let pendingPlatformIdentifier = link.pendingSavedIdentifier {
             if let connected = connectIfDiscoveredOrRetrievedOnBleQueue(
-                platformIdentifier: pending.platformIdentifier,
-                fallbackName: pending.displayName
+                platformIdentifier: pendingPlatformIdentifier,
+                fallbackName: link.label?.title
             ) {
                 cancelPendingSavedConnect()
                 if !connected {
@@ -4576,7 +4594,6 @@ extension CutoutSessionCore {
         guard let identity = resolved.identity else { return false }
         let route = DevicePickerConnectionRoute(vehicleKind: identity.vehicleKind)
         let family = DeviceDetectionProtocolFamily(identity.protocol)
-        selectedModel = protocolIdentityCandidate?.support.electricUnicycleModel
         annotateDetection("protocol_detection_resolved=\(family.detectionAnnotation)")
         if let route { annotateDetection("route=\(route.rawValue)") }
         buildOwner(for: peripheral)
@@ -4693,7 +4710,6 @@ extension CutoutSessionCore {
         publishConnectionSnapshot()
         clearProtocolDetectionExpiry()
         clearPendingBegodeProbeResponses()
-        selectedModel = nil
         liveOwner = nil
         annotateDetection("protocol_detection_unresolved=\(failure)")
         if let peripheral {

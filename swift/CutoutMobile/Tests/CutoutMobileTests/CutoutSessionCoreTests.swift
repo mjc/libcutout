@@ -3485,6 +3485,48 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertEqual(settingsGenerations, [first.generation, second.generation])
     }
 
+    func testPhaseReadsRustAndFailedProjectionDoesNotBlockNotificationEffects() throws {
+        let core = CutoutSessionCore()
+        let state = core.rideSessionStateHandle
+        _ = state.beginConnectionAttempt(platformIdentifier: "A", nowMs: 1)
+        let failed = state.observeLink(
+            event: .progress(connection: state.connectionAttemptSnapshot(), stage: .failed),
+            label: nil,
+            diagnostic: .unsupported
+        )
+
+        XCTAssertTrue(failed.accepted)
+        XCTAssertEqual(core.phase, .failed(.identificationFailed(.unsupported)))
+        core.applyNotificationStep(
+            CoreBluetoothSessionStep(operations: [], snapshot: TelemetrySnapshot()),
+            receivedAt: MonotonicMilliseconds(2)
+        )
+        XCTAssertEqual(core.displayState.notificationCount, 1)
+    }
+
+    func testPendingSavedConnectUsesRustRevisionForCancellation() {
+        let state = CutoutSessionCore().rideSessionStateHandle
+        let first = state.observeLink(
+            event: .queueSaved(identifier: "first"), label: nil, diagnostic: nil)
+        let firstCancellation = state.observeLink(
+            event: .cancelSaved(revision: first.selectionRevision), label: nil, diagnostic: nil)
+        XCTAssertTrue(firstCancellation.accepted)
+        let second = state.observeLink(
+            event: .queueSaved(identifier: "first"), label: nil, diagnostic: nil)
+
+        XCTAssertEqual(first.pendingSavedIdentifier, "first")
+        XCTAssertEqual(second.pendingSavedIdentifier, "first")
+        XCTAssertGreaterThan(second.selectionRevision, first.selectionRevision)
+        let staleCancellation = state.observeLink(
+            event: .cancelSaved(revision: first.selectionRevision), label: nil, diagnostic: nil)
+        XCTAssertFalse(staleCancellation.accepted)
+        XCTAssertEqual(staleCancellation.pendingSavedIdentifier, "first")
+        let cancellation = state.observeLink(
+            event: .cancelSaved(revision: second.selectionRevision), label: nil, diagnostic: nil)
+        XCTAssertTrue(cancellation.accepted)
+        XCTAssertNil(cancellation.pendingSavedIdentifier)
+    }
+
     func testStopClearsLogicalRideStatisticsWithoutAnotherNotification() async throws {
         let state = MobileRideMapState()
         _ = try? state.discard()
