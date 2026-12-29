@@ -67,6 +67,7 @@ struct EstimatorState {
     last_sag_pair: Option<(MonotonicTimestamp, MonotonicTimestamp)>,
     last_sag_estimate: Option<VoltageSagEstimate>,
     profile: Option<ChargeProfile>,
+    last_persisted_sag_observations: Option<u16>,
 }
 
 /// Retained battery estimate and sag-learning operation shared by application clients.
@@ -84,6 +85,11 @@ impl ChargeEstimatorApplication {
 
     /// Replaces the usable pack profile and resets bounded history.
     pub fn configure_profile(&self, profile: ChargeProfile) {
+        self.replace_profile(profile);
+    }
+
+    /// Returns whether a saved model must be discarded for the replacement profile.
+    pub fn replace_profile(&self, profile: ChargeProfile) -> bool {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let incompatible_profile = state.profile.is_some_and(|current| {
             current.profile_id != profile.profile_id
@@ -92,12 +98,14 @@ impl ChargeEstimatorApplication {
         state.estimator.reset();
         if incompatible_profile {
             state.voltage_sag.reset();
+            state.last_persisted_sag_observations = None;
         } else {
             state.voltage_sag.reset_observations();
         }
         state.last_sag_pair = None;
         state.last_sag_estimate = None;
         state.profile = Some(profile);
+        incompatible_profile
     }
 
     /// Removes the usable pack profile and resets bounded history and learned sag resistance.
@@ -105,6 +113,7 @@ impl ChargeEstimatorApplication {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.estimator.reset();
         state.voltage_sag.reset();
+        state.last_persisted_sag_observations = None;
         state.last_sag_pair = None;
         state.last_sag_estimate = None;
         state.profile = None;
@@ -129,19 +138,48 @@ impl ChargeEstimatorApplication {
             .model()
     }
 
+    /// Returns the learned model when its persistence checkpoint is due.
+    #[must_use]
+    pub fn voltage_sag_model_for_persistence(&self, force: bool) -> Option<VoltageSagModel> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let model = state.voltage_sag.model()?;
+        let persisted = state.last_persisted_sag_observations;
+        persisted
+            .is_none_or(|count| {
+                model.observations > count && (force || model.observations - count >= 8)
+            })
+            .then_some(model)
+    }
+
+    /// Advances the durable checkpoint only after the persistence owner confirms a write.
+    pub fn mark_voltage_sag_model_persisted(&self, observations: u16) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(model) = state.voltage_sag.model() else {
+            return false;
+        };
+        if model.observations != observations {
+            return false;
+        }
+        state.last_persisted_sag_observations = Some(observations);
+        true
+    }
+
     /// Restores a validated resistance model scoped by the caller to the current vehicle.
     #[must_use]
     pub fn restore_voltage_sag_model(&self, model: VoltageSagModel) -> bool {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.last_sag_pair = None;
         state.last_sag_estimate = None;
-        state.voltage_sag.restore_model(model)
+        let restored = state.voltage_sag.restore_model(model);
+        state.last_persisted_sag_observations = restored.then_some(model.observations);
+        restored
     }
 
     /// Explicitly clears the durable learned resistance for the active EUC.
     pub fn clear_voltage_sag_model(&self) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.voltage_sag.reset();
+        state.last_persisted_sag_observations = None;
         state.last_sag_pair = None;
         state.last_sag_estimate = None;
     }
@@ -366,6 +404,7 @@ impl Default for ChargeEstimatorApplication {
                 last_sag_pair: None,
                 last_sag_estimate: None,
                 profile: None,
+                last_persisted_sag_observations: None,
             }),
         }
     }
@@ -481,5 +520,47 @@ mod tests {
         application.clear_profile();
         application.configure_profile(profile_a);
         assert_eq!(application.voltage_sag_model(), None);
+    }
+
+    #[test]
+    fn voltage_sag_persistence_checkpoint_requires_ack_and_preserves_forced_flush() {
+        let application = ChargeEstimatorApplication::new();
+        application.configure_profile(test_profile(1, 7, 10_000));
+        let _ = application.update(sag_sample(0, 100_000, 0));
+        let _ = application.update(sag_sample(1_000, 99_000, 10_000));
+        let initial = application
+            .voltage_sag_model_for_persistence(false)
+            .unwrap();
+        assert_eq!(initial.observations, 1);
+
+        // A failed persistence operation does not acknowledge progress; retry stays due.
+        assert_eq!(
+            application.voltage_sag_model_for_persistence(false),
+            Some(initial)
+        );
+        assert!(application.mark_voltage_sag_model_persisted(initial.observations));
+        assert_eq!(application.voltage_sag_model_for_persistence(false), None);
+
+        for index in 0..8 {
+            let at = 2_000 + index * 1_000;
+            let _ = application.update(sag_sample(at, 100_000, 0));
+            let _ = application.update(sag_sample(at + 500, 99_000, 10_000));
+        }
+        let checkpoint = application
+            .voltage_sag_model_for_persistence(false)
+            .unwrap();
+        assert_eq!(checkpoint.observations, initial.observations + 8);
+        assert!(application.mark_voltage_sag_model_persisted(checkpoint.observations));
+        assert_eq!(application.voltage_sag_model_for_persistence(false), None);
+        assert_eq!(application.voltage_sag_model_for_persistence(true), None);
+        assert!(!application.mark_voltage_sag_model_persisted(initial.observations));
+        let _ = application.update(sag_sample(10_000, 100_000, 0));
+        let _ = application.update(sag_sample(11_000, 99_000, 10_000));
+        assert_eq!(application.voltage_sag_model_for_persistence(false), None);
+        assert!(
+            application
+                .voltage_sag_model_for_persistence(true)
+                .is_some()
+        );
     }
 }

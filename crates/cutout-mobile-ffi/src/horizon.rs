@@ -1156,7 +1156,7 @@ pub struct MobileRideLinkProjection {
     pub condition: MobileHorizonConnectionConditionDto,
 }
 
-fn verified_attempt(link: &crate::MobileConnectionAttemptSnapshotDto) -> bool {
+pub(crate) fn verified_attempt(link: &crate::MobileConnectionAttemptSnapshotDto) -> bool {
     link.readiness == crate::MobileConnectionReadinessDto::Verified
         && link.transport == crate::MobileConnectionTransportStateDto::Connected
         && link

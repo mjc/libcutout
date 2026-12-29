@@ -4818,13 +4818,14 @@ struct VoltageSagModelStore {
 
     /// Persists the learned voltage-sag model for `deviceIdentity`, falling back to `UserDefaults`
     /// if the database write fails.
-    func save(_ model: MobileVoltageSagModelDto, for deviceIdentity: String) {
-        guard !deviceIdentity.isEmpty else { return }
+    @discardableResult
+    func save(_ model: MobileVoltageSagModelDto, for deviceIdentity: String) -> Bool {
+        guard !deviceIdentity.isEmpty else { return false }
         guard let learnedAtMilliseconds = unixMilliseconds(for: Date()) else {
             Self.logger.error(
                 "Wall clock cannot supply a valid persistence timestamp for voltage-sag model \(deviceIdentity, privacy: .private)"
             )
-            return
+            return false
         }
         let key = Self.keyPrefix + deviceIdentity
         if let database {
@@ -4835,15 +4836,15 @@ struct VoltageSagModelStore {
                     learnedAtMilliseconds: learnedAtMilliseconds
                 )
                 defaults.removeObject(forKey: key)
+                return true
             } catch {
                 Self.logger.error(
                     "Failed to save voltage-sag model for \(deviceIdentity, privacy: .private) to database; writing fallback record: \(String(describing: error), privacy: .public)"
                 )
-                saveLegacyRecord(model, for: deviceIdentity, learnedAtMilliseconds: learnedAtMilliseconds)
+                return saveLegacyRecord(model, for: deviceIdentity, learnedAtMilliseconds: learnedAtMilliseconds)
             }
-            return
         }
-        saveLegacyRecord(model, for: deviceIdentity, learnedAtMilliseconds: learnedAtMilliseconds)
+        return saveLegacyRecord(model, for: deviceIdentity, learnedAtMilliseconds: learnedAtMilliseconds)
     }
 
     /// Removes the stored voltage-sag model for `deviceIdentity`, recording a tombstone if
@@ -4895,11 +4896,12 @@ struct VoltageSagModelStore {
         return (model, UInt64(max(legacy.lastLearnedWallClockMilliseconds, 0)))
     }
 
+    @discardableResult
     private func saveLegacyRecord(
         _ model: MobileVoltageSagModelDto,
         for deviceIdentity: String,
         learnedAtMilliseconds: UInt64
-    ) {
+    ) -> Bool {
         let record = Record(
             schemaVersion: model.schemaVersion,
             deviceIdentity: deviceIdentity,
@@ -4911,10 +4913,12 @@ struct VoltageSagModelStore {
         do {
             let data = try JSONEncoder().encode(record)
             defaults.set(data, forKey: Self.keyPrefix + deviceIdentity)
+            return true
         } catch {
             Self.logger.error(
                 "Failed to encode legacy voltage-sag record for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
             )
+            return false
         }
     }
 }

@@ -56,7 +56,6 @@ final class DeviceSessionTransport: @unchecked Sendable {
     private let clock: MonotonicClock
     private let chargeEstimator = MobileChargeEstimator()
     private let voltageSagStore = VoltageSagModelStore()
-    private var persistedVoltageSagObservations: UInt16 = 0
     private var chargeEstimate = ChargeEstimateState.missingProfile
     private var timer: DispatchSourceTimer?
     private var scheduledWakeupAt: UInt64?
@@ -99,10 +98,8 @@ final class DeviceSessionTransport: @unchecked Sendable {
         if settings.connection.token == token, let profile = settings.defaultChargeProfile {
             chargeEstimator.configureProfile(profile: profile)
         }
-        if let model = voltageSagStore.load(for: token.platformIdentifier),
-            chargeEstimator.restoreVoltageSagModel(model: model)
-        {
-            persistedVoltageSagObservations = model.observations
+        if let model = voltageSagStore.load(for: token.platformIdentifier) {
+            _ = chargeEstimator.restoreVoltageSagModel(model: model)
         }
     }
 
@@ -115,21 +112,21 @@ final class DeviceSessionTransport: @unchecked Sendable {
     }
 
     func configureChargeEstimate(profile: ChargeEstimateProfile) {
-        let hadModel = chargeEstimator.voltageSagModel() != nil
-        chargeEstimator.configureProfile(profile: profile.dto)
-        if hadModel, chargeEstimator.voltageSagModel() == nil {
-            persistedVoltageSagObservations = 0
-            do {
-                try voltageSagStore.remove(for: token.platformIdentifier)
-            } catch {
-                Self.logger.error("Failed to remove voltage sag model: \(error.localizedDescription, privacy: .public)")
-            }
-        }
+        applyChargeProfile(profile.dto)
     }
 
     func clearChargeEstimateProfile() {
-        chargeEstimator.clearProfile()
+        applyChargeProfile(nil)
         chargeEstimate = .missingProfile
+    }
+
+    private func applyChargeProfile(_ profile: MobileChargeProfileDto?) {
+        guard chargeEstimator.applySavedChargeProfile(profile: profile) else { return }
+        do {
+            try voltageSagStore.remove(for: token.platformIdentifier)
+        } catch {
+            Self.logger.error("Failed to remove voltage sag model: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     func recordInventory(_ inventory: CoreBluetoothGattInventory) {
@@ -625,13 +622,10 @@ final class DeviceSessionTransport: @unchecked Sendable {
     }
 
     private func persistVoltageSag(force: Bool = false) {
-        guard let model = chargeEstimator.voltageSagModel(),
-            model.observations != persistedVoltageSagObservations,
-            force || persistedVoltageSagObservations == 0
-                || UInt32(model.observations) >= UInt32(persistedVoltageSagObservations) + 8
+        guard let model = chargeEstimator.voltageSagModelForPersistence(force: force),
+            voltageSagStore.save(model, for: token.platformIdentifier)
         else { return }
-        voltageSagStore.save(model, for: token.platformIdentifier)
-        persistedVoltageSagObservations = model.observations
+        _ = chargeEstimator.markVoltageSagModelPersisted(observations: model.observations)
     }
 
     private func record(_ value: CoreBluetoothLiveRecord) {

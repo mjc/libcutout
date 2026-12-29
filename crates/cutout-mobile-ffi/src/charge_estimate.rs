@@ -1,6 +1,6 @@
 //! Charging time estimation and voltage-sag modeling for mobile sessions.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use cutout_application::charging::estimate::{
     ChargeEstimatorApplication, ChargeProfile, EstimateInput, EstimateTelemetry,
@@ -14,11 +14,11 @@ use cutout_core::{
 };
 
 use crate::{
-    BatteryCurrentReading, BatteryLevel, BatteryLevelReading, MobileMonotonicMillisDto,
-    MobileTelemetrySnapshotDto, MobileValueQualityDto, MobileValueSourceDto,
-    MobileVerificationStatusDto, PowerFlowDirection, VescBoardProfile, core_battery_level,
-    core_measured, core_measured_battery_current, core_measured_voltage, core_ride_operating_state,
-    core_temperature,
+    BatteryCurrentReading, BatteryLevel, BatteryLevelReading, MobileConnectionAttemptSnapshotDto,
+    MobileConnectionAttemptTokenDto, MobileMonotonicMillisDto, MobileTelemetrySnapshotDto,
+    MobileValueQualityDto, MobileValueSourceDto, MobileVerificationStatusDto, PowerFlowDirection,
+    VescBoardProfile, core_battery_level, core_measured, core_measured_battery_current,
+    core_measured_voltage, core_ride_operating_state, core_temperature,
 };
 
 /// Fixed-unit duration used by the charging estimator boundary.
@@ -367,6 +367,24 @@ pub struct MobileChargeEstimateInputDto {
 #[derive(Debug, Default, uniffi::Object)]
 pub struct MobileChargeEstimator {
     application: ChargeEstimatorApplication,
+    session_owner: Mutex<ChargeSessionOwner>,
+}
+
+#[derive(Debug, Default)]
+struct ChargeSessionOwner {
+    token: Option<MobileConnectionAttemptTokenDto>,
+    profile: Option<MobileChargeProfileDto>,
+}
+
+impl From<VoltageSagModel> for MobileVoltageSagModelDto {
+    fn from(model: VoltageSagModel) -> Self {
+        Self {
+            schema_version: 1,
+            effective_resistance_milliohms: model.effective_resistance.as_milliohms(),
+            observations: model.observations,
+            hardware_verified: model.hardware_verified,
+        }
+    }
 }
 
 impl From<MobileChargeProfileDto> for ChargeProfile {
@@ -396,6 +414,16 @@ impl MobileChargeEstimator {
         self.application.configure_profile(profile.into());
     }
 
+    /// Apply an explicit preference change and report whether to delete the stored model.
+    pub fn apply_saved_charge_profile(&self, profile: Option<MobileChargeProfileDto>) -> bool {
+        if let Some(profile) = profile {
+            self.application.replace_profile(profile.into())
+        } else {
+            self.application.clear_profile();
+            true
+        }
+    }
+
     /// Applies the optional estimate basis carried by a board profile.
     pub fn configure_vesc_board_profile(&self, board_profile: VescBoardProfile) {
         if let Some(profile) = board_profile.charge_profile {
@@ -417,14 +445,23 @@ impl MobileChargeEstimator {
 
     /// Returns the durable resistance model in the native persistence record.
     pub fn voltage_sag_model(&self) -> Option<MobileVoltageSagModelDto> {
+        self.application.voltage_sag_model().map(Into::into)
+    }
+
+    /// Returns the model when a normal or forced persistence checkpoint is due.
+    pub fn voltage_sag_model_for_persistence(
+        &self,
+        force: bool,
+    ) -> Option<MobileVoltageSagModelDto> {
         self.application
-            .voltage_sag_model()
-            .map(|model| MobileVoltageSagModelDto {
-                schema_version: 1,
-                effective_resistance_milliohms: model.effective_resistance.as_milliohms(),
-                observations: model.observations,
-                hardware_verified: model.hardware_verified,
-            })
+            .voltage_sag_model_for_persistence(force)
+            .map(Into::into)
+    }
+
+    /// Acknowledges a durable checkpoint after the persistence write succeeds.
+    pub fn mark_voltage_sag_model_persisted(&self, observations: u16) -> bool {
+        self.application
+            .mark_voltage_sag_model_persisted(observations)
     }
 
     /// Decodes and restores the resistance model scoped to the active vehicle.
@@ -482,6 +519,49 @@ impl MobileChargeEstimator {
             },
         });
         mobile_charge_estimate_state(result.state, result.reset_reason, result.voltage_sag)
+    }
+
+    /// Only an attempt verified by the link owner can contribute samples. Pass the
+    /// settings token separately so a stale settings callback cannot supply a profile.
+    pub fn observe_session(
+        &self,
+        connection: Option<MobileConnectionAttemptSnapshotDto>,
+        settings_token: Option<MobileConnectionAttemptTokenDto>,
+        profile: Option<MobileChargeProfileDto>,
+        telemetry: Option<MobileTelemetrySnapshotDto>,
+        at: MobileMonotonicMillisDto,
+    ) -> Option<MobileChargeEstimateStateDto> {
+        let mut owner = self
+            .session_owner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let token = connection
+            .filter(crate::horizon::verified_attempt)
+            .and_then(|c| c.token);
+        if owner.token != token {
+            self.application.clear_profile();
+            owner.token = token;
+            owner.profile = None;
+        }
+        let token = owner.token.as_ref()?;
+        let profile = profile.filter(|_| settings_token.as_ref() == Some(token));
+        if owner.profile != profile {
+            self.application.clear_profile();
+            if let Some(profile) = profile {
+                self.application.configure_profile(profile.into());
+            }
+            owner.profile = profile;
+        }
+        // Keep admission and the update serialized across replacement attempts.
+        let estimate = self.update(MobileChargeEstimateInputDto {
+            at,
+            snapshot: telemetry?,
+            freshness: MobileDurationDto {
+                milliseconds: crate::charge_estimate_freshness_milliseconds(),
+            },
+        });
+        drop(owner);
+        Some(estimate)
     }
 }
 
@@ -737,6 +817,48 @@ pub(crate) mod tests {
         MobileMonotonicMillisDto {
             milliseconds: value,
         }
+    }
+
+    #[test]
+    fn charge_session_rejects_stale_tokens_and_drops_replaced_profiles() {
+        let estimator = MobileChargeEstimator::new();
+        let token = MobileConnectionAttemptTokenDto {
+            generation: 1,
+            platform_identifier: "vesc".into(),
+        };
+        let mut connection = MobileConnectionAttemptSnapshotDto {
+            generation: 1,
+            revision: 1,
+            token: Some(token.clone()),
+            readiness: crate::MobileConnectionReadinessDto::Verified,
+            transport: crate::MobileConnectionTransportStateDto::Connected,
+            deadline_ms: None,
+        };
+        let profile = charge_profile(MobileVerificationStatusDto::HardwareVerified);
+        let observe = |connection| {
+            let _ = estimator.observe_session(
+                connection,
+                Some(token.clone()),
+                Some(profile),
+                None,
+                ms(0),
+            );
+            let state = estimator.session_owner.lock().unwrap();
+            (state.token.clone(), state.profile)
+        };
+        assert_eq!(
+            observe(Some(connection.clone())),
+            (Some(token.clone()), Some(profile))
+        );
+        connection.generation = 2;
+        assert_eq!(observe(Some(connection.clone())), (None, None));
+        let next = MobileConnectionAttemptTokenDto {
+            generation: 2,
+            ..token.clone()
+        };
+        connection.token = Some(next.clone());
+        assert_eq!(observe(Some(connection)), (Some(next), None));
+        assert_eq!(observe(None), (None, None));
     }
 
     fn charge_profile(
