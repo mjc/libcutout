@@ -2077,6 +2077,9 @@ impl RideLocationCheckpoint {
 /// A BMS batch accepted by the bounded database queue but not necessarily committed yet.
 pub type PendingBmsVoltageWrite = PendingResponse<()>;
 
+/// A ride-measurement write accepted by the bounded database queue but not necessarily committed yet.
+pub type PendingRideMeasurementWrite = PendingResponse<()>;
+
 /// Pollable barrier that completes after every earlier storage command has settled.
 pub type PendingRideCheckpoint = PendingResponse<()>;
 
@@ -5816,14 +5819,36 @@ impl RideDatabase {
 
     /// Enqueues one synchronized vehicle/battery observation without waiting for SQLite commit.
     ///
+    /// The returned ticket can be polled or awaited for the durable commit result.
+    ///
     /// # Errors
     /// Returns [`StorageError::QueueFull`] or [`StorageError::WorkerStopped`] when the bounded worker
     /// channel cannot admit the write.
     pub fn queue_ride_measurement(
         &self,
         sample: RideTelemetrySampleWrite,
-    ) -> Result<(), StorageError> {
-        self.enqueue(Command::RecordRideMeasurementAsync { sample })
+    ) -> Result<PendingRideMeasurementWrite, StorageError> {
+        let (reply, response) = response_channel();
+        self.enqueue(Command::RecordRideMeasurementAsync { sample, reply })?;
+        Ok(PendingResponse::new(response))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn inject_measurement_begin_failures_for_test(count: usize) {
+        ride_measurements::inject_begin_failures(count);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn inject_measurement_commit_failures_for_test(count: usize) {
+        ride_measurements::inject_commit_failures(count);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn clear_measurement_failure_injection_for_test() {
+        ride_measurements::clear_injected_failures();
     }
 
     /// Enqueues a location behind a deterministic worker gate for persistence tests.
@@ -6956,6 +6981,7 @@ enum Command {
     },
     RecordRideMeasurementAsync {
         sample: RideTelemetrySampleWrite,
+        reply: Reply<()>,
     },
     #[cfg(test)]
     AppendLocationWithWorkerGate {

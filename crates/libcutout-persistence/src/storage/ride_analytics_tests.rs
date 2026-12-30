@@ -935,3 +935,435 @@ fn persisted_measurements_reconstruct_before_thinning_across_charge_stops_gaps_a
         .unwrap();
     assert_eq!(remaining, 0);
 }
+
+fn measurement_sample(
+    ride_id: RideId,
+    monotonic_ms: u64,
+    base_wall: u64,
+    wheel_speed_mm_per_s: i32,
+) -> RideTelemetrySampleWrite {
+    use cutout_core::{BatteryCurrent, Measured, RideOperatingState, Voltage};
+    RideTelemetrySampleWrite {
+        ride_id,
+        segment_id: Some(0),
+        pack_id: Some(1),
+        monotonic_ms,
+        wall_clock_ms: base_wall + monotonic_ms,
+        voltage: Some(Measured::reported(Voltage::from_millivolts(50_000))),
+        battery_current: Some(Measured::reported(BatteryCurrent::current_out(1_000))),
+        operating_state: RideOperatingState::Riding,
+        charger_connected: Some(false),
+        phase_current_ma: None,
+        pwm_permille: Some(300),
+        wheel_speed_mm_per_s: Some(wheel_speed_mm_per_s),
+        gps_speed_mm_per_s: None,
+        battery_percent: Some(80),
+    }
+}
+
+fn stored_measurement_monotonic_ms(conn: &Connection, ride_id: RideId) -> Vec<u64> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT monotonic_ms FROM ride_telemetry_samples WHERE ride_id = ?1 ORDER BY sequence ASC",
+        )
+        .unwrap();
+    stmt.query_map([ride_id.uuid().to_string()], |row| row.get::<_, i64>(0))
+        .unwrap()
+        .map(|row| u64::try_from(row.unwrap()).unwrap())
+        .collect()
+}
+
+fn hold_worker_gate(
+    db: &RideDatabase,
+    ride_id: RideId,
+    base_wall: u64,
+) -> (std::sync::mpsc::SyncSender<()>, crate::PendingLocationWrite) {
+    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(0);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel(0);
+    let gate = db
+        .enqueue_location_with_worker_gate_for_test(
+            ride_id,
+            sample_at(397_000_000, -1_049_000_000, 1_000, base_wall + 1_000),
+            cutout_ride_maps::RideMapSegmentId::new(0),
+            cutout_ride_maps::RouteTelemetryState::GpsOnly,
+            entered_tx,
+            release_rx,
+        )
+        .unwrap();
+    entered_rx.recv().unwrap();
+    (release_tx, gate)
+}
+
+#[test]
+fn queued_ride_measurement_surfaces_row_failure_instead_of_losing_it() {
+    let _guard = super::test_guard();
+    RideDatabase::clear_measurement_failure_injection_for_test();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("rides.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+    let base_wall = 1_700_000_000_000_u64;
+    let ride_id = db.create_started_live_ride(base_wall, 1_000, None).unwrap();
+
+    let conn = Connection::open(&db_path).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER reject_ride_measurement
+         BEFORE INSERT ON ride_telemetry_samples
+         BEGIN
+             SELECT RAISE(ABORT, 'injected row failure');
+         END;",
+    )
+    .unwrap();
+
+    let ticket = db
+        .queue_ride_measurement(measurement_sample(ride_id, 1_500, base_wall, 3_000))
+        .unwrap();
+    let result = ticket.wait_result();
+    let stored = stored_measurement_monotonic_ms(&conn, ride_id);
+    assert_eq!(stored, Vec::<u64>::new());
+    let err = result.unwrap_err().to_string();
+    assert!(
+        err.contains("injected row failure"),
+        "unexpected error: {err}"
+    );
+    db.shutdown().unwrap();
+}
+
+#[test]
+fn queued_ride_measurement_batch_keeps_good_rows_and_order_with_one_bad_row() {
+    let _guard = super::test_guard();
+    RideDatabase::clear_measurement_failure_injection_for_test();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("rides.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+    let base_wall = 1_700_000_000_000_u64;
+    let ride_id = db.create_started_live_ride(base_wall, 1_000, None).unwrap();
+
+    let conn = Connection::open(&db_path).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER reject_bad_row
+         BEFORE INSERT ON ride_telemetry_samples
+         WHEN NEW.monotonic_ms = 2000
+         BEGIN
+             SELECT RAISE(ABORT, 'injected row failure');
+         END;",
+    )
+    .unwrap();
+
+    let (release, gate) = hold_worker_gate(&db, ride_id, base_wall);
+    let t1 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 1_500, base_wall, 3_000))
+        .unwrap();
+    let t2 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 2_000, base_wall, 4_000))
+        .unwrap();
+    let t3 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 2_500, base_wall, 5_000))
+        .unwrap();
+    release.send(()).unwrap();
+    let _ = gate.wait_result().unwrap();
+
+    assert!(t1.wait_result().is_ok());
+    let bad = t2.wait_result().unwrap_err().to_string();
+    assert!(
+        bad.contains("injected row failure"),
+        "unexpected error: {bad}"
+    );
+    assert!(t3.wait_result().is_ok());
+    assert_eq!(
+        stored_measurement_monotonic_ms(&conn, ride_id),
+        vec![1_500, 2_500]
+    );
+    db.shutdown().unwrap();
+}
+
+#[test]
+fn queued_ride_measurement_batch_begin_failure_retries_once_then_fails_all() {
+    let _guard = super::test_guard();
+    RideDatabase::clear_measurement_failure_injection_for_test();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("rides.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+    let base_wall = 1_700_000_000_000_u64;
+    let ride_id = db.create_started_live_ride(base_wall, 1_000, None).unwrap();
+    let conn = Connection::open(&db_path).unwrap();
+
+    let (release, gate) = hold_worker_gate(&db, ride_id, base_wall);
+    let t1 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 1_500, base_wall, 3_000))
+        .unwrap();
+    let t2 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 2_000, base_wall, 4_000))
+        .unwrap();
+    let t3 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 2_500, base_wall, 5_000))
+        .unwrap();
+    RideDatabase::inject_measurement_begin_failures_for_test(2);
+    release.send(()).unwrap();
+    let _ = gate.wait_result().unwrap();
+
+    for ticket in [t1, t2, t3] {
+        let err = ticket.wait_result().unwrap_err().to_string();
+        assert!(
+            err.contains("injected begin failure"),
+            "unexpected error: {err}"
+        );
+    }
+    assert_eq!(
+        stored_measurement_monotonic_ms(&conn, ride_id),
+        Vec::<u64>::new()
+    );
+    RideDatabase::clear_measurement_failure_injection_for_test();
+    db.shutdown().unwrap();
+}
+
+#[test]
+fn queued_ride_measurement_batch_begin_failure_retries_and_commits_in_order() {
+    let _guard = super::test_guard();
+    RideDatabase::clear_measurement_failure_injection_for_test();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("rides.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+    let base_wall = 1_700_000_000_000_u64;
+    let ride_id = db.create_started_live_ride(base_wall, 1_000, None).unwrap();
+    let conn = Connection::open(&db_path).unwrap();
+
+    let (release, gate) = hold_worker_gate(&db, ride_id, base_wall);
+    let t1 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 1_500, base_wall, 3_000))
+        .unwrap();
+    let t2 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 2_000, base_wall, 4_000))
+        .unwrap();
+    let t3 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 2_500, base_wall, 5_000))
+        .unwrap();
+    RideDatabase::inject_measurement_begin_failures_for_test(1);
+    release.send(()).unwrap();
+    let _ = gate.wait_result().unwrap();
+
+    assert!(t1.wait_result().is_ok());
+    assert!(t2.wait_result().is_ok());
+    assert!(t3.wait_result().is_ok());
+    assert_eq!(
+        stored_measurement_monotonic_ms(&conn, ride_id),
+        vec![1_500, 2_000, 2_500]
+    );
+    RideDatabase::clear_measurement_failure_injection_for_test();
+    db.shutdown().unwrap();
+}
+
+#[test]
+fn queued_ride_measurement_batch_commit_failure_retries_once_then_fails_all() {
+    let _guard = super::test_guard();
+    RideDatabase::clear_measurement_failure_injection_for_test();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("rides.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+    let base_wall = 1_700_000_000_000_u64;
+    let ride_id = db.create_started_live_ride(base_wall, 1_000, None).unwrap();
+    let conn = Connection::open(&db_path).unwrap();
+
+    let (release, gate) = hold_worker_gate(&db, ride_id, base_wall);
+    let t1 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 1_500, base_wall, 3_000))
+        .unwrap();
+    let t2 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 2_000, base_wall, 4_000))
+        .unwrap();
+    let t3 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 2_500, base_wall, 5_000))
+        .unwrap();
+    RideDatabase::inject_measurement_commit_failures_for_test(2);
+    release.send(()).unwrap();
+    let _ = gate.wait_result().unwrap();
+
+    for ticket in [t1, t2, t3] {
+        let err = ticket.wait_result().unwrap_err().to_string();
+        assert!(
+            err.contains("injected commit failure"),
+            "unexpected error: {err}"
+        );
+    }
+    assert_eq!(
+        stored_measurement_monotonic_ms(&conn, ride_id),
+        Vec::<u64>::new()
+    );
+    RideDatabase::clear_measurement_failure_injection_for_test();
+    db.shutdown().unwrap();
+}
+
+#[test]
+fn queued_ride_measurement_batch_commit_failure_retries_and_commits_in_order() {
+    let _guard = super::test_guard();
+    RideDatabase::clear_measurement_failure_injection_for_test();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("rides.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+    let base_wall = 1_700_000_000_000_u64;
+    let ride_id = db.create_started_live_ride(base_wall, 1_000, None).unwrap();
+    let conn = Connection::open(&db_path).unwrap();
+
+    let (release, gate) = hold_worker_gate(&db, ride_id, base_wall);
+    let t1 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 1_500, base_wall, 3_000))
+        .unwrap();
+    let t2 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 2_000, base_wall, 4_000))
+        .unwrap();
+    let t3 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 2_500, base_wall, 5_000))
+        .unwrap();
+    RideDatabase::inject_measurement_commit_failures_for_test(1);
+    release.send(()).unwrap();
+    let _ = gate.wait_result().unwrap();
+
+    assert!(t1.wait_result().is_ok());
+    assert!(t2.wait_result().is_ok());
+    assert!(t3.wait_result().is_ok());
+    assert_eq!(
+        stored_measurement_monotonic_ms(&conn, ride_id),
+        vec![1_500, 2_000, 2_500]
+    );
+    RideDatabase::clear_measurement_failure_injection_for_test();
+    db.shutdown().unwrap();
+}
+
+#[test]
+fn queued_ride_measurement_batch_ignores_dropped_receiver() {
+    let _guard = super::test_guard();
+    RideDatabase::clear_measurement_failure_injection_for_test();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("rides.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+    let base_wall = 1_700_000_000_000_u64;
+    let ride_id = db.create_started_live_ride(base_wall, 1_000, None).unwrap();
+    let conn = Connection::open(&db_path).unwrap();
+
+    let (release, gate) = hold_worker_gate(&db, ride_id, base_wall);
+    let t1 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 1_500, base_wall, 3_000))
+        .unwrap();
+    let t2 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 2_000, base_wall, 4_000))
+        .unwrap();
+    let t3 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 2_500, base_wall, 5_000))
+        .unwrap();
+    drop(t2);
+    release.send(()).unwrap();
+    let _ = gate.wait_result().unwrap();
+
+    assert!(t1.wait_result().is_ok());
+    assert!(t3.wait_result().is_ok());
+    assert_eq!(
+        stored_measurement_monotonic_ms(&conn, ride_id),
+        vec![1_500, 2_000, 2_500]
+    );
+    db.shutdown().unwrap();
+}
+
+#[test]
+fn queued_ride_measurement_batch_commit_failure_preserves_row_error() {
+    let _guard = super::test_guard();
+    RideDatabase::clear_measurement_failure_injection_for_test();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("rides.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+    let base_wall = 1_700_000_000_000_u64;
+    let ride_id = db.create_started_live_ride(base_wall, 1_000, None).unwrap();
+    let conn = Connection::open(&db_path).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER reject_bad_row
+         BEFORE INSERT ON ride_telemetry_samples
+         WHEN NEW.monotonic_ms = 2000
+         BEGIN
+             SELECT RAISE(ABORT, 'injected row failure');
+         END;",
+    )
+    .unwrap();
+
+    let (release, gate) = hold_worker_gate(&db, ride_id, base_wall);
+    let t1 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 1_500, base_wall, 3_000))
+        .unwrap();
+    let t2 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 2_000, base_wall, 4_000))
+        .unwrap();
+    let t3 = db
+        .queue_ride_measurement(measurement_sample(ride_id, 2_500, base_wall, 5_000))
+        .unwrap();
+    RideDatabase::inject_measurement_commit_failures_for_test(2);
+    release.send(()).unwrap();
+    let _ = gate.wait_result().unwrap();
+
+    assert!(
+        t1.wait_result()
+            .unwrap_err()
+            .to_string()
+            .contains("injected commit failure")
+    );
+    assert!(
+        t2.wait_result()
+            .unwrap_err()
+            .to_string()
+            .contains("injected row failure")
+    );
+    assert!(
+        t3.wait_result()
+            .unwrap_err()
+            .to_string()
+            .contains("injected commit failure")
+    );
+    assert_eq!(
+        stored_measurement_monotonic_ms(&conn, ride_id),
+        Vec::<u64>::new()
+    );
+    RideDatabase::clear_measurement_failure_injection_for_test();
+    db.shutdown().unwrap();
+}
+
+#[test]
+fn queued_ride_measurement_returns_queue_full_and_finished_ride_rejection() {
+    let _guard = super::test_guard();
+    RideDatabase::clear_measurement_failure_injection_for_test();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("rides.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+    let base_wall = 1_700_000_000_000_u64;
+    let ride_id = db.create_started_live_ride(base_wall, 1_000, None).unwrap();
+
+    let (release, gate) = hold_worker_gate(&db, ride_id, base_wall);
+    let mut tickets = Vec::new();
+    let mut saw_queue_full = false;
+    for idx in 0..200_u64 {
+        match db.queue_ride_measurement(measurement_sample(ride_id, 1_500 + idx, base_wall, 3_000))
+        {
+            Ok(ticket) => tickets.push(ticket),
+            Err(crate::StorageError::QueueFull) => {
+                saw_queue_full = true;
+                break;
+            }
+            Err(other) => panic!("unexpected error while filling queue: {other}"),
+        }
+    }
+    assert!(saw_queue_full);
+    release.send(()).unwrap();
+    let _ = gate.wait_result().unwrap();
+    for ticket in tickets {
+        assert!(ticket.wait_result().is_ok());
+    }
+
+    db.transition_at(ride_id, cutout_ride_maps::RideEvent::Stop, 5_000)
+        .unwrap();
+    let late = db
+        .queue_ride_measurement(measurement_sample(ride_id, 5_500, base_wall, 0))
+        .unwrap()
+        .wait_result();
+    assert!(matches!(
+        late,
+        Err(crate::StorageError::InvalidRideState(
+            cutout_ride_maps::RideLifecycleState::Stopped
+        ))
+    ));
+    db.shutdown().unwrap();
+}

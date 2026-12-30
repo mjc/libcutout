@@ -213,11 +213,13 @@ fn dispatch_command(
             append_queued_location_batch(&mut worker.connection, batch);
             ControlFlow::Continue(())
         }
-        Command::RecordRideMeasurementAsync { sample } => {
-            let mut samples = vec![sample];
-            while samples.len() < 64 {
+        Command::RecordRideMeasurementAsync { sample, reply } => {
+            let mut batch = vec![(sample, reply)];
+            while batch.len() < 64 {
                 match receiver.try_recv() {
-                    Ok(Command::RecordRideMeasurementAsync { sample }) => samples.push(sample),
+                    Ok(Command::RecordRideMeasurementAsync { sample, reply }) => {
+                        batch.push((sample, reply));
+                    }
                     Ok(other) => {
                         *deferred = Some(other);
                         break;
@@ -228,36 +230,7 @@ fn dispatch_command(
                     ) => break,
                 }
             }
-            match worker
-                .connection
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            {
-                Ok(transaction) => {
-                    for sample in &samples {
-                        if let Err(error) = super::ride_measurements::record_sample_in_transaction(
-                            &transaction,
-                            sample,
-                        ) {
-                            eprintln!(
-                                "libcutout-persistence: failed to record ride measurement sample for ride {}: {error}",
-                                sample.ride_id.uuid()
-                            );
-                        }
-                    }
-                    if let Err(error) = transaction.commit() {
-                        eprintln!(
-                            "libcutout-persistence: failed to commit {} ride measurement sample(s): {error}",
-                            samples.len()
-                        );
-                    }
-                }
-                Err(error) => {
-                    eprintln!(
-                        "libcutout-persistence: failed to begin ride measurement transaction for {} sample(s): {error}",
-                        samples.len()
-                    );
-                }
-            }
+            super::ride_measurements::record_sample_batch(&mut worker.connection, batch);
             ControlFlow::Continue(())
         }
         other => worker.dispatch(other),
@@ -1300,8 +1273,8 @@ impl DatabaseWorker<'_> {
             Command::RecordRideMeasurement { sample, reply } => {
                 let _ = reply.send(super::ride_measurements::record_sample(connection, &sample));
             }
-            Command::RecordRideMeasurementAsync { sample } => {
-                let _ = super::ride_measurements::record_sample(connection, &sample);
+            Command::RecordRideMeasurementAsync { sample, reply } => {
+                super::ride_measurements::record_sample_batch(connection, vec![(sample, reply)]);
             }
             Command::Summary { ride_id, reply } => {
                 let _ = reply.send(load_summary(connection, ride_id));

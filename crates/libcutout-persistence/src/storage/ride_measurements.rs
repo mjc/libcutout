@@ -1,6 +1,6 @@
 //! Compact SQLite persistence and pre-thinning reconstruction for synchronized ride telemetry.
 
-use super::{RideId, StorageError, state_from_db};
+use super::{Reply, RideId, StorageError, state_from_db};
 use cutout_core::{
     BatteryCurrent, Measured, RideMeasurementSample, RideOperatingState, ValueQuality, ValueSource,
     VerificationStatus, Voltage,
@@ -10,6 +10,57 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 /// Maximum number of raw synchronized telemetry samples stored per ride.
 pub const MAX_RIDE_TELEMETRY_SAMPLES_PER_RIDE: u64 = 250_000;
+
+const MAX_BATCH_ATTEMPTS: usize = 2;
+
+#[cfg(any(test, feature = "test-support"))]
+static INJECTED_BEGIN_FAILURES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(any(test, feature = "test-support"))]
+static INJECTED_COMMIT_FAILURES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn inject_begin_failures(count: usize) {
+    INJECTED_BEGIN_FAILURES.store(count, std::sync::atomic::Ordering::Release);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn inject_commit_failures(count: usize) {
+    INJECTED_COMMIT_FAILURES.store(count, std::sync::atomic::Ordering::Release);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn clear_injected_failures() {
+    INJECTED_BEGIN_FAILURES.store(0, std::sync::atomic::Ordering::Release);
+    INJECTED_COMMIT_FAILURES.store(0, std::sync::atomic::Ordering::Release);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn take_injected_failure(
+    counter: &std::sync::atomic::AtomicUsize,
+    label: &str,
+) -> Option<StorageError> {
+    let mut current = counter.load(std::sync::atomic::Ordering::Acquire);
+    while current > 0 {
+        match counter.compare_exchange_weak(
+            current,
+            current - 1,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        ) {
+            Ok(_) => {
+                return Some(StorageError::Sqlite(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    Some(label.to_owned()),
+                )));
+            }
+            Err(actual) => current = actual,
+        }
+    }
+    None
+}
 
 /// Schema definition for synchronized ride electrical and speed observations.
 pub(super) const SCHEMA: &str = "
@@ -130,6 +181,125 @@ pub(super) fn record_sample(
     record_sample_in_transaction(&transaction, sample)?;
     transaction.commit()?;
     Ok(())
+}
+
+enum BatchFailure {
+    Begin(StorageError),
+    Commit {
+        outcomes: Vec<Result<(), StorageError>>,
+        error: StorageError,
+    },
+}
+
+fn begin_measurement_transaction(
+    connection: &mut Connection,
+) -> Result<rusqlite::Transaction<'_>, StorageError> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(error) = take_injected_failure(&INJECTED_BEGIN_FAILURES, "injected begin failure") {
+        return Err(error);
+    }
+    Ok(connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?)
+}
+
+fn commit_measurement_transaction(
+    transaction: rusqlite::Transaction<'_>,
+) -> Result<(), StorageError> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(error) = take_injected_failure(&INJECTED_COMMIT_FAILURES, "injected commit failure")
+    {
+        return Err(error);
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
+fn record_sample_in_savepoint(
+    transaction: &mut rusqlite::Transaction<'_>,
+    sample: &RideTelemetrySampleWrite,
+) -> Result<(), StorageError> {
+    let savepoint = transaction.savepoint()?;
+    match record_sample_in_transaction(&savepoint, sample) {
+        Ok(()) => {
+            savepoint.commit()?;
+            Ok(())
+        }
+        Err(error) => {
+            drop(savepoint);
+            Err(error)
+        }
+    }
+}
+
+fn clone_batch_error(error: &StorageError) -> StorageError {
+    match error {
+        StorageError::Sqlite(rusqlite::Error::SqliteFailure(code, message)) => {
+            StorageError::Sqlite(rusqlite::Error::SqliteFailure(*code, message.clone()))
+        }
+        other => StorageError::Sqlite(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+            Some(other.to_string()),
+        )),
+    }
+}
+
+/// Commits a batch of queued measurement writes using one savepoint per row.
+///
+/// Replies are sent only after the outer transaction commits. If `BEGIN IMMEDIATE` or `COMMIT`
+/// fails, the entire batch is retried once immediately in the same order. If the retry also
+/// fails, every waiting reply receives an error. Dropped receivers are ignored.
+pub(super) fn record_sample_batch(
+    connection: &mut Connection,
+    batch: Vec<(RideTelemetrySampleWrite, Reply<()>)>,
+) {
+    if batch.is_empty() {
+        return;
+    }
+    let mut last_failure = None;
+    for _attempt in 0..MAX_BATCH_ATTEMPTS {
+        let mut transaction = match begin_measurement_transaction(connection) {
+            Ok(transaction) => transaction,
+            Err(error) => {
+                last_failure = Some(BatchFailure::Begin(error));
+                continue;
+            }
+        };
+        let mut outcomes = Vec::with_capacity(batch.len());
+        for (sample, _) in &batch {
+            outcomes.push(record_sample_in_savepoint(&mut transaction, sample));
+        }
+        match commit_measurement_transaction(transaction) {
+            Ok(()) => {
+                for ((_, reply), result) in batch.into_iter().zip(outcomes) {
+                    let _ = reply.send(result);
+                }
+                return;
+            }
+            Err(error) => {
+                last_failure = Some(BatchFailure::Commit { outcomes, error });
+            }
+        }
+    }
+    match last_failure {
+        Some(BatchFailure::Begin(error)) => {
+            for (_, reply) in batch {
+                let _ = reply.send(Err(clone_batch_error(&error)));
+            }
+        }
+        Some(BatchFailure::Commit { outcomes, error }) => {
+            for ((_, reply), result) in batch.into_iter().zip(outcomes) {
+                let failure = match result {
+                    Err(row_error) => row_error,
+                    Ok(()) => clone_batch_error(&error),
+                };
+                let _ = reply.send(Err(failure));
+            }
+        }
+        None => {
+            for (_, reply) in batch {
+                let _ = reply.send(Err(StorageError::Sqlite(rusqlite::Error::InvalidQuery)));
+            }
+        }
+    }
 }
 
 fn resolve_next_sequence_and_segment(

@@ -6799,6 +6799,35 @@ pub struct MobileRideMapCoreOutcomeDto {
     pub snapshot: MobileRideMapCoreSnapshotDto,
 }
 
+/// Counters and latest failure observed for background ride-measurement writes.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideMeasurementWriteStatsDto {
+    /// Queued measurements committed by SQLite.
+    pub committed: u64,
+    /// Queued or late measurements rejected because the ride was no longer accepting samples.
+    pub rejected: u64,
+    /// Measurements dropped because a bounded queue was full.
+    pub dropped: u64,
+    /// Measurements that failed to commit (including worker stop or dropped reply).
+    pub failed: u64,
+    /// Error text from the most recent failed measurement write, if any.
+    pub last_error: Option<String>,
+}
+
+impl From<cutout_application::ride_recording::RideMeasurementWriteStats>
+    for MobileRideMeasurementWriteStatsDto
+{
+    fn from(stats: cutout_application::ride_recording::RideMeasurementWriteStats) -> Self {
+        Self {
+            committed: stats.committed,
+            rejected: stats.rejected,
+            dropped: stats.dropped,
+            failed: stats.failed,
+            last_error: stats.last_error,
+        }
+    }
+}
+
 /// Durable ride summary projection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileRideSummaryDto {
@@ -12165,6 +12194,12 @@ impl MobileRideMapCore {
     pub fn has_pending_location_writes(&self) -> bool {
         let state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         state.recording.has_pending_location_writes()
+    }
+
+    /// Returns counters and the latest failure observed for background ride-measurement writes.
+    pub fn measurement_write_stats(&self) -> MobileRideMeasurementWriteStatsDto {
+        let state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        state.recording.measurement_write_stats().into()
     }
 
     ///

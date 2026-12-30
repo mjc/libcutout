@@ -21,8 +21,8 @@ use cutout_ride_maps::{
 };
 use libcutout_persistence::{
     LocationWriteResult, MovingTimeCheckpoint, PendingLiveRideCreation, PendingLocationWrite,
-    PendingRideLifecycleTransition, PendingRideRestoreSnapshot, RecordingSpeed,
-    RecordingSpeedState, RideDatabase, RideId, RideLocationObservationCheckpoint,
+    PendingRideLifecycleTransition, PendingRideMeasurementWrite, PendingRideRestoreSnapshot,
+    RecordingSpeed, RecordingSpeedState, RideDatabase, RideId, RideLocationObservationCheckpoint,
     RideLocationObservationCheckpointOutcome, RideMotionObservation, RideRestoreSnapshot,
     RideStationaryLocationCheckpoint, RideTelemetrySampleWrite, StorageError,
 };
@@ -33,6 +33,46 @@ use std::{
 use thiserror::Error;
 
 const MAX_PENDING_LOCATION_WRITES: usize = 64;
+const MAX_PENDING_MEASUREMENT_WRITES: usize = 64;
+
+/// Counters and most recent failure observed for background ride-measurement writes.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RideMeasurementWriteStats {
+    /// Queued measurements committed by SQLite.
+    pub committed: u64,
+    /// Queued or late measurements rejected because the ride was no longer accepting samples.
+    pub rejected: u64,
+    /// Measurements dropped because the bounded database or pending queue was full.
+    pub dropped: u64,
+    /// Measurements that failed to commit (including worker stop or dropped reply).
+    pub failed: u64,
+    /// Error text from the most recent failed measurement write, if any.
+    pub last_error: Option<String>,
+}
+
+impl RideMeasurementWriteStats {
+    fn record_result(&mut self, result: &Result<(), StorageError>) {
+        match result {
+            Ok(()) => self.committed = self.committed.saturating_add(1),
+            Err(error) => self.record_error(error),
+        }
+    }
+
+    fn record_error(&mut self, error: &StorageError) {
+        match error {
+            StorageError::InvalidRideState(_) => {
+                self.rejected = self.rejected.saturating_add(1);
+            }
+            StorageError::QueueFull => {
+                self.dropped = self.dropped.saturating_add(1);
+            }
+            _ => {
+                self.failed = self.failed.saturating_add(1);
+                self.last_error = Some(error.to_string());
+            }
+        }
+    }
+}
 
 /// Verified vehicle-and-battery observation forwarded for durable ride history analytics.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -263,6 +303,8 @@ struct RecordingState {
     policy_before_pending_deletion: Option<(u64, MusicHistoryPolicy)>,
     pending_locations: VecDeque<PendingLocation>,
     settled_locations: VecDeque<RideLocationWriteOutcome>,
+    pending_measurements: VecDeque<PendingRideMeasurementWrite>,
+    measurement_write_stats: RideMeasurementWriteStats,
     next_location_request_id: u64,
     next_command_id: u64,
     pending_command_id: Option<u64>,
@@ -301,6 +343,8 @@ impl Default for RecordingState {
             policy_before_pending_deletion: None,
             pending_locations: VecDeque::new(),
             settled_locations: VecDeque::new(),
+            pending_measurements: VecDeque::new(),
+            measurement_write_stats: RideMeasurementWriteStats::default(),
             next_location_request_id: 1,
             next_command_id: 1,
             pending_command_id: None,
@@ -934,6 +978,7 @@ impl RideRecordingApplication {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         ensure_command(&state, id)?;
         state.settled_locations.extend(settled_locations);
+        settle_ready_measurement_writes(&mut state);
         if state.ride_id != Some(ride_id)
             || committed.is_some_and(|committed| {
                 committed.ride_id() != ride_id || committed.lifecycle() != transition.next()
@@ -1075,6 +1120,7 @@ impl RideRecordingApplication {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         ensure_command(&state, command_id)?;
         state.settled_locations.extend(settled_locations);
+        settle_ready_measurement_writes(&mut state);
         if state.ride_id != Some(ride_id)
             || committed.is_some_and(|committed| {
                 committed.ride_id() != ride_id || committed.lifecycle() != transition.next()
@@ -1440,6 +1486,7 @@ impl RideRecordingApplication {
     ) -> Result<bool, RideRecordingError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         require_ready(&state)?;
+        settle_ready_measurement_writes(&mut state);
         let Some(ride_id) = state.ride_id else {
             return Ok(false);
         };
@@ -1461,6 +1508,8 @@ impl RideRecordingApplication {
             && (input.charger_connected == Some(true)
                 || input.operating_state == RideOperatingState::Charging);
         if lifecycle != Some(RideLifecycleState::Active) && !qualified_charging_pause {
+            state.measurement_write_stats.rejected =
+                state.measurement_write_stats.rejected.saturating_add(1);
             return Ok(false);
         }
 
@@ -1505,11 +1554,33 @@ impl RideRecordingApplication {
             gps_speed_mm_per_s,
             battery_percent: input.battery_percent,
         };
-        match database.queue_ride_measurement(write) {
-            Ok(()) => Ok(true),
-            Err(StorageError::QueueFull | StorageError::InvalidRideState(_)) => Ok(false),
-            Err(error) => Err(error.into()),
+        if state.pending_measurements.len() >= MAX_PENDING_MEASUREMENT_WRITES {
+            state.measurement_write_stats.dropped =
+                state.measurement_write_stats.dropped.saturating_add(1);
+            return Ok(false);
         }
+        match database.queue_ride_measurement(write) {
+            Ok(pending) => {
+                state.pending_measurements.push_back(pending);
+                Ok(true)
+            }
+            Err(error @ (StorageError::QueueFull | StorageError::InvalidRideState(_))) => {
+                state.measurement_write_stats.record_error(&error);
+                Ok(false)
+            }
+            Err(error) => {
+                state.measurement_write_stats.record_error(&error);
+                Err(error.into())
+            }
+        }
+    }
+
+    /// Settles finished pending measurement writes without blocking and returns the cumulative counters.
+    #[must_use]
+    pub fn measurement_write_stats(&self) -> RideMeasurementWriteStats {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        settle_ready_measurement_writes(&mut state);
+        state.measurement_write_stats.clone()
     }
 
     /// Returns a fresh verified wheel observation that may share a location transaction.
@@ -1897,7 +1968,9 @@ impl RideRecordingApplication {
         if let Some(database) = self.database.as_ref() {
             database.wait_for_ride_checkpoint()?;
         }
-        Ok(self.poll_location_writes())
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        settle_ready_measurement_writes(&mut state);
+        Ok(settle_ready_location_writes(&mut state))
     }
 
     /// Reports whether a durable location outcome still needs publication.
@@ -1905,6 +1978,16 @@ impl RideRecordingApplication {
     pub fn has_pending_location_writes(&self) -> bool {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         !state.pending_locations.is_empty() || !state.settled_locations.is_empty()
+    }
+}
+
+fn settle_ready_measurement_writes(state: &mut RecordingState) {
+    while let Some(pending) = state.pending_measurements.front_mut() {
+        let Some(result) = pending.try_result() else {
+            break;
+        };
+        state.pending_measurements.pop_front();
+        state.measurement_write_stats.record_result(&result);
     }
 }
 
@@ -2882,5 +2965,449 @@ mod tests {
         assert_eq!(discarded.ride_id, Some(started.ride_id.unwrap()));
         assert_eq!(application.snapshot().ride_id, None);
         assert_eq!(application.snapshot().music_history_policy, None);
+    }
+
+    fn setup_verified_ride(
+        path: &std::path::Path,
+    ) -> (
+        RideDatabase,
+        RideRecordingApplication,
+        libcutout_persistence::RideId,
+        u64,
+    ) {
+        let database = RideDatabase::open(path).unwrap();
+        let application = RideRecordingApplication::new(database.clone());
+        let _ = application
+            .finish_restore(application.begin_restore().unwrap())
+            .unwrap();
+        let started = application
+            .finish_start(
+                application
+                    .begin_start(100, 1_700_000_000_000, None, None)
+                    .unwrap(),
+            )
+            .unwrap();
+        let ride_id = started.ride_id.unwrap();
+        let admission = application
+            .begin_verified_connection_admission(
+                "wheel-test",
+                110,
+                1,
+                cutout_music::MusicHistoryPolicy::Disabled,
+            )
+            .unwrap();
+        let _ = application
+            .finish_verified_connection_admission(admission)
+            .unwrap();
+        (database, application, ride_id, 1)
+    }
+
+    fn verified_measurement(
+        generation: u64,
+        monotonic_ms: u64,
+    ) -> super::RideVerifiedMeasurementInput {
+        super::RideVerifiedMeasurementInput {
+            verified_vehicle: VerifiedRideVehicle {
+                platform_identifier: "wheel-test".to_owned(),
+                connection_generation: generation,
+            },
+            pack_identity: Some("pack-a".to_owned()),
+            monotonic_ms,
+            wall_clock_ms: 1_700_000_000_000 + monotonic_ms,
+            voltage: Some(Measured::reported(cutout_core::Voltage::from_millivolts(
+                50_000,
+            ))),
+            battery_current: Some(Measured::reported(
+                cutout_core::BatteryCurrent::current_out(1_500),
+            )),
+            operating_state: cutout_core::RideOperatingState::Riding,
+            charger_connected: Some(false),
+            phase_current_ma: None,
+            pwm_permille: Some(400),
+            wheel_speed_mm_per_s: Some(3_000),
+            battery_percent: Some(85),
+        }
+    }
+
+    fn stored_monotonic_ms(
+        path: &std::path::Path,
+        ride_id: libcutout_persistence::RideId,
+    ) -> Vec<u64> {
+        let conn = rusqlite::Connection::open(path).unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT monotonic_ms FROM ride_telemetry_samples WHERE ride_id = ?1 ORDER BY sequence ASC",
+            )
+            .unwrap();
+        stmt.query_map([ride_id.uuid().to_string()], |row| row.get::<_, i64>(0))
+            .unwrap()
+            .map(|row| u64::try_from(row.unwrap()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn measurement_begin_failure_reaches_recording_counts_and_stop_succeeds() {
+        let _guard = DATABASE_TEST_LOCK.lock().unwrap();
+        RideDatabase::clear_measurement_failure_injection_for_test();
+        let path = database_path();
+        let (database, application, ride_id, generation) = setup_verified_ride(&path);
+
+        RideDatabase::inject_measurement_begin_failures_for_test(2);
+        assert!(
+            application
+                .record_verified_measurement(verified_measurement(generation, 200))
+                .unwrap()
+        );
+        let _ = application.checkpoint().unwrap();
+
+        let stats = application.measurement_write_stats();
+        assert_eq!(stats.committed, 0);
+        assert_eq!(stats.rejected, 0);
+        assert_eq!(stats.dropped, 0);
+        assert_eq!(stats.failed, 1);
+        assert!(
+            stats
+                .last_error
+                .as_deref()
+                .is_some_and(|msg| msg.contains("injected begin failure")),
+            "unexpected last_error: {:?}",
+            stats.last_error
+        );
+        assert_eq!(stored_monotonic_ms(&path, ride_id), Vec::<u64>::new());
+
+        let token = application.snapshot().command_token.unwrap();
+        let stopped = application
+            .finish_transition(
+                application
+                    .begin_transition(token, RideEvent::Stop, 500, None)
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(stopped.lifecycle, Some(RideLifecycleState::Stopped));
+
+        RideDatabase::clear_measurement_failure_injection_for_test();
+        database.shutdown().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn measurement_begin_failure_then_retry_commits_in_recording_counts() {
+        let _guard = DATABASE_TEST_LOCK.lock().unwrap();
+        RideDatabase::clear_measurement_failure_injection_for_test();
+        let path = database_path();
+        let (database, application, ride_id, generation) = setup_verified_ride(&path);
+
+        RideDatabase::inject_measurement_begin_failures_for_test(1);
+        assert!(
+            application
+                .record_verified_measurement(verified_measurement(generation, 200))
+                .unwrap()
+        );
+        let _ = application.checkpoint().unwrap();
+
+        let stats = application.measurement_write_stats();
+        assert_eq!(stats.committed, 1);
+        assert_eq!(stats.failed, 0);
+        assert_eq!(stats.last_error, None);
+        assert_eq!(stored_monotonic_ms(&path, ride_id), vec![200]);
+
+        RideDatabase::clear_measurement_failure_injection_for_test();
+        database.shutdown().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn measurement_row_failure_reaches_recording_counts_and_keeps_good_rows() {
+        let _guard = DATABASE_TEST_LOCK.lock().unwrap();
+        RideDatabase::clear_measurement_failure_injection_for_test();
+        let path = database_path();
+        let (database, application, ride_id, generation) = setup_verified_ride(&path);
+
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER reject_bad_row
+             BEFORE INSERT ON ride_telemetry_samples
+             WHEN NEW.monotonic_ms = 250
+             BEGIN
+                 SELECT RAISE(ABORT, 'injected row failure');
+             END;",
+        )
+        .unwrap();
+
+        assert!(
+            application
+                .record_verified_measurement(verified_measurement(generation, 200))
+                .unwrap()
+        );
+        assert!(
+            application
+                .record_verified_measurement(verified_measurement(generation, 250))
+                .unwrap()
+        );
+        assert!(
+            application
+                .record_verified_measurement(verified_measurement(generation, 300))
+                .unwrap()
+        );
+        let _ = application.checkpoint().unwrap();
+
+        let stats = application.measurement_write_stats();
+        assert_eq!(stats.committed, 2);
+        assert_eq!(stats.failed, 1);
+        assert_eq!(stats.rejected, 0);
+        assert_eq!(stats.dropped, 0);
+        assert!(
+            stats
+                .last_error
+                .as_deref()
+                .is_some_and(|msg| msg.contains("injected row failure")),
+            "unexpected last_error: {:?}",
+            stats.last_error
+        );
+        assert_eq!(stored_monotonic_ms(&path, ride_id), vec![200, 300]);
+
+        drop(conn);
+        database.shutdown().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn measurement_commit_failure_reaches_recording_counts_and_stop_succeeds() {
+        let _guard = DATABASE_TEST_LOCK.lock().unwrap();
+        RideDatabase::clear_measurement_failure_injection_for_test();
+        let path = database_path();
+        let (database, application, ride_id, generation) = setup_verified_ride(&path);
+
+        RideDatabase::inject_measurement_commit_failures_for_test(2);
+        assert!(
+            application
+                .record_verified_measurement(verified_measurement(generation, 200))
+                .unwrap()
+        );
+        let token = application.snapshot().command_token.unwrap();
+        let stopped = application
+            .finish_transition(
+                application
+                    .begin_transition(token, RideEvent::Stop, 500, None)
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(stopped.lifecycle, Some(RideLifecycleState::Stopped));
+
+        let stats = application.measurement_write_stats();
+        assert_eq!(stats.committed, 0);
+        assert_eq!(stats.failed, 1);
+        assert!(
+            stats
+                .last_error
+                .as_deref()
+                .is_some_and(|msg| msg.contains("injected commit failure")),
+            "unexpected last_error: {:?}",
+            stats.last_error
+        );
+        assert_eq!(stored_monotonic_ms(&path, ride_id), Vec::<u64>::new());
+
+        RideDatabase::clear_measurement_failure_injection_for_test();
+        database.shutdown().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn measurement_commit_failure_then_retry_commits_in_order() {
+        let _guard = DATABASE_TEST_LOCK.lock().unwrap();
+        RideDatabase::clear_measurement_failure_injection_for_test();
+        let path = database_path();
+        let (database, application, ride_id, generation) = setup_verified_ride(&path);
+
+        let locker = rusqlite::Connection::open(&path).unwrap();
+        locker.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+
+        RideDatabase::inject_measurement_commit_failures_for_test(1);
+        for mono_ms in [200_u64, 250, 300] {
+            assert!(
+                application
+                    .record_verified_measurement(verified_measurement(generation, mono_ms))
+                    .unwrap()
+            );
+        }
+        locker.execute_batch("COMMIT;").unwrap();
+        drop(locker);
+
+        let _ = application.checkpoint().unwrap();
+        let stats = application.measurement_write_stats();
+        assert_eq!(stats.committed, 3);
+        assert_eq!(stats.failed, 0);
+        assert_eq!(stats.last_error, None);
+        assert_eq!(stored_monotonic_ms(&path, ride_id), vec![200, 250, 300]);
+
+        RideDatabase::clear_measurement_failure_injection_for_test();
+        database.shutdown().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn measurement_db_queue_full_and_pending_cap_reach_recording_counts_as_dropped() {
+        let _guard = DATABASE_TEST_LOCK.lock().unwrap();
+        RideDatabase::clear_measurement_failure_injection_for_test();
+
+        // 1. Database bounded queue full (with pending_measurements below its cap).
+        let path_db = database_path();
+        let (database, application, _ride_id, generation) = setup_verified_ride(&path_db);
+        let locker = rusqlite::Connection::open(&path_db).unwrap();
+        locker.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+        assert!(
+            application
+                .record_verified_measurement(verified_measurement(generation, 200))
+                .unwrap()
+        );
+        let mut checkpoints = Vec::new();
+        for _ in 0..200 {
+            match database.queue_ride_checkpoint() {
+                Ok(ticket) => checkpoints.push(ticket),
+                Err(StorageError::QueueFull) => break,
+                Err(other) => panic!("unexpected checkpoint error: {other}"),
+            }
+        }
+        assert!(
+            !application
+                .record_verified_measurement(verified_measurement(generation, 250))
+                .unwrap()
+        );
+        assert_eq!(application.measurement_write_stats().dropped, 1);
+        locker.execute_batch("COMMIT;").unwrap();
+        drop(locker);
+        for checkpoint in checkpoints {
+            checkpoint.wait_result().unwrap();
+        }
+        let _ = application.checkpoint().unwrap();
+        let stats = application.measurement_write_stats();
+        assert_eq!(stats.committed, 1);
+        assert_eq!(stats.dropped, 1);
+        assert_eq!(stats.failed, 0);
+        database.shutdown().unwrap();
+        let _ = std::fs::remove_file(path_db);
+
+        // 2. Application pending_measurements bounded queue cap.
+        let path_cap = database_path();
+        let (database, application, _ride_id, generation) = setup_verified_ride(&path_cap);
+        let locker = rusqlite::Connection::open(&path_cap).unwrap();
+        locker.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+        let mut accepted = 0_u64;
+        let mut dropped = 0_u64;
+        for idx in 0..70_u64 {
+            if application
+                .record_verified_measurement(verified_measurement(generation, 200 + idx))
+                .unwrap()
+            {
+                accepted += 1;
+            } else {
+                dropped += 1;
+            }
+        }
+        assert_eq!(accepted, 64);
+        assert_eq!(dropped, 6);
+        assert_eq!(application.measurement_write_stats().dropped, 6);
+        locker.execute_batch("COMMIT;").unwrap();
+        drop(locker);
+        let _ = application.checkpoint().unwrap();
+        let stats = application.measurement_write_stats();
+        assert_eq!(stats.committed, 64);
+        assert_eq!(stats.dropped, 6);
+        assert_eq!(stats.failed, 0);
+        database.shutdown().unwrap();
+        let _ = std::fs::remove_file(path_cap);
+    }
+
+    #[test]
+    fn measurement_late_sample_for_finished_ride_counts_as_rejected_and_gps_still_works() {
+        let _guard = DATABASE_TEST_LOCK.lock().unwrap();
+        RideDatabase::clear_measurement_failure_injection_for_test();
+        let path = database_path();
+        let (database, application, ride_id, generation) = setup_verified_ride(&path);
+
+        // Force a row failure first, then verify GPS admission and checkpoint still succeed.
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER reject_once
+             BEFORE INSERT ON ride_telemetry_samples
+             BEGIN
+                 SELECT RAISE(ABORT, 'row boom');
+             END;",
+        )
+        .unwrap();
+        assert!(
+            application
+                .record_verified_measurement(verified_measurement(generation, 150))
+                .unwrap()
+        );
+        let fix = LocationSample::new(
+            Coordinate::from_degrees(39.7, -104.9).unwrap(),
+            MonotonicMilliseconds::new(160),
+            WallClockUnixMilliseconds::new(1_700_000_000_160),
+            Some(10_000),
+            LocationSource::Live,
+        );
+        assert!(matches!(
+            application.admit_location(fix).unwrap(),
+            super::RideLocationAdmission::Queued { .. }
+        ));
+        let outcomes = application.checkpoint().unwrap();
+        assert_eq!(outcomes.len(), 1);
+        assert!(outcomes[0].result.is_ok());
+        assert_eq!(application.measurement_write_stats().failed, 1);
+
+        // Finish the ride in SQLite behind the application's back so the worker rejects the sample.
+        database
+            .transition_at(ride_id, RideEvent::Stop, 300)
+            .unwrap();
+        assert!(
+            application
+                .record_verified_measurement(verified_measurement(generation, 350))
+                .unwrap()
+        );
+        let _ = application.checkpoint().unwrap();
+        assert_eq!(application.measurement_write_stats().rejected, 1);
+
+        // Stopping through the in-memory state after syncing is rejected cleanly without panicking.
+        drop(conn);
+        database.shutdown().unwrap();
+        let _ = std::fs::remove_file(path);
+
+        // Also test late sample after application has already settled Pause / Stop.
+        let path2 = database_path();
+        let (database2, application2, _ride_id2, generation2) = setup_verified_ride(&path2);
+        assert!(
+            application2
+                .record_verified_measurement(verified_measurement(generation2, 200))
+                .unwrap()
+        );
+        let token = application2.snapshot().command_token.unwrap();
+        let paused = application2
+            .finish_transition(
+                application2
+                    .begin_transition(token, RideEvent::Pause, 300, None)
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(paused.lifecycle, Some(RideLifecycleState::Paused));
+        assert_eq!(application2.measurement_write_stats().committed, 1);
+
+        let stopped = application2
+            .finish_transition(
+                application2
+                    .begin_transition(paused.command_token.unwrap(), RideEvent::Stop, 400, None)
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(stopped.lifecycle, Some(RideLifecycleState::Stopped));
+        assert!(
+            !application2
+                .record_verified_measurement(verified_measurement(generation2, 450))
+                .unwrap()
+        );
+        assert_eq!(application2.measurement_write_stats().rejected, 1);
+
+        database2.shutdown().unwrap();
+        let _ = std::fs::remove_file(path2);
     }
 }

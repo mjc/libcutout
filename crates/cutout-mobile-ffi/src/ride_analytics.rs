@@ -1946,6 +1946,12 @@ mod tests {
 
         // Stopping goes through the same persistence FIFO after the queued measurements.
         let stopped = core.stop(12_000).unwrap();
+        let write_stats = core.measurement_write_stats();
+        assert_eq!(write_stats.committed, 5);
+        assert_eq!(write_stats.rejected, 0);
+        assert_eq!(write_stats.dropped, 0);
+        assert_eq!(write_stats.failed, 0);
+        assert_eq!(write_stats.last_error, None);
         let ride_uuid = stopped.ride_id;
         core.save().unwrap();
         drop(core);
