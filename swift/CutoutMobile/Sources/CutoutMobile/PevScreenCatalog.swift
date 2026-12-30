@@ -583,7 +583,7 @@ extension DevicePickerCandidateSupport {
         case .supported:
             self = .supported(
                 connectionRoute: dto.connectionRoute.map(DevicePickerConnectionRoute.init),
-                electricUnicycleModel: dto.electricUnicycleModel.map(ElectricUnicycleModel.init)
+                electricUnicycleModel: dto.electricUnicycleModel
             )
         case .probeRecommended:
             self = .probeRecommended(disabledReason: dto.disabledReason ?? dto.detail)
@@ -685,7 +685,7 @@ public struct DevicePickerDiscoveryCandidate: Equatable, Hashable, Sendable {
             rowState: DevicePickerRowState(action: candidate.recommendedAction),
             section: DevicePickerRowSection(section: candidate.section),
             advertisedName: advertisedName,
-            protocolFamily: candidate.protocolFamily.map(DeviceDetectionProtocolFamily.init)
+            protocolFamily: candidate.protocolFamily
         )
     }
 

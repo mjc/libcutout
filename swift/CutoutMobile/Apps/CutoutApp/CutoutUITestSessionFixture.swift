@@ -850,7 +850,7 @@ import Foundation
                 voltage: Voltage(value: 82_000),
                 faultSummary: "BMS found, map unknown",
                 faultDetail: "Awaiting a verified topology.",
-                faults: [BmsFault(code: "0x0040", label: "needs decoder", level: .warning)],
+                faults: [BmsFault(code: "0x0040", label: "needs decoder", alertLevel: .warning)],
                 captureActionTitle: "Record unsupported pack",
                 captureActionState: "disabled for launch"
             )

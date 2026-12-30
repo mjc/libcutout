@@ -326,7 +326,7 @@ final class DeviceSessionTransportTests: XCTestCase {
             advertisement: CoreBluetoothAdvertisement(
                 peripheralIdentifier: CoreBluetoothPeripheralIdentifier(token.platformIdentifier), localName: nil,
                 advertisedServiceUuids: []),
-            writeLimit: TransportWriteLimitBytes(writeLimit), operationSink: sink,
+            writeLimit: TransportWriteLimitBytes(bytes: writeLimit), operationSink: sink,
             queue: queue,
             clock: clock
         )
@@ -990,7 +990,7 @@ final class DeviceSessionTransportTests: XCTestCase {
     }
 
     func testPlannerDistinguishesWriteWithResponse() {
-        let planner = CoreBluetoothTransportPlanner(writeLimit: TransportWriteLimitBytes(20))
+        let planner = CoreBluetoothTransportPlanner(writeLimit: TransportWriteLimitBytes(bytes: 20))
         let dto = MobileSessionOutputDto(
             kind: .write,
             channel: BluetoothUuid.vescNordicUartWrite.bytes,

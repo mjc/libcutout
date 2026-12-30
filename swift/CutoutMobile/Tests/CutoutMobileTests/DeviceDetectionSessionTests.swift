@@ -350,19 +350,17 @@ final class DeviceDetectionSessionTests: XCTestCase {
     }
 
     func testResolvedProtocolFamilyWinsOverUnrelatedProbeTimeout() {
-        let resolution = DeviceDetectionResolution(
-            DeviceDetectionResolutionRecord(
-                protocolFamily: .veteranLeaperkimNosfet,
-                awaitsPassiveEvidence: false,
-                protocolConflict: false,
-                veteranProtocolModelId: nil,
-                advertisedName: nil,
-                modelBanner: nil,
-                firmwareBanner: nil,
-                imuBanner: nil,
-                missingProbeResponse: .begodeName,
-                malformedProbeResponse: nil
-            )
+        let resolution = DeviceDetectionResolutionRecord(
+            protocolFamily: .veteranLeaperkimNosfet,
+            awaitsPassiveEvidence: false,
+            protocolConflict: false,
+            veteranProtocolModelId: nil,
+            advertisedName: nil,
+            modelBanner: nil,
+            firmwareBanner: nil,
+            imuBanner: nil,
+            missingProbeResponse: .begodeName,
+            malformedProbeResponse: nil
         )
 
         XCTAssertEqual(

@@ -189,7 +189,7 @@ struct IdentificationProbeTransportCoordinator {
         using sink: any CoreBluetoothOperationSink
     ) {
         let planner = CoreBluetoothTransportPlanner(writeLimit: writeLimit)
-        let outputs = vescIdentificationRequests(monotonicMs: now.dto, maxWriteLen: writeLimit.dto)
+        let outputs = vescIdentificationRequests(monotonicMs: now.dto, maxWriteLen: writeLimit)
         for output in outputs {
             for operation in planner.plan(action: SessionAction(output)) {
                 guard case .writeWithoutResponse(let channel, let bytes) = operation else { continue }
@@ -477,7 +477,7 @@ public final class CutoutSessionCore: NSObject {
         let view = rustSessionState.linkView()
         if case .connecting(let model) = SessionConnectionPhase.fromLink(view) { return model }
         let family = view.session.identity?.protocol ?? view.label?.family
-        return family.map(DeviceDetectionProtocolFamily.init)?.electricUnicycleModel
+        return family?.electricUnicycleModel
     }
     public var settings: DeviceSettings {
         rustSessionState.settings()
@@ -1819,7 +1819,7 @@ public final class CutoutSessionCore: NSObject {
             _ = rustSessionState.observeLink(
                 event: .identify(identifier: platformIdentifier),
                 label: MobileLinkLabelDto(
-                    title: testScript.candidate.displayName, route: nil, family: detectedProtocol?.dto),
+                    title: testScript.candidate.displayName, route: nil, family: detectedProtocol),
                 diagnostic: nil)
             restoreUserVehicleKind(for: token)
             if let vescBoardProfile {
@@ -2328,7 +2328,7 @@ public final class CutoutSessionCore: NSObject {
             displayName: advertisement.localName
                 ?? protocolIdentityFallbackDisplayName(
                     protocolFamily: resolution.protocolFamily,
-                    catalogProtocolID: resolution.catalogProtocolID
+                    catalogProtocolID: resolution.catalogProtocolId
                 )
         )
         guard candidate.isPickerCandidate else {
@@ -2592,7 +2592,7 @@ public final class CutoutSessionCore: NSObject {
         token: ConnectionAttemptToken,
         advertisement: CoreBluetoothAdvertisement,
         sink: CoreBluetoothOperationSink,
-        writeLimit: TransportWriteLimitBytes = TransportWriteLimitBytes(23)
+        writeLimit: TransportWriteLimitBytes = TransportWriteLimitBytes(bytes: 23)
     ) -> DeviceSessionTransport {
         let owner = DeviceSessionTransport(
             state: rustSessionState, token: token, advertisement: advertisement,
@@ -2634,7 +2634,7 @@ public final class CutoutSessionCore: NSObject {
                 advertisement: advertisement,
                 sink: self,
                 writeLimit: TransportWriteLimitBytes(
-                    UInt16(clamping: peripheral.maximumWriteValueLength(for: .withoutResponse))
+                    bytes: UInt16(clamping: peripheral.maximumWriteValueLength(for: .withoutResponse))
                 )
             )
             liveOwner = owner
@@ -4366,7 +4366,7 @@ extension CutoutSessionCore {
             let resolution = rustSessionState.observeConnectionNotificationOnChannel(
                 token: token, channel: channel.bytes, service: service, bytes: bytes)
         {
-            current = DeviceDetectionResolution(resolution)
+            current = resolution
         } else if connectionAttempt == nil {
             // Standalone decoder fixtures have no platform connection attempt.
             current = identificationProbeTransport.observeNotification(channel: channel, bytes: bytes)
@@ -4517,7 +4517,7 @@ extension CutoutSessionCore {
         clearProtocolDetectionExpiry()
         guard let identity = resolved.identity else { return false }
         let route = DevicePickerConnectionRoute(vehicleKind: identity.vehicleKind)
-        let family = DeviceDetectionProtocolFamily(identity.protocol)
+        let family = identity.protocol
         annotateDetection("protocol_detection_resolved=\(family.detectionAnnotation)")
         if let route { annotateDetection("route=\(route.rawValue)") }
         buildOwner(for: peripheral)
@@ -4549,7 +4549,8 @@ extension CutoutSessionCore {
         let vescNotifyActive = subscribedCharacteristics[.vescNordicUartNotify]?.isNotifying == true
         let hasDiscoverySubscriptions = !subscribedCharacteristics.isEmpty
         let maxWriteLen = peripheral.map {
-            TransportWriteLimitBytes(UInt16(clamping: max($0.maximumWriteValueLength(for: .withoutResponse), 20))).dto
+            TransportWriteLimitBytes(
+                bytes: UInt16(clamping: max($0.maximumWriteValueLength(for: .withoutResponse), 20)))
         }
         switch rustSessionState.nextProtocolProbeAction(
             token: token,
@@ -4563,7 +4564,7 @@ extension CutoutSessionCore {
             break
         case .sendVescIdentification(let requests, let recheckAfterMs):
             let reported = peripheral?.maximumWriteValueLength(for: .withoutResponse) ?? 20
-            let limit = TransportWriteLimitBytes(UInt16(clamping: max(reported, 20)))
+            let limit = TransportWriteLimitBytes(bytes: UInt16(clamping: max(reported, 20)))
             let planner = CoreBluetoothTransportPlanner(writeLimit: limit)
             for output in requests {
                 for operation in planner.plan(action: SessionAction(output)) {

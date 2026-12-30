@@ -121,7 +121,7 @@ extension ConnectionSelection {
             case .scooter: .scooter
             case nil: nil
             }
-        return MobileLinkLabelDto(title: title, route: kind, family: protocolFamily?.dto)
+        return MobileLinkLabelDto(title: title, route: kind, family: protocolFamily)
     }
 }
 

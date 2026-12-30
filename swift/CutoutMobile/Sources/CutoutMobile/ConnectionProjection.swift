@@ -4,7 +4,7 @@ extension SessionConnectionPhase {
     public var linkDiagnostic: MobileLinkDiagnosticDto? {
         switch self {
         case .bluetoothUnavailable(let raw): .unavailable(raw: Int32(clamping: raw))
-        case .connecting(let model): .connecting(model: model.dto)
+        case .connecting(let model): .connecting(model: model)
         case .failed(let failure): failure.linkDiagnostic
         default: nil
         }
@@ -84,7 +84,7 @@ extension SessionConnectionPhase {
             if case .unavailable(let raw) = view.diagnostic { return .bluetoothUnavailable(rawState: Int(raw)) }
             return .bluetoothUnavailable(rawState: 0)
         case .connecting:
-            if case .connecting(let model) = view.diagnostic { return .connecting(model: ElectricUnicycleModel(model)) }
+            if case .connecting(let model) = view.diagnostic { return .connecting(model: model) }
             return .discoveringServices
         case .discovering, .retrying: return .discoveringServices
         case .subscribing: return .subscribing

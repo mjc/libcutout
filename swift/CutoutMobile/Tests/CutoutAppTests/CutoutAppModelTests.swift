@@ -5694,7 +5694,7 @@ extension CutoutAppModelTests {
         let model = CutoutAppModel(core: driver)
         model.start()
 
-        let footpadBoth = FootpadTelemetry(state: 0x03, contactState: .both)
+        let footpadBoth = FootpadTelemetry(state: 0x03, contactState: .both, adc1Milliunits: nil, adc2Milliunits: nil)
 
         let ready = model.resolveHorizonOperatingProjection(
             vehicleKind: .onewheel,
@@ -5901,7 +5901,8 @@ extension CutoutAppModelTests {
             controllerState: .armed)
         let onewheel = VescRideSnapshot(
             title: "Refloat Onewheel", vehicleKind: .onewheel, application: .refloat,
-            controllerState: .armed, footpad: FootpadTelemetry(state: 3, contactState: .both))
+            controllerState: .armed,
+            footpad: FootpadTelemetry(state: 3, contactState: .both, adc1Milliunits: nil, adc2Milliunits: nil))
 
         XCTAssertFalse(
             vescDebugRows(skateboard, phase: .live, notificationCount: 1).contains { $0.id == "footpad" })
@@ -6512,7 +6513,7 @@ extension CutoutAppModelTests {
                     operatingState: .riding,
                     pwmObservedAt: staleAt,
                     pwm: DutyCycle(permille: 900),
-                    footpad: FootpadTelemetry(state: 3, contactState: .both)
+                    footpad: FootpadTelemetry(state: 3, contactState: .both, adc1Milliunits: nil, adc2Milliunits: nil)
                 ),
                 lastUpdate: staleAt
             )

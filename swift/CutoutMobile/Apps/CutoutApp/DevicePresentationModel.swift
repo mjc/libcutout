@@ -185,7 +185,7 @@ final class DevicePresentationModel {
             platformIdentifier: id,
             title: view.label?.title ?? vehicleName(for: id) ?? localizedAppText("setup.device"),
             route: identity.map { DevicePickerConnectionRoute(vehicleKind: $0.vehicleKind) } ?? hint,
-            protocolFamily: (identity?.protocol ?? view.label?.family).map(DeviceDetectionProtocolFamily.init))
+            protocolFamily: identity?.protocol ?? view.label?.family)
         switch view.stage {
         case .live: return .connected(selection)
         case .failed: return .failed(selection, view.diagnostic?.failure ?? .identificationFailed(.timedOut))

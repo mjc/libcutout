@@ -398,7 +398,7 @@ final class WatchSnapshotTests: XCTestCase {
         let livePad = TelemetrySnapshot(
             at: .init(4900),
             operatingState: .riding,
-            footpad: FootpadTelemetry(state: 3, contactState: .both),
+            footpad: FootpadTelemetry(state: 3, contactState: .both, adc1Milliunits: nil, adc2Milliunits: nil),
             footpadContactObservedAt: .init(4900))
         dropout.setTelemetry(
             .init(telemetry: livePad), now: .init(5000), board: true, vehicleKind: .onewheel)
@@ -491,7 +491,7 @@ final class WatchSnapshotTests: XCTestCase {
             operatingState: .riding,
             footpad: FootpadTelemetry(
                 state: 0,
-                contactState: .none,
+                contactState: FootpadContactState.none,
                 adc1Milliunits: 0,
                 adc2Milliunits: nil,
                 adc1ScaleMaxMilliunits: 4095),
@@ -531,7 +531,7 @@ final class WatchSnapshotTests: XCTestCase {
             at: .init(10_000), speed: .init(value: 3000), speedObservedAt: .init(10_000),
             operatingState: .riding, vescStopReason: .switchFull,
             footpad: FootpadTelemetry(
-                state: 3, contactState: .both, adc1Milliunits: 2880, adc1ScaleMaxMilliunits: 4095),
+                state: 3, contactState: .both, adc1Milliunits: 2880, adc2Milliunits: nil, adc1ScaleMaxMilliunits: 4095),
             footpadContactObservedAt: .init(9000), footpadAdc1ObservedAt: .init(8500))
         var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
         frame.setTelemetry(
@@ -651,7 +651,8 @@ final class WatchSnapshotTests: XCTestCase {
             speed: .init(value: 0),
             speedObservedAt: .init(4900),
             operatingState: .parked,
-            footpad: FootpadTelemetry(state: 0, contactState: .none, adc1Milliunits: 0, adc2Milliunits: 0))
+            footpad: FootpadTelemetry(
+                state: 0, contactState: FootpadContactState.none, adc1Milliunits: 0, adc2Milliunits: 0))
         parked.setTelemetry(.init(telemetry: parkedTelemetry), now: .init(5000), board: true, vehicleKind: .onewheel)
         XCTAssertTrue(parked.isParked)
         XCTAssertFalse(parked.isBalancing)
@@ -823,7 +824,7 @@ final class WatchSnapshotTests: XCTestCase {
                     condition: .live,
                     vehicleKind: .onewheel,
                     operatingState: operatingState,
-                    chargeMode: chargeMode?.mobileValue,
+                    chargeMode: chargeMode,
                     speedMmPerS: speedMmPerS,
                     powerMilliwatts: 0,
                     batteryPercent: batteryPercent,

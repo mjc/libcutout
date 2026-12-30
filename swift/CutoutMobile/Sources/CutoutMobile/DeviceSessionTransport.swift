@@ -29,7 +29,7 @@ final class DeviceSessionTransport: @unchecked Sendable {
         }
 
         var disposition: CoreBluetoothWriteDisposition {
-            CoreBluetoothWriteDisposition(aggregateWriteDispositions(chunks: chunks.map(\.pevcapDisposition)))
+            aggregateWriteDispositions(chunks: chunks)
         }
     }
 
@@ -90,7 +90,7 @@ final class DeviceSessionTransport: @unchecked Sendable {
     }
 
     func configureChargeEstimate(profile: ChargeEstimateProfile) {
-        applyChargeProfile(profile.dto)
+        applyChargeProfile(profile)
     }
 
     func clearChargeEstimateProfile() {
@@ -271,7 +271,7 @@ final class DeviceSessionTransport: @unchecked Sendable {
             let step = state.ingestDeviceSession(
                 token: token,
                 input: MobileSessionInputDto(
-                    kind: kind, monotonicMs: at.dto, maxWriteLen: writeLimit?.dto,
+                    kind: kind, monotonicMs: at.dto, maxWriteLen: writeLimit,
                     channel: channel, bytes: bytes, service: service
                 ))
         else {

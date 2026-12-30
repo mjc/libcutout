@@ -326,7 +326,7 @@ final class BmsSnapshotContractTests: XCTestCase {
                 )
             ],
             faults: [
-                BmsFault(code: "0x0040", label: "needs decoder", level: .critical)
+                BmsFault(code: "0x0040", label: "needs decoder", alertLevel: .critical)
             ],
             captureActionTitle: "record unsupported pack",
             captureActionState: "disabled for launch"
@@ -395,7 +395,7 @@ final class BmsSnapshotContractTests: XCTestCase {
             faultSummary: "BMS found, map unknown",
             faultDetail: "show raw-safe info until topology is confirmed",
             groups: [],
-            faults: [BmsFault(code: "0x0040", label: "needs decoder", level: .critical)],
+            faults: [BmsFault(code: "0x0040", label: "needs decoder", alertLevel: .critical)],
             captureActionTitle: "record unsupported pack",
             captureActionState: "disabled for launch"
         )
@@ -434,7 +434,7 @@ final class BmsSnapshotContractTests: XCTestCase {
                 BmsGroupSnapshot(index: 17, voltage: Voltage(value: 4_071), alertLevel: .warning)
             ],
             faults: [
-                BmsFault(code: "0x0040", label: "needs decoder", level: .critical)
+                BmsFault(code: "0x0040", label: "needs decoder", alertLevel: .critical)
             ],
             captureActionTitle: "record pack",
             captureActionState: "disabled"
@@ -719,7 +719,7 @@ final class BmsSnapshotContractTests: XCTestCase {
             faultSummary: "BMS found, map unknown",
             faultDetail: "show raw-safe info until topology is confirmed",
             faults: [
-                BmsFault(code: "0x0040", label: "needs decoder", level: .critical)
+                BmsFault(code: "0x0040", label: "needs decoder", alertLevel: .critical)
             ],
             captureActionTitle: "record unsupported pack",
             captureActionState: "disabled for launch"

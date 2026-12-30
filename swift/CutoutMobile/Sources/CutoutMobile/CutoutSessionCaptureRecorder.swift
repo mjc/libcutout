@@ -301,7 +301,7 @@ final class CutoutSessionCaptureRecorder: CutoutSessionCaptureRecording {
                 characteristic: characteristic.bytes,
                 service: service.bytes,
                 bytes: bytes,
-                telemetry: telemetry?.dto,
+                telemetry: telemetry,
                 semanticTelemetry: semanticTelemetry,
                 evidence: evidence
             )
@@ -375,7 +375,7 @@ final class CutoutSessionCaptureRecorder: CutoutSessionCaptureRecording {
                 characteristic: channel.bytes,
                 bytes: bytes,
                 writeId: writeID,
-                disposition: disposition.pevcapDisposition
+                disposition: disposition
             )
         }
     }

@@ -119,7 +119,7 @@ extension WatchSnapshot {
             vehicleKind: vehicleKind,
             displayKind: displayKind,
             operating: operatingProjection,
-            chargeMode: t.chargeMode?.mobileValue,
+            chargeMode: t.chargeMode,
             ridge: ridge,
             warning: t.vescWarning ?? .none,
             stop: t.vescStopReason ?? .none,

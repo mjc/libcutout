@@ -1081,7 +1081,7 @@ final class CutoutAppModel {
             vehicleKind: vehicleKind,
             displayKind: displayKind,
             flow: telemetry?.horizonPowerFlowInput(now: sampleNow),
-            chargeMode: telemetry?.chargeMode?.mobileValue,
+            chargeMode: telemetry?.chargeMode,
             batteryPercent: batteryPercent.map { UInt8(clamping: $0) },
             ridge: horizonFootpadProjection(telemetry: telemetry, vehicleKind: vehicleKind, now: sampleNow)
         )
@@ -1116,7 +1116,7 @@ final class CutoutAppModel {
                 packRevision: batterySetup?.packRevision,
                 vescApplication: session?.identity?.protocol == .vesc ? session?.identity?.vescApplication : nil
             ),
-            chargeMode: telemetry.chargeMode?.mobileValue,
+            chargeMode: telemetry.chargeMode,
             batteryPercent: batteryReading.map { UInt8($0.percent) },
             packCapacityWh: telemetry.packCapacityWh,
             batteryObservedAtMs: batteryReading?.observedAtMs

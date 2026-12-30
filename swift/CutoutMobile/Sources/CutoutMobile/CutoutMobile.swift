@@ -66,55 +66,11 @@ public struct MonotonicMilliseconds: Equatable, Hashable, Sendable {
     }
 }
 
-public struct TransportWriteLimitBytes: Equatable, Hashable, Sendable {
-    public let rawValue: UInt16
+public typealias TransportWriteLimitBytes = CutoutMobileFFI.MobileTransportWriteLimitDto
 
-    public init(_ rawValue: UInt16) {
-        self.rawValue = rawValue
-    }
+public typealias DeviceDetectionProtocolFamily = CutoutMobileFFI.MobileProtocolFamilyDto
 
-    var dto: MobileTransportWriteLimitDto {
-        MobileTransportWriteLimitDto(bytes: rawValue)
-    }
-}
-
-public enum DeviceDetectionProtocolFamily: Equatable, Hashable, Sendable {
-    case veteranLeaperkimNosfet
-    case begodeGotway
-    case vesc
-    case backfire
-    case catalog
-
-    public init(_ dto: MobileProtocolFamilyDto) {
-        switch dto {
-        case .veteranLeaperkimNosfet:
-            self = .veteranLeaperkimNosfet
-        case .begodeGotway:
-            self = .begodeGotway
-        case .vesc:
-            self = .vesc
-        case .backfire:
-            self = .backfire
-        case .catalog:
-            self = .catalog
-        }
-    }
-
-    public var dto: MobileProtocolFamilyDto {
-        switch self {
-        case .veteranLeaperkimNosfet:
-            .veteranLeaperkimNosfet
-        case .begodeGotway:
-            .begodeGotway
-        case .vesc:
-            .vesc
-        case .backfire:
-            .backfire
-        case .catalog:
-            .catalog
-        }
-    }
-
+extension DeviceDetectionProtocolFamily {
     var electricUnicycleModel: ElectricUnicycleModel? {
         switch self {
         case .veteranLeaperkimNosfet: .aero
@@ -138,61 +94,8 @@ public enum DeviceDetectionProtocolFamily: Equatable, Hashable, Sendable {
     }
 }
 
-public enum DeviceDetectionPendingProbe: Equatable, Hashable, Sendable {
-    case begodeName
-    case begodeFirmware
-    case begodeImu
-
-    fileprivate init(_ dto: MobilePendingProbeDto) {
-        switch dto {
-        case .begodeName:
-            self = .begodeName
-        case .begodeFirmware:
-            self = .begodeFirmware
-        case .begodeImu:
-            self = .begodeImu
-        }
-    }
-
-    fileprivate var dto: MobilePendingProbeDto {
-        switch self {
-        case .begodeName:
-            .begodeName
-        case .begodeFirmware:
-            .begodeFirmware
-        case .begodeImu:
-            .begodeImu
-        }
-    }
-}
-
-public struct DeviceDetectionResolution: Equatable, Hashable, Sendable {
-    public let protocolFamily: DeviceDetectionProtocolFamily?
-    public let catalogProtocolID: String?
-    public let awaitsPassiveEvidence: Bool
-    public let protocolConflict: Bool
-    public let veteranProtocolModelID: UInt16?
-    public let advertisedName: Data?
-    public let modelBanner: Data?
-    public let firmwareBanner: Data?
-    public let imuBanner: Data?
-    public let missingProbeResponse: DeviceDetectionPendingProbe?
-    public let malformedProbeResponse: DeviceDetectionPendingProbe?
-
-    init(_ record: DeviceDetectionResolutionRecord) {
-        self.protocolFamily = record.protocolFamily.map(DeviceDetectionProtocolFamily.init)
-        self.catalogProtocolID = record.catalogProtocolId
-        self.awaitsPassiveEvidence = record.awaitsPassiveEvidence
-        self.protocolConflict = record.protocolConflict
-        self.veteranProtocolModelID = record.veteranProtocolModelId
-        self.advertisedName = record.advertisedName
-        self.modelBanner = record.modelBanner
-        self.firmwareBanner = record.firmwareBanner
-        self.imuBanner = record.imuBanner
-        self.missingProbeResponse = record.missingProbeResponse.map(DeviceDetectionPendingProbe.init)
-        self.malformedProbeResponse = record.malformedProbeResponse.map(DeviceDetectionPendingProbe.init)
-    }
-}
+public typealias DeviceDetectionPendingProbe = CutoutMobileFFI.MobilePendingProbeDto
+public typealias DeviceDetectionResolution = CutoutMobileFFI.DeviceDetectionResolutionRecord
 
 public enum IdentificationProbeFailure: Equatable, Hashable, Sendable {
     case timedOut
@@ -207,85 +110,24 @@ extension DeviceDetectionResolution {
         displayName: String,
         allowClosestMatch: Bool = false
     ) -> DiscoveryCandidate {
-        let resolution = DeviceDetectionResolutionRecord(
-            protocolFamily: protocolFamily.map(\.dto),
-            catalogProtocolId: catalogProtocolID,
-            awaitsPassiveEvidence: awaitsPassiveEvidence,
-            protocolConflict: protocolConflict,
-            veteranProtocolModelId: veteranProtocolModelID,
-            advertisedName: advertisedName,
-            modelBanner: modelBanner,
-            firmwareBanner: firmwareBanner,
-            imuBanner: imuBanner,
-            missingProbeResponse: missingProbeResponse.map(\.dto),
-            malformedProbeResponse: malformedProbeResponse.map(\.dto)
-        )
         if allowClosestMatch {
             return mobileDiscoveryCandidateFromClosestDetectionResolution(
                 platformIdentifier: platformIdentifier,
                 displayName: displayName,
-                resolution: resolution
+                resolution: self
             )
         }
         return mobileDiscoveryCandidateFromDetectionResolution(
             platformIdentifier: platformIdentifier,
             displayName: displayName,
-            resolution: resolution
+            resolution: self
         )
     }
 
 }
 
-public enum DeviceDetectionGattRole: Equatable, Hashable, Sendable {
-    case read
-    case write
-    case writeWithoutResponse
-    case notify
-    case indicate
-
-    fileprivate var dto: MobileGattRoleDto {
-        switch self {
-        case .read:
-            .read
-        case .write:
-            .write
-        case .writeWithoutResponse:
-            .writeWithoutResponse
-        case .notify:
-            .notify
-        case .indicate:
-            .indicate
-        }
-    }
-}
-
-public struct DeviceDetectionGattFingerprint: Equatable, Hashable, Sendable {
-    public let service: Data
-    public let characteristic: Data
-    public let roles: [DeviceDetectionGattRole]
-    public let verification: VerificationState
-
-    public init(
-        service: Data,
-        characteristic: Data,
-        roles: [DeviceDetectionGattRole],
-        verification: VerificationState
-    ) {
-        self.service = service
-        self.characteristic = characteristic
-        self.roles = roles
-        self.verification = verification
-    }
-
-    fileprivate var dto: MobileGattFingerprintDto {
-        MobileGattFingerprintDto(
-            service: service,
-            characteristic: characteristic,
-            roles: roles.map(\.dto),
-            verification: verification.dto
-        )
-    }
-}
+public typealias DeviceDetectionGattRole = CutoutMobileFFI.MobileGattRoleDto
+public typealias DeviceDetectionGattFingerprint = CutoutMobileFFI.MobileGattFingerprintDto
 
 public final class DeviceDetectionSession {
     private static let logger = Logger(subsystem: "io.cutout.mobile", category: "device-detection")
@@ -304,56 +146,42 @@ public final class DeviceDetectionSession {
     }
 
     private func currentResolution() -> DeviceDetectionResolution {
-        DeviceDetectionResolution(inner.resolution())
+        inner.resolution()
     }
 
     public func observeAdvertisement(name: Data?) -> DeviceDetectionResolution {
         guard let token = currentToken else {
-            return inner.observeAdvertisementUnscoped(name: name).map(DeviceDetectionResolution.init)
-                ?? currentResolution()
+            return inner.observeAdvertisementUnscoped(name: name) ?? currentResolution()
         }
-        guard let resolution = inner.observeAdvertisementForAttempt(token: token, name: name) else {
-            return currentResolution()
-        }
-        return DeviceDetectionResolution(resolution)
+        return inner.observeAdvertisementForAttempt(token: token, name: name) ?? currentResolution()
     }
 
     public func observeGatt(fingerprints: [DeviceDetectionGattFingerprint]) -> DeviceDetectionResolution {
-        let fingerprints = fingerprints.map(\.dto)
         guard let token = currentToken else {
-            return DeviceDetectionResolution(inner.observeGatt(fingerprints: fingerprints))
+            return inner.observeGatt(fingerprints: fingerprints)
         }
-        guard let resolution = inner.observeGattForAttempt(token: token, fingerprints: fingerprints)
-        else { return currentResolution() }
-        return DeviceDetectionResolution(resolution)
+        return inner.observeGattForAttempt(token: token, fingerprints: fingerprints) ?? currentResolution()
     }
 
     public func observeNotification(bytes: Data) -> DeviceDetectionResolution {
         guard let token = currentToken else {
-            return inner.observeNotificationUnscoped(bytes: bytes).map(DeviceDetectionResolution.init)
-                ?? currentResolution()
+            return inner.observeNotificationUnscoped(bytes: bytes) ?? currentResolution()
         }
-        guard let resolution = inner.observeNotificationForAttempt(token: token, bytes: bytes) else {
-            return currentResolution()
-        }
-        return DeviceDetectionResolution(resolution)
+        return inner.observeNotificationForAttempt(token: token, bytes: bytes) ?? currentResolution()
     }
 
     func observeBegodeProbeWrite(
         bytes: Data,
         at startedAt: MonotonicMilliseconds
     ) -> DeviceDetectionPendingProbe? {
-        let probe: MobilePendingProbeDto?
         if let token = currentToken {
-            probe = inner.observeBegodeProbeWriteForAttemptAt(
+            return inner.observeBegodeProbeWriteForAttemptAt(
                 token: token,
                 bytes: bytes,
                 startedAtMs: startedAt.rawValue
             )
-        } else {
-            probe = inner.observeBegodeProbeWriteAt(bytes: bytes, startedAtMs: startedAt.rawValue)
         }
-        return probe.map(DeviceDetectionPendingProbe.init)
+        return inner.observeBegodeProbeWriteAt(bytes: bytes, startedAtMs: startedAt.rawValue)
     }
 
     func beginIdentificationProbe(at startedAt: MonotonicMilliseconds) -> IdentificationProbeOutcome {
@@ -395,89 +223,68 @@ public final class DeviceDetectionSession {
 
     public func observeBegodeNameProbe() -> DeviceDetectionResolution {
         guard let token = currentToken else {
-            return inner.observeBegodeNameProbeUnscoped().map(DeviceDetectionResolution.init) ?? currentResolution()
+            return inner.observeBegodeNameProbeUnscoped() ?? currentResolution()
         }
-        guard let resolution = inner.observeBegodeNameProbeForAttempt(token: token) else { return currentResolution() }
-        return DeviceDetectionResolution(resolution)
+        return inner.observeBegodeNameProbeForAttempt(token: token) ?? currentResolution()
     }
 
     func observeBegodeNameProbe(at startedAt: MonotonicMilliseconds) -> DeviceDetectionResolution {
         guard let token = currentToken else {
-            return inner.observeBegodeNameProbeUnscopedAt(startedAtMs: startedAt.rawValue).map(
-                DeviceDetectionResolution.init) ?? currentResolution()
+            return inner.observeBegodeNameProbeUnscopedAt(startedAtMs: startedAt.rawValue) ?? currentResolution()
         }
-        guard let resolution = inner.observeBegodeNameProbeForAttemptAt(token: token, startedAtMs: startedAt.rawValue)
-        else { return currentResolution() }
-        return DeviceDetectionResolution(resolution)
+        return inner.observeBegodeNameProbeForAttemptAt(token: token, startedAtMs: startedAt.rawValue)
+            ?? currentResolution()
     }
 
     public func observeBegodeFirmwareProbe() -> DeviceDetectionResolution {
         guard let token = currentToken else {
-            return inner.observeBegodeFirmwareProbeUnscoped().map(DeviceDetectionResolution.init) ?? currentResolution()
+            return inner.observeBegodeFirmwareProbeUnscoped() ?? currentResolution()
         }
-        guard let resolution = inner.observeBegodeFirmwareProbeForAttempt(token: token) else {
-            return currentResolution()
-        }
-        return DeviceDetectionResolution(resolution)
+        return inner.observeBegodeFirmwareProbeForAttempt(token: token) ?? currentResolution()
     }
 
     func observeBegodeFirmwareProbe(at startedAt: MonotonicMilliseconds) -> DeviceDetectionResolution {
         guard let token = currentToken else {
-            return inner.observeBegodeFirmwareProbeUnscopedAt(startedAtMs: startedAt.rawValue).map(
-                DeviceDetectionResolution.init) ?? currentResolution()
+            return inner.observeBegodeFirmwareProbeUnscopedAt(startedAtMs: startedAt.rawValue) ?? currentResolution()
         }
-        guard
-            let resolution = inner.observeBegodeFirmwareProbeForAttemptAt(token: token, startedAtMs: startedAt.rawValue)
-        else { return currentResolution() }
-        return DeviceDetectionResolution(resolution)
+        return inner.observeBegodeFirmwareProbeForAttemptAt(token: token, startedAtMs: startedAt.rawValue)
+            ?? currentResolution()
     }
 
     public func observeBegodeImuProbe() -> DeviceDetectionResolution {
         guard let token = currentToken else {
-            return inner.observeBegodeImuProbeUnscoped().map(DeviceDetectionResolution.init) ?? currentResolution()
+            return inner.observeBegodeImuProbeUnscoped() ?? currentResolution()
         }
-        guard let resolution = inner.observeBegodeImuProbeForAttempt(token: token) else { return currentResolution() }
-        return DeviceDetectionResolution(resolution)
+        return inner.observeBegodeImuProbeForAttempt(token: token) ?? currentResolution()
     }
 
     func observeBegodeImuProbe(at startedAt: MonotonicMilliseconds) -> DeviceDetectionResolution {
         guard let token = currentToken else {
-            return inner.observeBegodeImuProbeUnscopedAt(startedAtMs: startedAt.rawValue).map(
-                DeviceDetectionResolution.init) ?? currentResolution()
+            return inner.observeBegodeImuProbeUnscopedAt(startedAtMs: startedAt.rawValue) ?? currentResolution()
         }
-        guard let resolution = inner.observeBegodeImuProbeForAttemptAt(token: token, startedAtMs: startedAt.rawValue)
-        else { return currentResolution() }
-        return DeviceDetectionResolution(resolution)
+        return inner.observeBegodeImuProbeForAttemptAt(token: token, startedAtMs: startedAt.rawValue)
+            ?? currentResolution()
     }
 
     public func observeBegodeNameProbeTimeout() -> DeviceDetectionResolution {
-        guard let token = currentToken else { return DeviceDetectionResolution(inner.observeBegodeNameProbeTimeout()) }
-        guard let resolution = inner.observeBegodeNameProbeTimeoutForAttempt(token: token) else {
-            return currentResolution()
-        }
-        return DeviceDetectionResolution(resolution)
+        guard let token = currentToken else { return inner.observeBegodeNameProbeTimeout() }
+        return inner.observeBegodeNameProbeTimeoutForAttempt(token: token) ?? currentResolution()
     }
 
     public func observeBegodeFirmwareProbeTimeout() -> DeviceDetectionResolution {
         guard let token = currentToken else {
-            return DeviceDetectionResolution(inner.observeBegodeFirmwareProbeTimeout())
+            return inner.observeBegodeFirmwareProbeTimeout()
         }
-        guard let resolution = inner.observeBegodeFirmwareProbeTimeoutForAttempt(token: token) else {
-            return currentResolution()
-        }
-        return DeviceDetectionResolution(resolution)
+        return inner.observeBegodeFirmwareProbeTimeoutForAttempt(token: token) ?? currentResolution()
     }
 
     public func observeBegodeImuProbeTimeout() -> DeviceDetectionResolution {
-        guard let token = currentToken else { return DeviceDetectionResolution(inner.observeBegodeImuProbeTimeout()) }
-        guard let resolution = inner.observeBegodeImuProbeTimeoutForAttempt(token: token) else {
-            return currentResolution()
-        }
-        return DeviceDetectionResolution(resolution)
+        guard let token = currentToken else { return inner.observeBegodeImuProbeTimeout() }
+        return inner.observeBegodeImuProbeTimeoutForAttempt(token: token) ?? currentResolution()
     }
 
     public var resolution: DeviceDetectionResolution {
-        DeviceDetectionResolution(inner.resolution())
+        inner.resolution()
     }
 
     func expireBegodeProbeResponses(
@@ -485,17 +292,15 @@ public final class DeviceDetectionSession {
     ) -> [DeviceDetectionPendingProbe] {
         guard let token = currentToken else {
             return inner.expireBegodeProbeResponsesUnscoped(nowMs: now.rawValue)
-                .map(DeviceDetectionPendingProbe.init)
         }
         return inner.expireBegodeProbeResponsesForAttempt(token: token, nowMs: now.rawValue)
-            .map(DeviceDetectionPendingProbe.init)
     }
 
     func markBegodeProbeResponsesMissing() -> [DeviceDetectionPendingProbe] {
         guard let token = currentToken else {
-            return inner.markBegodeProbeResponsesMissingUnscoped().map(DeviceDetectionPendingProbe.init)
+            return inner.markBegodeProbeResponsesMissingUnscoped()
         }
-        return inner.markBegodeProbeResponsesMissingForAttempt(token: token).map(DeviceDetectionPendingProbe.init)
+        return inner.markBegodeProbeResponsesMissingForAttempt(token: token)
     }
 
     func nextBegodeProbeExpiry() -> MonotonicMilliseconds? {
@@ -523,34 +328,7 @@ struct IdentificationProbeWrite: Equatable, Sendable {
     let bytes: Data
 }
 
-public enum SessionActionKind: Equatable, Hashable, Sendable {
-    case subscribe
-    case write
-    case event
-    case disconnect
-    case notificationIngest
-    case faultHistoryReadback
-    case bmsSnapshot
-
-    fileprivate init(_ dto: MobileSessionOutputKindDto) {
-        switch dto {
-        case .subscribe:
-            self = .subscribe
-        case .write:
-            self = .write
-        case .event:
-            self = .event
-        case .disconnect:
-            self = .disconnect
-        case .notificationIngest:
-            self = .notificationIngest
-        case .faultHistoryReadback:
-            self = .faultHistoryReadback
-        case .bmsSnapshot:
-            self = .bmsSnapshot
-        }
-    }
-}
+public typealias SessionActionKind = CutoutMobileFFI.MobileSessionOutputKindDto
 
 public struct SessionAction: Equatable, Hashable, Sendable {
     public let kind: SessionActionKind
@@ -645,7 +423,7 @@ public struct SessionAction: Equatable, Hashable, Sendable {
     }
 
     init(_ dto: MobileSessionOutputDto) {
-        self.kind = SessionActionKind(dto.kind)
+        self.kind = dto.kind
         self.channel = dto.channel
         self.bytes = dto.bytes
         self.writeMode = dto.writeMode
@@ -654,204 +432,32 @@ public struct SessionAction: Equatable, Hashable, Sendable {
         self.phoneDrive = dto.phoneDrive
         self.faultHistoryReadback = dto.faultHistoryReadback.map(FaultHistoryReadback.init)
         self.bmsSnapshot = dto.bmsSnapshot.map(BmsSnapshot.init)
-        self.rawTelemetry = dto.rawTelemetry.map(RawTelemetryReadback.init)
+        self.rawTelemetry = dto.rawTelemetry
         self.vescRealtimeTelemetry = dto.vescRealtimeTelemetry
         self.veteranProtocolModelId = dto.veteranProtocolModelId
     }
 }
 
-public struct RawSettingField: Equatable, Hashable, Sendable {
-    public let id: UInt16
-    public let value: Int64
+public typealias RawSettingField = CutoutMobileFFI.MobileRawFieldValueDto
+public typealias RawFloatField = CutoutMobileFFI.MobileRawFloatFieldValueDto
+public typealias RawTelemetryReadback = CutoutMobileFFI.MobileRawTelemetryReadbackDto
+public typealias FaultCode = CutoutMobileFFI.MobileFaultCodeDto
 
-    public init(id: UInt16, value: Int64) {
-        self.id = id
-        self.value = value
-    }
-
-    fileprivate init(_ dto: MobileRawFieldValueDto) {
-        self.id = dto.id
-        self.value = dto.value
-    }
-}
-
-public struct RawFloatField: Equatable, Hashable, Sendable {
-    public let id: UInt16
-    public let valueBits: UInt32
-
-    fileprivate init(_ dto: MobileRawFloatFieldValueDto) {
-        id = dto.id
-        valueBits = dto.valueBits
-    }
-}
-
-public struct RawTelemetryReadback: Equatable, Hashable, Sendable {
-    public let fields: [RawSettingField]
-    public let floatFields: [RawFloatField]
-
-    fileprivate init(_ dto: MobileRawTelemetryReadbackDto) {
-        fields = dto.fields.map(RawSettingField.init)
-        floatFields = dto.floatFields.map(RawFloatField.init)
-    }
-
-    var dto: MobileRawTelemetryReadbackDto {
-        MobileRawTelemetryReadbackDto(
-            fields: fields.map { MobileRawFieldValueDto(id: $0.id, value: $0.value) },
-            floatFields: floatFields.map {
-                MobileRawFloatFieldValueDto(id: $0.id, valueBits: $0.valueBits)
-            }
-        )
-    }
-}
-
-public struct FaultCode: Equatable, Hashable, Sendable {
-    public let raw: RawSettingField
-
+extension FaultCode {
     public static func unknown(id: UInt16, value: Int64) -> Self {
         Self(raw: RawSettingField(id: id, value: value))
-    }
-
-    public init(raw: RawSettingField) {
-        self.raw = raw
-    }
-
-    fileprivate init(_ dto: MobileFaultCodeDto) {
-        self.raw = RawSettingField(dto.raw)
     }
 }
 
 public typealias ReadbackSource = CutoutMobileFFI.MobileValueSourceDto
 public typealias ReadbackQuality = CutoutMobileFFI.MobileValueQualityDto
+public typealias VerificationState = CutoutMobileFFI.MobileVerificationStatusDto
+public typealias ChargeMode = CutoutMobileFFI.MobileChargeModeDto
+public typealias ChargeEstimateConfidence = CutoutMobileFFI.MobileEstimateConfidenceDto
+public typealias ChargeEstimateKind = CutoutMobileFFI.MobileEstimateKindDto
+public typealias ChargeEstimateUnavailableReason = CutoutMobileFFI.MobileChargeEstimateUnavailableReasonDto
 
-public enum VerificationState: Equatable, Hashable, Sendable {
-    case unverified
-    case inferred
-    case sourceVerified
-    case hardwareVerified
-    case sourceAndHardwareVerified
-
-    fileprivate init(_ dto: MobileVerificationStatusDto) {
-        switch dto {
-        case .unverified:
-            self = .unverified
-        case .inferred:
-            self = .inferred
-        case .sourceVerified:
-            self = .sourceVerified
-        case .hardwareVerified:
-            self = .hardwareVerified
-        case .sourceAndHardwareVerified:
-            self = .sourceAndHardwareVerified
-        }
-    }
-
-    fileprivate var dto: MobileVerificationStatusDto {
-        switch self {
-        case .unverified:
-            .unverified
-        case .inferred:
-            .inferred
-        case .sourceVerified:
-            .sourceVerified
-        case .hardwareVerified:
-            .hardwareVerified
-        case .sourceAndHardwareVerified:
-            .sourceAndHardwareVerified
-        }
-    }
-}
-
-public enum ChargeMode: Equatable, Hashable, Sendable {
-    case unknown
-    case charging
-    case notCharging
-
-    public var mobileValue: MobileChargeModeDto {
-        switch self {
-        case .unknown: .unknown
-        case .charging: .charging
-        case .notCharging: .notCharging
-        }
-    }
-
-    fileprivate init(_ dto: MobileChargeModeDto) {
-        switch dto {
-        case .unknown:
-            self = .unknown
-        case .charging:
-            self = .charging
-        case .notCharging:
-            self = .notCharging
-        }
-    }
-}
-
-public enum ChargeEstimateConfidence: Equatable, Hashable, Sendable {
-    case low
-    case medium
-    case high
-
-    fileprivate init(_ dto: MobileEstimateConfidenceDto) {
-        switch dto {
-        case .low:
-            self = .low
-        case .medium:
-            self = .medium
-        case .high:
-            self = .high
-        }
-    }
-}
-
-public enum ChargeEstimateKind: Equatable, Hashable, Sendable {
-    case atPresentCurrent
-    case profileBackedTimeToFull
-    case observedTaperTimeToFull
-    case observedProgressTimeToFull
-
-    fileprivate init(_ dto: MobileEstimateKindDto) {
-        switch dto {
-        case .atPresentCurrent:
-            self = .atPresentCurrent
-        case .profileBackedTimeToFull:
-            self = .profileBackedTimeToFull
-        case .observedProgressTimeToFull:
-            self = .observedProgressTimeToFull
-        case .observedTaperTimeToFull:
-            self = .observedTaperTimeToFull
-        }
-    }
-}
-
-public enum ChargeEstimateUnavailableReason: Equatable, Hashable, Sendable {
-    case notCharging
-    case currentMissing
-    case currentDirectionUnverified
-    case currentTooSmall
-    case batteryLevelMissing
-    case capacityMissing
-    case unsupportedProfile
-    case unstableCurrent
-    case staleInput
-    case temperatureOutOfModel
-    case contradictoryInputs
-
-    fileprivate init(_ dto: MobileChargeEstimateUnavailableReasonDto) {
-        switch dto {
-        case .notCharging: self = .notCharging
-        case .currentMissing: self = .currentMissing
-        case .currentDirectionUnverified: self = .currentDirectionUnverified
-        case .currentTooSmall: self = .currentTooSmall
-        case .batteryLevelMissing: self = .batteryLevelMissing
-        case .capacityMissing: self = .capacityMissing
-        case .unsupportedProfile: self = .unsupportedProfile
-        case .unstableCurrent: self = .unstableCurrent
-        case .staleInput: self = .staleInput
-        case .temperatureOutOfModel: self = .temperatureOutOfModel
-        case .contradictoryInputs: self = .contradictoryInputs
-        }
-    }
-
+extension ChargeEstimateUnavailableReason {
     fileprivate var displayText: String {
         switch self {
         case .notCharging: pevLocalizedText("charge.estimate.unavailable.not_charging")
@@ -888,83 +494,13 @@ public enum ChargeEstimateStateKind: Equatable, Hashable, Sendable {
     }
 }
 
-public enum BatteryLevelBasis: Equatable, Hashable, Sendable {
-    case reported
-    case profileEstimated
+public typealias BatteryLevelBasis = CutoutMobileFFI.MobileBatteryLevelBasisDto
+public typealias ChargeCapacitySource = CutoutMobileFFI.MobileChargeCapacitySourceDto
+public typealias ChargeEstimateError = CutoutMobileFFI.MobileChargeEstimateErrorDto
+public typealias ChargeEstimateResetReason = CutoutMobileFFI.MobileChargeEstimateResetReasonDto
+public typealias ChargeEstimateDuration = CutoutMobileFFI.MobileDurationDto
 
-    fileprivate init(_ dto: MobileBatteryLevelBasisDto) {
-        switch dto {
-        case .reported: self = .reported
-        case .profileEstimated: self = .profileEstimated
-        }
-    }
-}
-
-public enum ChargeCapacitySource: Equatable, Hashable, Sendable {
-    case protocolProfile
-    case hardwareMeasured
-    case estimated
-
-    fileprivate init(_ dto: MobileChargeCapacitySourceDto) {
-        switch dto {
-        case .protocolProfile: self = .protocolProfile
-        case .hardwareMeasured: self = .hardwareMeasured
-        case .estimated: self = .estimated
-        }
-    }
-
-    fileprivate var dto: MobileChargeCapacitySourceDto {
-        switch self {
-        case .protocolProfile: .protocolProfile
-        case .hardwareMeasured: .hardwareMeasured
-        case .estimated: .estimated
-        }
-    }
-}
-
-public enum ChargeEstimateError: Equatable, Hashable, Sendable {
-    case timestampOrder
-    case arithmeticOverflow
-
-    fileprivate init(_ dto: MobileChargeEstimateErrorDto) {
-        switch dto {
-        case .timestampOrder: self = .timestampOrder
-        case .arithmeticOverflow: self = .arithmeticOverflow
-        }
-    }
-}
-
-public enum ChargeEstimateResetReason: Equatable, Hashable, Sendable {
-    case sessionChanged
-    case chargingStopped
-    case staleGap
-    case timestampOrder
-    case currentEvidenceChanged
-    case capacityChanged
-    case profileChanged
-    case manual
-
-    fileprivate init(_ dto: MobileChargeEstimateResetReasonDto) {
-        switch dto {
-        case .sessionChanged: self = .sessionChanged
-        case .chargingStopped: self = .chargingStopped
-        case .staleGap: self = .staleGap
-        case .timestampOrder: self = .timestampOrder
-        case .currentEvidenceChanged: self = .currentEvidenceChanged
-        case .capacityChanged: self = .capacityChanged
-        case .profileChanged: self = .profileChanged
-        case .manual: self = .manual
-        }
-    }
-}
-
-public struct ChargeEstimateDuration: Equatable, Hashable, Sendable {
-    public let milliseconds: UInt64
-
-    fileprivate init(_ dto: MobileDurationDto) {
-        self.milliseconds = dto.milliseconds
-    }
-
+extension ChargeEstimateDuration {
     fileprivate var displayText: String {
         let minutes = milliseconds / 60_000
         if minutes == 0 { return pevLocalizedText("charge.estimate.duration.under_minute") }
@@ -975,19 +511,7 @@ public struct ChargeEstimateDuration: Equatable, Hashable, Sendable {
     }
 }
 
-public struct ChargeCurrentRateSummary: Equatable, Hashable, Sendable {
-    public let meanMilliamps: UInt32
-    public let minimumMilliamps: UInt32
-    public let maximumMilliamps: UInt32
-    public let variabilityPermille: UInt16
-
-    fileprivate init(_ dto: MobileCurrentRateSummaryDto) {
-        self.meanMilliamps = dto.meanMilliamps
-        self.minimumMilliamps = dto.minimumMilliamps
-        self.maximumMilliamps = dto.maximumMilliamps
-        self.variabilityPermille = dto.variabilityPermille
-    }
-}
+public typealias ChargeCurrentRateSummary = CutoutMobileFFI.MobileCurrentRateSummaryDto
 
 public struct ChargeVoltageSagEstimate: Equatable, Hashable, Sendable {
     public let deltaMillivolts: Int32
@@ -1006,10 +530,10 @@ public struct ChargeVoltageSagEstimate: Equatable, Hashable, Sendable {
         self.loadCurrent = dto.loadCurrent.value
         self.loadCurrentSource = dto.loadCurrent.source
         self.loadCurrentQuality = dto.loadCurrent.quality
-        self.loadCurrentVerification = VerificationState(dto.loadCurrent.verification)
+        self.loadCurrentVerification = dto.loadCurrent.verification
         self.effectiveResistanceMilliohms = dto.effectiveResistanceMilliohms
         self.observations = dto.observations
-        self.confidence = ChargeEstimateConfidence(dto.confidence)
+        self.confidence = dto.confidence
         self.calculatedAt = MonotonicMilliseconds(dto.calculatedAt.milliseconds)
         self.validUntil = MonotonicMilliseconds(dto.validUntil.milliseconds)
     }
@@ -1064,16 +588,16 @@ public struct ChargeTimeEstimate: Equatable, Hashable, Sendable {
     public let validUntil: MonotonicMilliseconds
 
     fileprivate init(_ dto: MobileChargeTimeEstimateDto) {
-        self.lower = ChargeEstimateDuration(dto.lower)
-        self.expected = ChargeEstimateDuration(dto.expected)
-        self.upper = ChargeEstimateDuration(dto.upper)
-        self.kind = ChargeEstimateKind(dto.kind)
-        self.confidence = ChargeEstimateConfidence(dto.confidence)
-        self.currentRate = ChargeCurrentRateSummary(dto.currentRate)
+        self.lower = dto.lower
+        self.expected = dto.expected
+        self.upper = dto.upper
+        self.kind = dto.kind
+        self.confidence = dto.confidence
+        self.currentRate = dto.currentRate
         self.batteryLevel = dto.batteryLevel.value
-        self.batteryLevelBasis = BatteryLevelBasis(dto.batteryLevelBasis)
+        self.batteryLevelBasis = dto.batteryLevelBasis
         self.batteryProfileID = dto.batteryProfileId
-        self.capacitySource = ChargeCapacitySource(dto.capacitySource)
+        self.capacitySource = dto.capacitySource
         self.voltageSag = dto.voltageSag.map(ChargeVoltageSagEstimate.init)
         self.calculatedAt = MonotonicMilliseconds(dto.calculatedAt.milliseconds)
         self.validUntil = MonotonicMilliseconds(dto.validUntil.milliseconds)
@@ -1110,16 +634,16 @@ public struct ChargeEstimateState: Equatable, Hashable, Sendable {
 
     public var unavailableReason: ChargeEstimateUnavailableReason? {
         guard case .unavailable(let reason) = dto.phase else { return nil }
-        return ChargeEstimateUnavailableReason(reason)
+        return reason
     }
 
     public var error: ChargeEstimateError? {
         guard case .failed(let error) = dto.phase else { return nil }
-        return ChargeEstimateError(error)
+        return error
     }
 
     public var resetReason: ChargeEstimateResetReason? {
-        dto.resetReason.map(ChargeEstimateResetReason.init)
+        dto.resetReason
     }
 
     public var samples: UInt16 {
@@ -1129,9 +653,9 @@ public struct ChargeEstimateState: Equatable, Hashable, Sendable {
 
     public var observedFor: ChargeEstimateDuration {
         guard case .collectingSamples(_, let observedFor) = dto.phase else {
-            return ChargeEstimateDuration(MobileDurationDto(milliseconds: 0))
+            return MobileDurationDto(milliseconds: 0)
         }
-        return ChargeEstimateDuration(observedFor)
+        return observedFor
     }
 
     #if DEBUG && targetEnvironment(simulator)
@@ -1200,42 +724,7 @@ public struct ChargeEstimateState: Equatable, Hashable, Sendable {
     }
 }
 
-public struct ChargeEstimateProfile: Equatable, Hashable, Sendable {
-    public let sessionID: UInt64
-    public let profileID: UInt32
-    public let capacityMilliampHours: UInt32
-    public let capacitySource: ChargeCapacitySource
-    public let verification: VerificationState
-    /// Independent charge-flow/polarity evidence; keep unverified until LIBCU-521 closes.
-    public let chargeFlowVerification: VerificationState
-
-    public init(
-        sessionID: UInt64,
-        profileID: UInt32,
-        capacityMilliampHours: UInt32,
-        capacitySource: ChargeCapacitySource,
-        verification: VerificationState,
-        chargeFlowVerification: VerificationState
-    ) {
-        self.sessionID = sessionID
-        self.profileID = profileID
-        self.capacityMilliampHours = capacityMilliampHours
-        self.capacitySource = capacitySource
-        self.verification = verification
-        self.chargeFlowVerification = chargeFlowVerification
-    }
-
-    var dto: MobileChargeProfileDto {
-        MobileChargeProfileDto(
-            sessionId: sessionID,
-            profileId: profileID,
-            capacityMilliampHours: capacityMilliampHours,
-            capacitySource: capacitySource.dto,
-            verification: verification.dto,
-            chargeFlowVerification: chargeFlowVerification.dto
-        )
-    }
-}
+public typealias ChargeEstimateProfile = CutoutMobileFFI.MobileChargeProfileDto
 
 extension ChargeEstimateKind {
     fileprivate var displayText: String {
@@ -1258,31 +747,7 @@ extension ChargeEstimateConfidence {
     }
 }
 
-public struct FaultHistoryEntry: Equatable, Hashable, Sendable {
-    public let code: FaultCode
-    public let source: ReadbackSource
-    public let quality: ReadbackQuality
-    public let verification: VerificationState
-
-    public init(
-        code: FaultCode,
-        source: ReadbackSource,
-        quality: ReadbackQuality,
-        verification: VerificationState
-    ) {
-        self.code = code
-        self.source = source
-        self.quality = quality
-        self.verification = verification
-    }
-
-    fileprivate init(_ dto: MobileFaultHistoryEntryDto) {
-        self.code = FaultCode(dto.code)
-        self.source = dto.source
-        self.quality = dto.quality
-        self.verification = VerificationState(dto.verification)
-    }
-}
+public typealias FaultHistoryEntry = CutoutMobileFFI.MobileFaultHistoryEntryDto
 
 public struct FaultHistoryReadback: Equatable, Hashable, Sendable {
     public let availability: ReadbackAvailability
@@ -1323,8 +788,8 @@ public struct FaultHistoryReadback: Equatable, Hashable, Sendable {
     }
 
     init(_ dto: MobileFaultHistoryReadbackDto) {
-        let availability = ReadbackAvailability(dto.availability)
-        let lastFault = dto.lastFault.map(FaultHistoryEntry.init)
+        let availability = dto.availability
+        let lastFault = dto.lastFault
         let sinceDistance = dto.sinceDistance?.value
 
         switch availability {
@@ -1589,7 +1054,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             speedSource: dto.speed?.source,
             speedQuality: dto.speed?.quality,
             operatingState: dto.operatingState,
-            vescOperatingMode: dto.vescOperatingMode.map(VescRideOperatingMode.init),
+            vescOperatingMode: dto.vescOperatingMode,
             vescWarning: dto.vescWarning,
             rideWarningSeverity: dto.rideWarningSeverity,
             vescStopReason: dto.vescStopReason,
@@ -1636,7 +1101,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             pitch: dto.pitch?.value,
             balanceAngle: dto.balanceAngle?.value,
             roll: dto.roll?.value,
-            footpad: dto.footpad.map(FootpadTelemetry.init),
+            footpad: dto.footpad,
             footpadContactObservedAt: dto.footpadContactObservedAtMs.map(MonotonicMilliseconds.init),
             footpadAdc1ObservedAt: dto.footpadAdc1ObservedAtMs.map(MonotonicMilliseconds.init),
             footpadAdc2ObservedAt: dto.footpadAdc2ObservedAtMs.map(MonotonicMilliseconds.init),
@@ -1645,7 +1110,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             batteryLevelReportedObservedAt: dto.batteryLevelReportedObservedAtMs.map(MonotonicMilliseconds.init),
             batteryLevelEstimated: dto.batteryLevelEstimated?.value,
             batteryLevelEstimatedObservedAt: dto.batteryLevelEstimatedObservedAtMs.map(MonotonicMilliseconds.init),
-            chargeMode: dto.chargeMode.map { ChargeMode($0.value) },
+            chargeMode: dto.chargeMode?.value,
             chargeEstimate: chargeEstimate,
             riderDashboardProjection: mobileRiderDashboardProjection(snapshot: dto)
         )
@@ -1745,25 +1210,9 @@ private func telemetryTemperatureText(_ temperature: Temperature) -> String {
     RideUnits.temperatureText(millicelsius: temperature.value, fractionDigits: 0)
 }
 
-public enum FootpadContactState: Equatable, Hashable, Sendable {
-    case none
-    case left
-    case right
-    case both
+public typealias FootpadContactState = CutoutMobileFFI.MobileFootpadContactState
 
-    fileprivate init(_ state: MobileFootpadContactState) {
-        switch state {
-        case .none:
-            self = .none
-        case .left:
-            self = .left
-        case .right:
-            self = .right
-        case .both:
-            self = .both
-        }
-    }
-
+extension FootpadContactState {
     fileprivate var displayText: String {
         switch self {
         case .none:
@@ -1778,41 +1227,7 @@ public enum FootpadContactState: Equatable, Hashable, Sendable {
     }
 }
 
-public struct FootpadTelemetry: Equatable, Hashable, Sendable {
-    public let state: UInt8
-    public let contactState: FootpadContactState?
-    public let adc1Milliunits: Int32?
-    public let adc2Milliunits: Int32?
-    public let adc1ScaleMaxMilliunits: UInt16?
-    public let adc2ScaleMaxMilliunits: UInt16?
-
-    public init(
-        state: UInt8,
-        contactState: FootpadContactState? = nil,
-        adc1Milliunits: Int32? = nil,
-        adc2Milliunits: Int32? = nil,
-        adc1ScaleMaxMilliunits: UInt16? = nil,
-        adc2ScaleMaxMilliunits: UInt16? = nil
-    ) {
-        self.state = state
-        self.contactState = contactState
-        self.adc1Milliunits = adc1Milliunits
-        self.adc2Milliunits = adc2Milliunits
-        self.adc1ScaleMaxMilliunits = adc1ScaleMaxMilliunits
-        self.adc2ScaleMaxMilliunits = adc2ScaleMaxMilliunits
-    }
-
-    fileprivate init(_ dto: MobileFootpadTelemetryDto) {
-        self.init(
-            state: dto.state,
-            contactState: dto.contactState.map(FootpadContactState.init),
-            adc1Milliunits: dto.adc1Milliunits,
-            adc2Milliunits: dto.adc2Milliunits,
-            adc1ScaleMaxMilliunits: dto.adc1ScaleMaxMilliunits,
-            adc2ScaleMaxMilliunits: dto.adc2ScaleMaxMilliunits
-        )
-    }
-}
+public typealias FootpadTelemetry = CutoutMobileFFI.MobileFootpadTelemetryDto
 
 extension FootpadTelemetry {
     public var adc1MetricValue: PevDashboardMetricValue {
@@ -1862,40 +1277,8 @@ private func footpadMetricValue(_ value: Int32?) -> PevDashboardMetricValue {
     )
 }
 
-public enum VescControllerState: Equatable, Hashable, Sendable {
-    case armed
-    case disarmed
-    case unknown
-
-    fileprivate init(_ dto: MobileVescControllerStateDto) {
-        switch dto {
-        case .armed:
-            self = .armed
-        case .disarmed:
-            self = .disarmed
-        case .unknown:
-            self = .unknown
-        }
-    }
-}
-
-public enum VescRideOperatingMode: Equatable, Hashable, Sendable {
-    case unknown
-    case normal
-    case darkride
-    case handtest
-    case flywheel
-
-    fileprivate init(_ dto: MobileVescRideOperatingModeDto) {
-        switch dto {
-        case .unknown: self = .unknown
-        case .normal: self = .normal
-        case .darkride: self = .darkride
-        case .handtest: self = .handtest
-        case .flywheel: self = .flywheel
-        }
-    }
-}
+public typealias VescControllerState = CutoutMobileFFI.MobileVescControllerStateDto
+public typealias VescRideOperatingMode = CutoutMobileFFI.MobileVescRideOperatingModeDto
 
 public typealias VescRideWarning = CutoutMobileFFI.MobileVescRideWarningDto
 
@@ -2521,22 +1904,7 @@ extension TelemetrySnapshot {
     }
 }
 
-public enum ReadbackAvailability: Equatable, Hashable, Sendable {
-    case available
-    case unavailable
-    case unsupported
-
-    fileprivate init(_ dto: MobileReadbackAvailabilityDto) {
-        switch dto {
-        case .available:
-            self = .available
-        case .unavailable:
-            self = .unavailable
-        case .unsupported:
-            self = .unsupported
-        }
-    }
-}
+public typealias ReadbackAvailability = CutoutMobileFFI.MobileReadbackAvailabilityDto
 
 public struct SpeedReadout: Equatable, Hashable, Sendable {
     public let millimetersPerSecond: Int32?
@@ -2620,42 +1988,8 @@ public struct PhoneLocationReadback: Equatable, Hashable, Sendable {
     }
 }
 
-public enum BmsTopologyConfidence: Equatable, Hashable, Sendable {
-    case verified
-    case inferred
-    case unverified
-
-    fileprivate init(_ dto: MobileBmsTopologyConfidenceDto) {
-        switch dto {
-        case .verified:
-            self = .verified
-        case .inferred:
-            self = .inferred
-        case .unverified:
-            self = .unverified
-        }
-    }
-}
-
-public enum BmsAlertLevel: Equatable, Hashable, Sendable {
-    case nominal
-    case warning
-    case critical
-    case unknown
-
-    fileprivate init(_ dto: MobileBmsAlertLevelDto) {
-        switch dto {
-        case .nominal:
-            self = .nominal
-        case .warning:
-            self = .warning
-        case .critical:
-            self = .critical
-        case .unknown:
-            self = .unknown
-        }
-    }
-}
+public typealias BmsTopologyConfidence = CutoutMobileFFI.MobileBmsTopologyConfidenceDto
+public typealias BmsAlertLevel = CutoutMobileFFI.MobileBmsAlertLevelDto
 
 public struct BmsTopology: Equatable, Hashable, Sendable {
     public let layoutLabel: String
@@ -2688,7 +2022,7 @@ public struct BmsTopology: Equatable, Hashable, Sendable {
             parallelCount: dto.parallelCount.map(Int.init),
             packCount: Int(dto.packCount),
             bmsCount: Int(dto.bmsCount),
-            confidence: BmsTopologyConfidence(dto.confidence)
+            confidence: dto.confidence
         )
     }
 }
@@ -2753,7 +2087,7 @@ public struct BmsGroupSnapshot: Equatable, Hashable, Sendable, Identifiable {
             temperature: dto.temperature?.value,
             resistance: dto.resistance,
             isBalancing: dto.isBalancing,
-            alertLevel: BmsAlertLevel(dto.alertLevel),
+            alertLevel: dto.alertLevel,
             detail: dto.detail
         )
     }
@@ -2775,22 +2109,10 @@ extension BmsGroupSnapshot {
     }
 }
 
-public struct BmsFault: Equatable, Hashable, Sendable, Identifiable {
+public typealias BmsFault = CutoutMobileFFI.MobileBmsFaultDto
+
+extension BmsFault: @retroactive Identifiable {
     public var id: String { code }
-
-    public let code: String
-    public let label: String
-    public let level: BmsAlertLevel
-
-    public init(code: String, label: String, level: BmsAlertLevel) {
-        self.code = code
-        self.label = label
-        self.level = level
-    }
-
-    fileprivate init(_ dto: MobileBmsFaultDto) {
-        self.init(code: dto.code, label: dto.label, level: BmsAlertLevel(dto.alertLevel))
-    }
 }
 
 public struct BmsEnergyHeroPresentation: Equatable, Hashable, Sendable {
@@ -2925,12 +2247,12 @@ public struct BmsSnapshot: Equatable, Hashable, Sendable {
 
     public init(_ dto: MobileBmsSnapshotDto) {
         self.init(
-            availability: ReadbackAvailability(dto.availability),
+            availability: dto.availability,
             topology: BmsTopology(dto.topology),
             pageSelector: dto.pageSelector,
             pageTag: dto.pageTag,
             pageKind: dto.pageKind,
-            pageVerification: dto.pageVerification.map(VerificationState.init),
+            pageVerification: dto.pageVerification,
             energyPercent: dto.energyPercent?.value,
             energyPercentSource: dto.energyPercent?.source,
             voltage: dto.voltage?.value,
@@ -2949,8 +2271,8 @@ public struct BmsSnapshot: Equatable, Hashable, Sendable {
             faultSummary: dto.faultSummary,
             faultDetail: dto.faultDetail,
             groups: dto.groups.map(BmsGroupSnapshot.init),
-            rawObservations: dto.rawObservations.map(BmsRawVoltageObservation.init),
-            faults: dto.faults.map(BmsFault.init),
+            rawObservations: dto.rawObservations,
+            faults: dto.faults,
             captureActionTitle: dto.captureActionTitle,
             captureActionState: dto.captureActionState
         )
@@ -3397,41 +2719,7 @@ public struct BmsSnapshot: Equatable, Hashable, Sendable {
 }
 
 /// A raw BMS reading with the source event identity used for durable storage.
-public struct BmsRawVoltageObservation: Equatable, Hashable, Sendable {
-    public let eventSequence: UInt64
-    public let observedAtMilliseconds: UInt64
-    public let observationIndex: UInt16
-    public let packIndex: UInt16?
-    public let packObservationIndex: UInt16?
-    public let voltage: Voltage
-
-    init(
-        eventSequence: UInt64,
-        observedAtMilliseconds: UInt64,
-        observationIndex: UInt16,
-        packIndex: UInt16?,
-        packObservationIndex: UInt16?,
-        voltage: Voltage
-    ) {
-        self.eventSequence = eventSequence
-        self.observedAtMilliseconds = observedAtMilliseconds
-        self.observationIndex = observationIndex
-        self.packIndex = packIndex
-        self.packObservationIndex = packObservationIndex
-        self.voltage = voltage
-    }
-
-    fileprivate init(_ dto: MobileBmsRawVoltageObservationDto) {
-        self.init(
-            eventSequence: dto.eventSequence,
-            observedAtMilliseconds: dto.observedAtMilliseconds,
-            observationIndex: dto.observationIndex,
-            packIndex: dto.packIndex,
-            packObservationIndex: dto.packObservationIndex,
-            voltage: dto.voltage
-        )
-    }
-}
+public typealias BmsRawVoltageObservation = CutoutMobileFFI.MobileBmsRawVoltageObservationDto
 
 private func bmsMetricValue<Value>(
     _ value: Value?,
@@ -4328,34 +3616,7 @@ public struct ParserDiagnostics: Equatable, Hashable, Sendable {
     }
 }
 
-public enum CommandRefusalReason: Equatable, Hashable, Sendable {
-    case wrongSafetyClass
-    case missingArm
-    case wrongModel
-    case expiredArm
-    case currentLimitExceeded
-    case unsupportedCommand
-    case busy
-
-    fileprivate init(_ dto: MobileControlRefusalReasonDto) {
-        switch dto {
-        case .wrongSafetyClass:
-            self = .wrongSafetyClass
-        case .missingArm:
-            self = .missingArm
-        case .wrongModel:
-            self = .wrongModel
-        case .expiredArm:
-            self = .expiredArm
-        case .currentLimitExceeded:
-            self = .currentLimitExceeded
-        case .unsupportedCommand:
-            self = .unsupportedCommand
-        case .busy:
-            self = .busy
-        }
-    }
-}
+public typealias CommandRefusalReason = CutoutMobileFFI.MobileControlRefusalReasonDto
 
 public enum CutoutSessionError: Error, Equatable, Sendable {
     case commandRefused(CommandRefusalReason?)
@@ -4365,44 +3626,22 @@ public enum CutoutSessionError: Error, Equatable, Sendable {
     init(_ dto: MobileSessionStepErrorDto) {
         switch dto.kind {
         case .commandRefused:
-            self = .commandRefused(
-                dto.reason.map(CommandRefusalReason.init)
-            )
+            self = .commandRefused(dto.reason)
         case .unsupportedFalconProfile:
             self = .unsupportedFalconProfile
         }
     }
 }
 
-public enum ElectricUnicycleModel: Equatable, Hashable, Sendable {
-    case aero
-    case falcon
-}
+public typealias ElectricUnicycleModel = CutoutMobileFFI.DiscoveryElectricUnicycleModel
 
 extension ElectricUnicycleModel {
-    public init(_ dto: DiscoveryElectricUnicycleModel) {
-        switch dto {
-        case .aero:
-            self = .aero
-        case .falcon:
-            self = .falcon
-        }
-    }
-
     public var displayName: String {
         switch self {
         case .aero:
             "Aero"
         case .falcon:
             "Falcon"
-        }
-    }
-    public var dto: DiscoveryElectricUnicycleModel {
-        switch self {
-        case .aero:
-            .aero
-        case .falcon:
-            .falcon
         }
     }
 }
@@ -4694,7 +3933,7 @@ public struct CoreBluetoothTransportPlanner: Equatable, Hashable, Sendable {
                 return []
             }
             let withResponse = action.writeMode == .withResponse
-            return chunked(action.bytes, by: Int(writeLimit.rawValue)).map { bytes in
+            return chunked(action.bytes, by: Int(writeLimit.bytes)).map { bytes in
                 if let operationID = action.operationID {
                     return withResponse
                         ? .writeWithResponseWithOperationID(
@@ -4785,34 +4024,9 @@ public protocol CoreBluetoothOperationSink: AnyObject {
 }
 
 /// Result of handing a write to the native Bluetooth transport.
-public enum CoreBluetoothWriteDisposition: Equatable, Hashable, Sendable {
-    /// CoreBluetooth accepted the write; this is not device acknowledgement.
-    case submitted
-    /// The host retained the write until CoreBluetooth can accept it.
-    case queued
-    /// The write could not be accepted by the transport.
-    case rejected
-    /// The native queue cancelled the write before it was submitted.
-    case cancelled
+public typealias CoreBluetoothWriteDisposition = CutoutMobileFFI.MobilePevcapWriteDispositionDto
 
-    init(_ dto: MobilePevcapWriteDispositionDto) {
-        switch dto {
-        case .queued: self = .queued
-        case .submitted: self = .submitted
-        case .rejected: self = .rejected
-        case .cancelled: self = .cancelled
-        }
-    }
-
-    var pevcapDisposition: MobilePevcapWriteDispositionDto {
-        switch self {
-        case .queued: .queued
-        case .submitted: .submitted
-        case .rejected: .rejected
-        case .cancelled: .cancelled
-        }
-    }
-
+extension CoreBluetoothWriteDisposition {
     var settingTransportStatus: MobileSettingTransportStatusDto {
         switch self {
         case .queued: .queued

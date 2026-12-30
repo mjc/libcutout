@@ -82,7 +82,7 @@ struct BmsNoDataLayout: View {
                             Label(fault.label, systemImage: "exclamationmark.triangle")
                                 .font(.body)
                                 .foregroundStyle(
-                                    fault.level == .critical ? RideHorizonTheme.coral : RideHorizonTheme.amber
+                                    fault.alertLevel == .critical ? RideHorizonTheme.coral : RideHorizonTheme.amber
                                 )
                                 .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                                 .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }

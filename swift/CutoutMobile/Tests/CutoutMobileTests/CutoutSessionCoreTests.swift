@@ -4040,7 +4040,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testVescRideSnapshotProjectsFootpadFromSharedTelemetry() throws {
-        let footpad = FootpadTelemetry(state: 3, adc1Milliunits: 1_250, adc2Milliunits: 875)
+        let footpad = FootpadTelemetry(state: 3, contactState: nil, adc1Milliunits: 1_250, adc2Milliunits: 875)
         let telemetry = TelemetrySnapshot(footpad: footpad)
         let displayState = RideDisplayState(telemetry: telemetry, notificationCount: 1)
 
@@ -4052,7 +4052,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testFootpadTelemetryExposesTypedAdcValues() {
-        let footpad = FootpadTelemetry(state: 3, adc1Milliunits: 1_250, adc2Milliunits: nil)
+        let footpad = FootpadTelemetry(state: 3, contactState: nil, adc1Milliunits: 1_250, adc2Milliunits: nil)
 
         XCTAssertEqual(
             footpad.adc1MetricValue,
@@ -4095,7 +4095,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testFootpadTelemetryKeepsZeroAdcAvailable() {
-        let footpad = FootpadTelemetry(state: 0, adc1Milliunits: 0, adc2Milliunits: 0)
+        let footpad = FootpadTelemetry(state: 0, contactState: nil, adc1Milliunits: 0, adc2Milliunits: 0)
 
         XCTAssertEqual(
             footpad.adc1MetricValue,
@@ -5352,7 +5352,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             channel: channel, service: service.bytes, bytes: frame2, token: token
         )
         XCTAssertEqual(second.protocolFamily, .catalog)
-        XCTAssertEqual(second.catalogProtocolID, "fardriver")
+        XCTAssertEqual(second.catalogProtocolId, "fardriver")
         XCTAssertFalse(second.protocolConflict)
         XCTAssertEqual(core.protocolIdentityCandidate?.platformIdentifier, identifier)
         XCTAssertEqual(core.protocolIdentityCandidate?.protocolFamily, .catalog)
@@ -6162,7 +6162,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         let sink = RecordingCoreBluetoothOperationSink()
         coordinator.requestVescIdentification(
             at: MonotonicMilliseconds(1),
-            writeLimit: TransportWriteLimitBytes(20),
+            writeLimit: TransportWriteLimitBytes(bytes: 20),
             using: sink
         )
 
