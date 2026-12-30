@@ -1,7 +1,8 @@
 use super::StorageError;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 72;
+const MIN_SUPPORTED_UPGRADE_VERSION: i64 = 65;
 const APPLICATION_ID: i64 = 0x4355_544f;
 
 fn schema_pragmas(version: i64) -> String {
@@ -10,20 +11,28 @@ fn schema_pragmas(version: i64) -> String {
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version != 0 && version != CURRENT_SCHEMA_VERSION {
+    if version != 0 && !(MIN_SUPPORTED_UPGRADE_VERSION..=CURRENT_SCHEMA_VERSION).contains(&version)
+    {
         return Err(StorageError::UnsupportedSchemaVersion(version));
     }
     let application_id: i64 =
         connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
-    if application_id != APPLICATION_ID
-        && (application_id != 0 || version == CURRENT_SCHEMA_VERSION)
-    {
+    if application_id != APPLICATION_ID && (application_id != 0 || version != 0) {
         return Err(StorageError::InvalidDatabaseIdentity);
     }
     match version {
         0 => {
             initialize_current_schema(connection)?;
             ensure_auxiliary_schemas(connection)?;
+        }
+        MIN_SUPPORTED_UPGRADE_VERSION..CURRENT_SCHEMA_VERSION => {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            ensure_auxiliary_schemas_in_tx(&transaction)?;
+            verify_required_tables(&transaction)?;
+            verify_current_schema(&transaction)?;
+            transaction.execute_batch(&schema_pragmas(CURRENT_SCHEMA_VERSION))?;
+            transaction.commit()?;
         }
         CURRENT_SCHEMA_VERSION => {
             ensure_auxiliary_schemas(connection)?;
@@ -37,6 +46,19 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
 fn ensure_auxiliary_schemas(connection: &mut Connection) -> Result<(), StorageError> {
     super::phone_control::ensure_evidence_schema(connection)?;
     super::ride_display::ensure_schema(connection)?;
+    super::garage::ensure_schema(connection)?;
+    super::ride_photos::ensure_schema(connection)?;
+    super::ride_measurements::ensure_schema(connection)?;
+    super::battery_estimator::ensure_schema(connection)?;
+    super::ensure_app_preferences_schema(connection)?;
+    super::ensure_lighting_accessory_store_schema(connection)?;
+    super::ensure_voltage_sag_tombstones_schema(connection)?;
+    Ok(())
+}
+
+fn ensure_auxiliary_schemas_in_tx(connection: &Connection) -> Result<(), StorageError> {
+    super::phone_control::ensure_evidence_schema(connection)?;
+    super::ride_display::upgrade_schema_in_transaction(connection)?;
     super::garage::ensure_schema(connection)?;
     super::ride_photos::ensure_schema(connection)?;
     super::ride_measurements::ensure_schema(connection)?;
@@ -828,7 +850,7 @@ mod tests {
             -1_i64,
             1,
             42,
-            CURRENT_SCHEMA_VERSION - 1,
+            MIN_SUPPORTED_UPGRADE_VERSION - 1,
             CURRENT_SCHEMA_VERSION + 1,
             99,
         ] {
@@ -845,6 +867,81 @@ mod tests {
                 .unwrap();
             assert_eq!(after, version);
         }
+    }
+
+    #[test]
+    fn schema_v70_upgrades_to_current_with_new_auxiliary_tables_and_columns() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        migrate(&mut connection).unwrap();
+        connection
+            .execute_batch(
+                "DROP TABLE app_preferences;
+                 DROP TABLE lighting_accessory_store;
+                 DROP TABLE voltage_sag_tombstones;
+                 CREATE TABLE app_preferences (
+                     id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+                     default_music_history_policy TEXT CHECK (
+                         default_music_history_policy IN ('disabled', 'opaque_item', 'human_readable')
+                     ),
+                     default_music_history_policy_revision INTEGER NOT NULL DEFAULT 0 CHECK (
+                         default_music_history_policy_revision >= 0
+                     ),
+                     auto_connect_enabled INTEGER CHECK (auto_connect_enabled IN (0, 1)),
+                     share_route_privacy_radius_m INTEGER CHECK (
+                         share_route_privacy_radius_m IS NULL OR share_route_privacy_radius_m > 0
+                     )
+                 );
+                 INSERT INTO app_preferences (id, auto_connect_enabled) VALUES (1, 1);
+                 PRAGMA user_version = 70;",
+            )
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        let version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, CURRENT_SCHEMA_VERSION);
+        verify_required_tables(&connection).unwrap();
+        verify_current_schema(&connection).unwrap();
+        let auto_connect: Option<i64> = connection
+            .query_row(
+                "SELECT auto_connect_enabled FROM app_preferences WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(auto_connect, Some(1));
+    }
+
+    #[test]
+    fn corrupt_v70_upgrade_rolls_back_without_bumping_schema_version() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        migrate(&mut connection).unwrap();
+        connection
+            .execute_batch(
+                "DROP TABLE rides;
+                 DROP TABLE lighting_accessory_store;
+                 PRAGMA user_version = 70;",
+            )
+            .unwrap();
+
+        assert!(matches!(
+            migrate(&mut connection),
+            Err(StorageError::InvalidDatabaseIdentity)
+        ));
+        let version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 70);
+        let recreated: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'lighting_accessory_store')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!recreated);
     }
 
     #[test]
