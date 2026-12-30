@@ -6,18 +6,30 @@ import XCTest
 @testable import CutoutMobile
 
 final class LightingAccessoryPersistenceTests: XCTestCase {
-    func testStoreMigratesLegacyLightingKeysIntoTypedRecord() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-migration-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
+    private func seedLegacyRestore(
+        _ defaults: UserDefaults,
+        platformIdentifier: String,
+        powerOn: Bool = true,
+        red: Int = 1,
+        green: Int = 2,
+        blue: Int = 3,
+        brightness: Int = 4
+    ) {
         defaults.set(true, forKey: "lighting.restore.enabled")
-        defaults.set("11111111-1111-1111-1111-111111111111", forKey: "lighting.restore.platformIdentifier")
-        defaults.set(true, forKey: "lighting.restore.powerOn")
-        defaults.set(12, forKey: "lighting.restore.red")
-        defaults.set(34, forKey: "lighting.restore.green")
-        defaults.set(56, forKey: "lighting.restore.blue")
-        defaults.set(78, forKey: "lighting.restore.brightness")
+        defaults.set(platformIdentifier, forKey: "lighting.restore.platformIdentifier")
+        defaults.set(powerOn, forKey: "lighting.restore.powerOn")
+        defaults.set(red, forKey: "lighting.restore.red")
+        defaults.set(green, forKey: "lighting.restore.green")
+        defaults.set(blue, forKey: "lighting.restore.blue")
+        defaults.set(brightness, forKey: "lighting.restore.brightness")
+    }
+
+    func testStoreMigratesLegacyLightingKeysIntoTypedRecord() throws {
+        let defaults = try makeIsolatedDefaults()
+
+        seedLegacyRestore(
+            defaults, platformIdentifier: "11111111-1111-1111-1111-111111111111", red: 12, green: 34, blue: 56,
+            brightness: 78)
 
         let store = LightingAccessoryPersistence(defaults: defaults)
 
@@ -34,9 +46,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testStoreReopensCanonicalRecordAndSeparatesRequestedFromConfirmedState() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-roundtrip-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let first = LightingAccessoryPersistence(defaults: defaults)
         XCTAssertTrue(first.ensureRecord(platformIdentifier: "22222222-2222-2222-2222-222222222222"))
@@ -65,9 +75,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testStoreAcceptsMainEraAtomicCapabilitiesFingerprint() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-fingerprint-upgrade-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let state = MobileMelkLightingRestoreStateDto(
             powerOn: true, red: 1, green: 2, blue: 3, brightness: 50
@@ -101,9 +109,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testStoreRejectsRestoreWhenCapabilityFingerprintIsStale() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-compatibility-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let rawRecord = try MobileRgbLightingAccessoryRecord(
             platformIdentifier: "33333333-3333-3333-3333-333333333333",
@@ -138,9 +144,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testLegacySeparateCurrentFingerprintCannotBlessRawRecord() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-torn-record-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let rawRecord = try MobileRgbLightingAccessoryRecord(
             platformIdentifier: "3A3A3A3A-3A3A-3A3A-3A3A-3A3A3A3A3A3A",
@@ -165,9 +169,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testStoreBackfillsMissingCapabilityFingerprintForExistingRecord() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-backfill-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let record = try MobileRgbLightingAccessoryRecord(
             platformIdentifier: "44444444-4444-4444-4444-444444444444",
@@ -184,9 +186,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testStoreReplacesRecordWhenTheConnectedIdentityChanges() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-identity-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let store = LightingAccessoryPersistence(defaults: defaults)
         XCTAssertTrue(store.ensureRecord(platformIdentifier: "55555555-5555-5555-5555-555555555555"))
@@ -207,9 +207,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testStorePersistsNamedPresetsAndRejectsDuplicateNames() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-presets-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let state = MobileMelkLightingRestoreStateDto(
             powerOn: true,
@@ -243,9 +241,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testStorePersistsAliasAndVehicleAssociationAcrossReopen() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-metadata-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let store = LightingAccessoryPersistence(defaults: defaults)
         XCTAssertTrue(store.ensureRecord(platformIdentifier: "88888888-8888-8888-8888-888888888888"))
@@ -259,9 +255,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testStoreForgetRemovesRecordAndPreventsRestoreOnReopen() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-forget-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let store = LightingAccessoryPersistence(defaults: defaults)
         XCTAssertTrue(store.ensureRecord(platformIdentifier: "99999999-9999-9999-9999-999999999999"))
@@ -280,17 +274,11 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testStoreRejectsOutOfRangeLegacyChannelsWithoutClamping() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-invalid-legacy-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
-        defaults.set(true, forKey: "lighting.restore.enabled")
-        defaults.set("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", forKey: "lighting.restore.platformIdentifier")
-        defaults.set(true, forKey: "lighting.restore.powerOn")
-        defaults.set(-1, forKey: "lighting.restore.red")
-        defaults.set(0, forKey: "lighting.restore.green")
-        defaults.set(0, forKey: "lighting.restore.blue")
-        defaults.set(100, forKey: "lighting.restore.brightness")
+        seedLegacyRestore(
+            defaults, platformIdentifier: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", red: -1, green: 0, blue: 0,
+            brightness: 100)
 
         let store = LightingAccessoryPersistence(defaults: defaults)
 
@@ -300,18 +288,10 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testCorruptCanonicalRecordDoesNotResurrectLegacyState() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-corrupt-canonical-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         defaults.set(Data([0xff, 0x00]), forKey: "lighting.accessory.record")
-        defaults.set(true, forKey: "lighting.restore.enabled")
-        defaults.set("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", forKey: "lighting.restore.platformIdentifier")
-        defaults.set(true, forKey: "lighting.restore.powerOn")
-        defaults.set(1, forKey: "lighting.restore.red")
-        defaults.set(2, forKey: "lighting.restore.green")
-        defaults.set(3, forKey: "lighting.restore.blue")
-        defaults.set(4, forKey: "lighting.restore.brightness")
+        seedLegacyRestore(defaults, platformIdentifier: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
 
         let store = LightingAccessoryPersistence(defaults: defaults)
 
@@ -322,9 +302,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testFutureCanonicalProfileVersionDoesNotResurrectLegacyState() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-future-canonical-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let record = try MobileRgbLightingAccessoryRecord(
             platformIdentifier: "BFBFBFBF-BFBF-BFBF-BFBF-BFBFBFBFBFBF",
@@ -336,13 +314,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
         )
         wire["profile_version"] = Int(LightingAccessoryPersistence.currentProfileVersion) + 1
         defaults.set(try JSONSerialization.data(withJSONObject: wire), forKey: "lighting.accessory.record")
-        defaults.set(true, forKey: "lighting.restore.enabled")
-        defaults.set("cfcfcfcf-cfcf-cfcf-cfcf-cfcfcfcfcfcf", forKey: "lighting.restore.platformIdentifier")
-        defaults.set(true, forKey: "lighting.restore.powerOn")
-        defaults.set(1, forKey: "lighting.restore.red")
-        defaults.set(2, forKey: "lighting.restore.green")
-        defaults.set(3, forKey: "lighting.restore.blue")
-        defaults.set(4, forKey: "lighting.restore.brightness")
+        seedLegacyRestore(defaults, platformIdentifier: "cfcfcfcf-cfcf-cfcf-cfcf-cfcfcfcfcfcf")
 
         let store = LightingAccessoryPersistence(defaults: defaults)
 
@@ -351,9 +323,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testCanonicalRecordWithInvalidIdentifierDoesNotLoad() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-invalid-canonical-identifier-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let record = try MobileRgbLightingAccessoryRecord(
             platformIdentifier: "legacy-melk",
@@ -369,9 +339,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testRestoreCandidateReplaysOptedInRequestWithoutConfirmation() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-restore-candidate-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let store = LightingAccessoryPersistence(defaults: defaults)
         XCTAssertTrue(store.ensureRecord(platformIdentifier: "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC"))
@@ -392,17 +360,9 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testInvalidLegacyIdentifierDoesNotMigrate() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-invalid-legacy-identifier-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
-        defaults.set(true, forKey: "lighting.restore.enabled")
-        defaults.set("legacy-melk", forKey: "lighting.restore.platformIdentifier")
-        defaults.set(true, forKey: "lighting.restore.powerOn")
-        defaults.set(1, forKey: "lighting.restore.red")
-        defaults.set(2, forKey: "lighting.restore.green")
-        defaults.set(3, forKey: "lighting.restore.blue")
-        defaults.set(4, forKey: "lighting.restore.brightness")
+        seedLegacyRestore(defaults, platformIdentifier: "legacy-melk")
 
         let store = LightingAccessoryPersistence(defaults: defaults)
 
@@ -411,9 +371,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
         XCTAssertNotNil(defaults.string(forKey: "lighting.restore.platformIdentifier"))
     }
     func testVehicleAccessoriesKeepSettingsAcrossSwitchesAndRestart() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-vehicles-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let store = LightingAccessoryPersistence(defaults: defaults)
         store.selectVehicle("aero")
         XCTAssertTrue(store.ensureRecord(platformIdentifier: "11111111-1111-1111-1111-111111111111"))
@@ -435,9 +393,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testCorruptCollectionDoesNotFallBackToPreviousRecord() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-corrupt-collection-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let old = try MobileRgbLightingAccessoryRecord(
             platformIdentifier: "11111111-1111-1111-1111-111111111111", profile: .melkOc21, profileVersion: 1)
         defaults.set(try old.encode(), forKey: "lighting.accessory.record")
@@ -451,9 +407,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testCorruptEnvelopeRecordSurfacesErrorWithoutFallingBack() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-corrupt-envelope-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         struct Envelope: Encodable {
             let record: Data
@@ -471,9 +425,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testStoreIgnoresIncompleteLegacyRestoreKeysWithoutDeletingThem() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-incomplete-legacy-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         defaults.set(true, forKey: "lighting.restore.enabled")
         defaults.set("dddddddd-dddd-dddd-dddd-dddddddddddd", forKey: "lighting.restore.platformIdentifier")
@@ -493,21 +445,13 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testCorruptEnvelopeBase64SurfacesErrorWithoutResurrectingLegacyState() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-bad-base64-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         defaults.set(
             Data(#"{"record":"not-base64!!!","capabilitiesFingerprint":"stale"}"#.utf8),
             forKey: "lighting.accessory.record"
         )
-        defaults.set(true, forKey: "lighting.restore.enabled")
-        defaults.set("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", forKey: "lighting.restore.platformIdentifier")
-        defaults.set(true, forKey: "lighting.restore.powerOn")
-        defaults.set(1, forKey: "lighting.restore.red")
-        defaults.set(2, forKey: "lighting.restore.green")
-        defaults.set(3, forKey: "lighting.restore.blue")
-        defaults.set(4, forKey: "lighting.restore.brightness")
+        seedLegacyRestore(defaults, platformIdentifier: "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee")
 
         let store = LightingAccessoryPersistence(defaults: defaults)
         XCTAssertNil(store.platformIdentifier)
@@ -540,9 +484,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testDatabasePersistenceMigratesLegacyStoreOnceWithoutOverwritingExistingRow() throws {
-        let firstSuite = "LightingAccessoryPersistenceTests-sqlite-first-\(UUID().uuidString)"
-        let firstDefaults = try XCTUnwrap(UserDefaults(suiteName: firstSuite))
-        defer { firstDefaults.removePersistentDomain(forName: firstSuite) }
+        let firstDefaults = try makeIsolatedDefaults()
 
         let legacySeed = LightingAccessoryPersistence(defaults: firstDefaults)
         XCTAssertTrue(legacySeed.ensureRecord(platformIdentifier: "11111111-1111-1111-1111-111111111111"))
@@ -550,9 +492,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
         legacySeed.setRestoreEnabled(true)
         XCTAssertNotNil(firstDefaults.data(forKey: "lighting.accessories.store"))
 
-        let secondSuite = "LightingAccessoryPersistenceTests-sqlite-second-\(UUID().uuidString)"
-        let secondDefaults = try XCTUnwrap(UserDefaults(suiteName: secondSuite))
-        defer { secondDefaults.removePersistentDomain(forName: secondSuite) }
+        let secondDefaults = try makeIsolatedDefaults()
 
         try withIsolatedDebugLightingRow { database in
             let migrated = LightingAccessoryPersistence(database: database, defaults: firstDefaults)
@@ -579,9 +519,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testDatabaseMigratesLegacyRecordOnlyIntoSQLite() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-sqlite-legacy-record-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let record = try MobileRgbLightingAccessoryRecord(
             platformIdentifier: "33333333-3333-3333-3333-333333333333",
@@ -600,9 +538,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
     }
 
     func testDatabaseEmptyRowPreventsLegacyStoreOverwrite() throws {
-        let suiteName = "LightingAccessoryPersistenceTests-sqlite-empty-legacy-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let seed = LightingAccessoryPersistence(defaults: defaults)
         XCTAssertTrue(seed.ensureRecord(platformIdentifier: "44444444-4444-4444-4444-444444444444"))

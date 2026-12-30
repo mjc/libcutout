@@ -351,29 +351,59 @@ final class ChargingCommunitySyncTests: XCTestCase {
         XCTAssertEqual(recorder.tokens, ["secret"])
     }
 
+    private static func syncSummary(
+        pendingCount: UInt32 = 0,
+        downloaded: UInt32 = 0,
+        uploaded: UInt32 = 0,
+        result: MobileChargingSyncResult = .synced
+    ) -> MobileChargingSyncSummaryDto {
+        MobileChargingSyncSummaryDto(
+            pendingCount: pendingCount, downloaded: downloaded, uploaded: uploaded,
+            outcome: .finished(result: result)
+        )
+    }
+
+    private func makeTestSync(
+        store: MemoryChargingCredentialStore,
+        registerIdentity: @escaping @MainActor () async throws -> ChargingCommunityCredential = {
+            XCTFail("Existing identity must be reused")
+            return .init(identityID: "", token: "")
+        },
+        synchronize: @escaping @MainActor (String) async throws -> MobileChargingSyncSummaryDto,
+        refreshDirectory: (@MainActor () async throws -> MobileChargingSyncSummaryDto)? = nil,
+        readLastUpdated: @escaping @MainActor () async throws -> UInt64? = { nil },
+        sleep: @escaping @MainActor (Duration) async throws -> Void = { _ in },
+        nowUnixMs: @escaping @MainActor () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1_000) }
+    ) -> ChargingCommunitySync {
+        ChargingCommunitySync(
+            credentialStore: store,
+            registerIdentity: registerIdentity,
+            synchronize: synchronize,
+            refreshDirectory: refreshDirectory,
+            readLastUpdated: readLastUpdated,
+            sleep: sleep,
+            enabled: { true },
+            nowUnixMs: nowUnixMs
+        )
+    }
+
     func testRegistrationFailureWithPersistedStartedRecordReconcilesToUncertain() async throws {
         let store = MemoryChargingCredentialStore()
         let recorder = SyncRecorder()
-        let sync = ChargingCommunitySync(
-            credentialStore: store,
+        let sync = makeTestSync(
+            store: store,
             registerIdentity: {
                 recorder.registrations += 1
                 throw MobileChargingError.Network
             },
             synchronize: { _ in
                 recorder.syncCalls += 1
-                return MobileChargingSyncSummaryDto(
-                    pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
-                )
+                return Self.syncSummary()
             },
             refreshDirectory: {
                 recorder.directoryRefreshes += 1
-                return MobileChargingSyncSummaryDto(
-                    pendingCount: 0, downloaded: 2, uploaded: 0, outcome: .finished(result: .synced)
-                )
-            },
-            sleep: { _ in },
-            enabled: { true }
+                return Self.syncSummary(downloaded: 2)
+            }
         )
 
         let result = await sync.run()
@@ -389,26 +419,20 @@ final class ChargingCommunitySyncTests: XCTestCase {
     func testRegistrationFailureWithUnreadableReloadReconcilesToStorageUnavailable() async {
         let store = MemoryChargingCredentialStore(failLoadOnCall: 2)
         let recorder = SyncRecorder()
-        let sync = ChargingCommunitySync(
-            credentialStore: store,
+        let sync = makeTestSync(
+            store: store,
             registerIdentity: {
                 recorder.registrations += 1
                 throw MobileChargingError.Network
             },
             synchronize: { _ in
                 recorder.syncCalls += 1
-                return MobileChargingSyncSummaryDto(
-                    pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
-                )
+                return Self.syncSummary()
             },
             refreshDirectory: {
                 recorder.directoryRefreshes += 1
-                return MobileChargingSyncSummaryDto(
-                    pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
-                )
-            },
-            sleep: { _ in },
-            enabled: { true }
+                return Self.syncSummary()
+            }
         )
 
         let result = await sync.run()
@@ -469,18 +493,13 @@ final class ChargingCommunitySyncTests: XCTestCase {
             initial: .ready(ChargingCommunityCredential(identityID: "identity", token: "secret"))
         )
         let recorder = SyncRecorder()
-        let sync = ChargingCommunitySync(
-            credentialStore: store,
-            registerIdentity: {
-                XCTFail("Existing identity must be reused")
-                return .init(identityID: "", token: "")
-            },
+        let sync = makeTestSync(
+            store: store,
             synchronize: { _ in
                 recorder.syncCalls += 1
                 throw MobileChargingError.Network
             },
-            sleep: { _ in recorder.backoffCount += 1 },
-            enabled: { true }
+            sleep: { _ in recorder.backoffCount += 1 }
         )
 
         let result = await sync.run()
@@ -494,23 +513,15 @@ final class ChargingCommunitySyncTests: XCTestCase {
             initial: .ready(ChargingCommunityCredential(identityID: "identity", token: "secret"))
         )
         var syncCalls = 0
-        let sync = ChargingCommunitySync(
-            credentialStore: store,
-            registerIdentity: {
-                XCTFail("Existing identity must be reused")
-                return .init(identityID: "", token: "")
-            },
+        let sync = makeTestSync(
+            store: store,
             synchronize: { _ in
                 syncCalls += 1
                 if syncCalls == 1 {
-                    return MobileChargingSyncSummaryDto(
-                        pendingCount: 6, downloaded: 0, uploaded: 0, outcome: .finished(result: .pending)
-                    )
+                    return Self.syncSummary(pendingCount: 6, result: .pending)
                 }
                 throw MobileChargingError.Network
-            },
-            sleep: { _ in },
-            enabled: { true }
+            }
         )
 
         let firstResult = await sync.run()
@@ -527,26 +538,15 @@ final class ChargingCommunitySyncTests: XCTestCase {
         )
         let cachedDate = Date(timeIntervalSince1970: 1_700_000_456)
         var dateReads = 0
-        let sync = ChargingCommunitySync(
-            credentialStore: store,
-            registerIdentity: {
-                XCTFail("Existing identity must be reused")
-                return .init(identityID: "", token: "")
-            },
+        let sync = makeTestSync(
+            store: store,
             synchronize: { _ in
-                MobileChargingSyncSummaryDto(
-                    pendingCount: 2,
-                    downloaded: 4,
-                    uploaded: 3,
-                    outcome: .finished(result: .conflict)
-                )
+                Self.syncSummary(pendingCount: 2, downloaded: 4, uploaded: 3, result: .conflict)
             },
             readLastUpdated: {
                 dateReads += 1
                 return UInt64(cachedDate.timeIntervalSince1970 * 1_000)
-            },
-            sleep: { _ in },
-            enabled: { true }
+            }
         )
 
         let result = await sync.run()
@@ -568,22 +568,14 @@ final class ChargingCommunitySyncTests: XCTestCase {
         weak var syncRef: ChargingCommunitySync?
         var inFlightStatus: ChargingCommunitySyncStatus?
         var inFlightOwnerStatus: MobileChargingCommunitySyncStatusDto?
-        let sync = ChargingCommunitySync(
-            credentialStore: store,
-            registerIdentity: {
-                XCTFail("Existing identity must be reused")
-                return .init(identityID: "", token: "")
-            },
+        let sync = makeTestSync(
+            store: store,
             synchronize: { _ in
                 inFlightStatus = syncRef?.status
                 inFlightOwnerStatus = syncRef?.owner.syncSnapshot().status
-                return MobileChargingSyncSummaryDto(
-                    pendingCount: 0, downloaded: 1, uploaded: 0, outcome: .finished(result: .synced)
-                )
+                return Self.syncSummary(downloaded: 1)
             },
             readLastUpdated: { persistedMs },
-            sleep: { _ in },
-            enabled: { true },
             nowUnixMs: { clockMs }
         )
         syncRef = sync
@@ -608,20 +600,9 @@ final class ChargingCommunitySyncTests: XCTestCase {
         let clockMs: UInt64 = 1_700_000_777_000
         weak var syncRef: ChargingCommunitySync?
         var observedDuringSync: MobileChargingCommunitySyncStatusDto?
-        let sync = ChargingCommunitySync(
-            credentialStore: store,
-            registerIdentity: {
-                XCTFail("Existing identity must be reused")
-                return .init(identityID: "", token: "")
-            },
-            synchronize: { _ in
-                MobileChargingSyncSummaryDto(
-                    pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
-                )
-            },
-            readLastUpdated: { nil },
-            sleep: { _ in },
-            enabled: { true },
+        let sync = makeTestSync(
+            store: store,
+            synchronize: { _ in Self.syncSummary() },
             nowUnixMs: { clockMs }
         )
         syncRef = sync
@@ -638,7 +619,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
     }
 
     func testNoIdentityStaysUnregisteredAndCredentialRemainsUntilConfirmation() async throws {
-        let store = MemoryDeletionCredentialStore()
+        let store = MemoryChargingCredentialStore()
         var deletionCalls = 0
         let deletion = ChargingCommunityAccountDeletion(
             credentialStore: store,
@@ -659,7 +640,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
         XCTAssertNil(stillEmptyRecord)
 
         let credential = ChargingCommunityCredential(identityID: "account", token: "secret")
-        let activeStore = MemoryDeletionCredentialStore(initial: .ready(credential))
+        let activeStore = MemoryChargingCredentialStore(initial: .ready(credential))
         let cancelledFlow = ChargingCommunityAccountDeletion(
             credentialStore: activeStore,
             sync: makeDeletionTestSync(store: activeStore),
@@ -676,7 +657,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
 
     func testConfirmedDeletionKeepsCredentialUntilSuccessThenStoresTombstone() async throws {
         let credential = ChargingCommunityCredential(identityID: "account", token: "secret")
-        let store = MemoryDeletionCredentialStore(initial: .ready(credential))
+        let store = MemoryChargingCredentialStore(initial: .ready(credential))
         var submittedTokens = [String]()
         let deletion = ChargingCommunityAccountDeletion(
             credentialStore: store,
@@ -701,7 +682,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
 
     func testAmbiguousFailureSurvivesRelaunchAndRetriesWithTheOriginalCredential() async throws {
         let credential = ChargingCommunityCredential(identityID: "account", token: "secret")
-        let store = MemoryDeletionCredentialStore(initial: .ready(credential))
+        let store = MemoryChargingCredentialStore(initial: .ready(credential))
         var firstAttempt = true
         let firstLaunch = ChargingCommunityAccountDeletion(
             credentialStore: store,
@@ -739,7 +720,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
 
     func testKeychainCleanupFailureRemainsRetryable() async throws {
         let credential = ChargingCommunityCredential(identityID: "account", token: "secret")
-        let store = MemoryDeletionCredentialStore(initial: .ready(credential), failFinishDeletionCount: 1)
+        let store = MemoryChargingCredentialStore(initial: .ready(credential), failFinishDeletionCount: 1)
         var deletionCalls = 0
         let deletion = ChargingCommunityAccountDeletion(
             credentialStore: store,
@@ -764,7 +745,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
 
     func testConfirmedDeletionClearsObsoleteSyncCounts() async throws {
         let credential = ChargingCommunityCredential(identityID: "account", token: "secret")
-        let store = MemoryDeletionCredentialStore(initial: .ready(credential))
+        let store = MemoryChargingCredentialStore(initial: .ready(credential))
         let sync = ChargingCommunitySync(
             credentialStore: store,
             registerIdentity: {
@@ -796,7 +777,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
     func testPendingDeletionFailureResumesOnlyPublicRefreshInTheSameProcess() async throws {
         for failsCleanup in [false, true] {
             let credential = ChargingCommunityCredential(identityID: "account", token: "secret")
-            let store = MemoryDeletionCredentialStore(
+            let store = MemoryChargingCredentialStore(
                 initial: .ready(credential), failFinishDeletionCount: failsCleanup ? 1 : 0
             )
             var publicRefreshes = 0
@@ -837,7 +818,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
     }
 
     func testDeletedTombstonePreventsRegistrationAndOldIdentitySync() async throws {
-        let store = MemoryDeletionCredentialStore(initial: .deleted)
+        let store = MemoryChargingCredentialStore(initial: .deleted)
         var registrations = 0
         var syncCalls = 0
         let sync = ChargingCommunitySync(
@@ -882,52 +863,12 @@ final class ChargingCommunitySyncTests: XCTestCase {
     }
 }
 
-private actor MemoryDeletionCredentialStore: ChargingCredentialStore {
-    private var record: ChargingCredentialRecord?
-    private var finishDeletionFailures: Int
-
-    init(initial: ChargingCredentialRecord? = nil, failFinishDeletionCount: Int = 0) {
-        record = initial
-        finishDeletionFailures = failFinishDeletionCount
-    }
-
-    func load() async throws -> ChargingCredentialRecord? { record }
-
-    func beginRegistration() async throws -> Bool {
-        guard record == nil else { return false }
-        record = .registrationStarted
-        return true
-    }
-
-    func save(_ credential: ChargingCommunityCredential) async throws {
-        guard record == .registrationStarted else { throw ChargingCredentialStoreError.unavailable }
-        record = .ready(credential)
-    }
-
-    func markDeletionPending(_ credential: ChargingCommunityCredential) async throws {
-        guard record == .ready(credential) || record == .deletionPending(credential) else {
-            throw ChargingCredentialStoreError.unavailable
-        }
-        record = .deletionPending(credential)
-    }
-
-    func finishDeletion(token: String) async throws {
-        guard case .deletionPending(let credential) = record, credential.token == token else {
-            throw ChargingCredentialStoreError.unavailable
-        }
-        if finishDeletionFailures > 0 {
-            finishDeletionFailures -= 1
-            throw ChargingCredentialStoreError.unavailable
-        }
-        record = .deleted
-    }
-}
-
 private actor MemoryChargingCredentialStore: ChargingCredentialStore {
     private var record: ChargingCredentialRecord?
     private let loadFailure: ChargingCredentialStoreError?
     private let failLoadOnCall: Int?
     private var loadCalls = 0
+    private var finishDeletionFailures: Int
     private let loseRegistrationClaim: Bool
     private let recordAfterLostClaim: ChargingCredentialRecord?
     private let beforeLoad: (@Sendable () async -> Void)?
@@ -936,6 +877,7 @@ private actor MemoryChargingCredentialStore: ChargingCredentialStore {
         initial: ChargingCredentialRecord? = nil,
         failLoad: ChargingCredentialStoreError? = nil,
         failLoadOnCall: Int? = nil,
+        failFinishDeletionCount: Int = 0,
         loseRegistrationClaim: Bool = false,
         recordAfterLostClaim: ChargingCredentialRecord? = nil,
         beforeLoad: (@Sendable () async -> Void)? = nil
@@ -943,6 +885,7 @@ private actor MemoryChargingCredentialStore: ChargingCredentialStore {
         record = initial
         loadFailure = failLoad
         self.failLoadOnCall = failLoadOnCall
+        finishDeletionFailures = failFinishDeletionCount
         self.loseRegistrationClaim = loseRegistrationClaim
         self.recordAfterLostClaim = recordAfterLostClaim
         self.beforeLoad = beforeLoad
@@ -985,6 +928,10 @@ private actor MemoryChargingCredentialStore: ChargingCredentialStore {
 
     func finishDeletion(token: String) async throws {
         guard case .deletionPending(let credential) = record, credential.token == token else {
+            throw ChargingCredentialStoreError.unavailable
+        }
+        if finishDeletionFailures > 0 {
+            finishDeletionFailures -= 1
             throw ChargingCredentialStoreError.unavailable
         }
         record = .deleted
@@ -1089,7 +1036,7 @@ final class ChargingContentReportTests: XCTestCase {
 
     func testExplicitCaptureCredentialRejectsAReadThatCrossesAccountDeletionABA() async throws {
         let entered = expectation(description: "Capture credential load suspended")
-        let gate = ReportCredentialLoadGate(entered: entered)
+        let gate = SyncRunGate(entered: entered)
         let credential = ChargingCommunityCredential(identityID: UUID().uuidString, token: "test-token")
         let store = MemoryChargingCredentialStore(
             initial: .ready(credential), beforeLoad: { await gate.suspend() }
@@ -1244,7 +1191,7 @@ final class ChargingContentReportTests: XCTestCase {
 
     func testAccountDeletionRejectsAReadyCredentialLoadedAfterThePause() async {
         let entered = expectation(description: "Report credential load suspended")
-        let gate = ReportCredentialLoadGate(entered: entered)
+        let gate = SyncRunGate(entered: entered)
         let credential = ChargingCommunityCredential(identityID: UUID().uuidString, token: "test-token")
         let store = MemoryChargingCredentialStore(
             initial: .ready(credential), beforeLoad: { await gate.suspend() }
@@ -1264,7 +1211,7 @@ final class ChargingContentReportTests: XCTestCase {
 
     func testAccountDeletionRejectsCredentialFromRegistrationClaimRace() async throws {
         let entered = expectation(description: "second report credential load suspended")
-        let gate = ReportCredentialLoadGate(entered: entered)
+        let gate = SyncRunGate(entered: entered)
         let credential = ChargingCommunityCredential(identityID: UUID().uuidString, token: "test-token")
         let store = MemoryChargingCredentialStore(
             loseRegistrationClaim: true,
@@ -1291,7 +1238,7 @@ final class ChargingContentReportTests: XCTestCase {
         let credential = ChargingCommunityCredential(identityID: UUID().uuidString, token: "test-token")
         for completesDeletion in [false, true] {
             let entered = expectation(description: "second report credential load suspended")
-            let gate = ReportCredentialLoadGate(entered: entered)
+            let gate = SyncRunGate(entered: entered)
             let store = MemoryChargingCredentialStore(
                 loseRegistrationClaim: true,
                 recordAfterLostClaim: .ready(credential),
@@ -1322,7 +1269,7 @@ final class ChargingContentReportTests: XCTestCase {
 
     func testAccountDeletionRejectsFirstCredentialSnapshotAfterDeletionCompletes() async throws {
         let entered = expectation(description: "first report credential load suspended")
-        let gate = ReportCredentialLoadGate(entered: entered)
+        let gate = SyncRunGate(entered: entered)
         let credential = ChargingCommunityCredential(identityID: UUID().uuidString, token: "test-token")
         let store = MemoryChargingCredentialStore(
             initial: .ready(credential), beforeLoad: { await gate.suspend() }
@@ -1424,53 +1371,35 @@ final class ChargingContentReportTests: XCTestCase {
 }
 
 private actor SyncRunGate {
+    private let entered: XCTestExpectation?
     private var continuation: CheckedContinuation<Void, Never>?
     private var started: CheckedContinuation<Void, Never>?
     private var isStarted = false
-
-    func suspend() async {
-        await withCheckedContinuation {
-            continuation = $0
-            isStarted = true
-            started?.resume()
-            started = nil
-        }
-    }
-
-    func waitUntilStarted() async {
-        if isStarted { return }
-        await withCheckedContinuation { started = $0 }
-    }
-
-    func resume() {
-        continuation?.resume()
-        continuation = nil
-    }
-}
-
-private actor ReportCredentialLoadGate {
-    private let entered: XCTestExpectation
-    private var continuation: CheckedContinuation<Void, Never>?
     private var loadCount = 0
 
-    init(entered: XCTestExpectation) {
+    init(entered: XCTestExpectation? = nil) {
         self.entered = entered
     }
 
     func suspend() async {
         await withCheckedContinuation {
             continuation = $0
-            entered.fulfill()
+            isStarted = true
+            entered?.fulfill()
+            started?.resume()
+            started = nil
         }
     }
 
     func suspendSecondLoad() async {
         loadCount += 1
         guard loadCount == 2 else { return }
-        await withCheckedContinuation {
-            continuation = $0
-            entered.fulfill()
-        }
+        await suspend()
+    }
+
+    func waitUntilStarted() async {
+        if isStarted { return }
+        await withCheckedContinuation { started = $0 }
     }
 
     func resume() {

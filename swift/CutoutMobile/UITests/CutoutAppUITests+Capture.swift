@@ -18,11 +18,9 @@ extension CutoutAppUITests {
             throw XCTSkip("Capture research acceptance is restricted to Simulator")
         #endif
         executionTimeAllowance = 360
-        app.terminate()
-        app.launchEnvironment["CUTOUT_UI_TEST_RIDE_DATABASE_ID"] = UUID().uuidString
-        app.launch()
+        launchWithDatabase(app)
         enterCapture()
-        let recording = app.descendants(matching: .any)["capture.screen"]
+        let recording = app.any("capture.screen")
         let stationary = app.buttons["capture.label.powered_on_stationary.action"]
         scrollElementFrameIntoViewport(
             stationary, in: recording, maxScrolls: 6, occludedBy: app.buttons["capture.stop"]
@@ -36,13 +34,10 @@ extension CutoutAppUITests {
                 record, in: recording, maxScrolls: 8, occludedBy: app.buttons["capture.stop"]
             )
             record.tap()
-            XCTAssertTrue(
-                app.descendants(matching: .any)["capture.settings.worksheet"].waitForExistence(timeout: 5),
-                app.debugDescription
-            )
+            requireElement(app.any("capture.settings.worksheet"), app.debugDescription)
         }
         openWorksheet()
-        let worksheet = app.descendants(matching: .any)["capture.settings.worksheet"]
+        let worksheet = app.any("capture.settings.worksheet")
         let saveValues = app.buttons["capture.settings.save"]
         scrollElementFrameIntoViewport(saveValues, in: app, maxScrolls: 4)
         saveValues.tap()
@@ -53,9 +48,9 @@ extension CutoutAppUITests {
         let cancelWorksheet = app.navigationBars.buttons["Cancel"].firstMatch
         XCTAssertTrue(cancelWorksheet.isHittable, app.debugDescription)
         cancelWorksheet.tap()
-        XCTAssertTrue(worksheet.waitForNonExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(recording.waitForExistence(timeout: 5), app.debugDescription)
-        for _ in 0..<6 where !stationary.isHittable { recording.swipeDown() }
+        requireDisappears(worksheet, app.debugDescription)
+        requireElement(recording, app.debugDescription)
+        swipeUntilHittable(stationary, in: recording, down: true, maxSwipes: 6)
         scrollElementFrameIntoViewport(
             stationary, in: recording, maxScrolls: 6, occludedBy: app.buttons["capture.stop"]
         )
@@ -64,8 +59,7 @@ extension CutoutAppUITests {
         XCTAssertFalse(app.buttons["capture.settings.observations"].exists)
         openWorksheet()
         func findBrightness() -> XCUIElement {
-            let search = app.searchFields.firstMatch
-            for _ in 0..<4 where !search.isHittable { worksheet.swipeDown() }
+            let search = swipeUntilHittable(app.searchFields.firstMatch, in: worksheet, down: true, maxSwipes: 4)
             scrollElementFrameIntoViewport(search, in: app, maxScrolls: 4)
             search.tap()
             let currentText = search.value as? String ?? ""
@@ -80,19 +74,14 @@ extension CutoutAppUITests {
             }
             let brightness = app.textFields["capture.settings.value.display_brightness"]
             scrollElementFrameIntoViewport(brightness, in: worksheet, maxScrolls: 8, occludedBy: saveValues)
-            XCTAssertTrue(brightness.waitForExistence(timeout: 5), app.debugDescription)
-            return brightness
+            return requireElement(brightness, app.debugDescription)
         }
         let profile = app.buttons["capture.settings.profile"]
         scrollElementFrameIntoViewport(profile, in: worksheet, maxScrolls: 8, occludedBy: saveValues)
         profile.tap()
-        let aeroProfile = app.buttons["NOSFET Aero"].firstMatch
-        XCTAssertTrue(aeroProfile.waitForExistence(timeout: 5), app.debugDescription)
-        aeroProfile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
-        let selectedProfile = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", "NOSFET Aero"), object: profile
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [selectedProfile], timeout: 5), .completed, app.debugDescription)
+        requireElement(app.buttons["NOSFET Aero"].firstMatch, app.debugDescription)
+            .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        waitFor(NSPredicate(format: "label CONTAINS %@", "NOSFET Aero"), on: profile, app.debugDescription)
         let earlierObservation = app.switches["Earlier observation"]
         scrollElementFrameIntoViewport(earlierObservation, in: worksheet, maxScrolls: 8, occludedBy: saveValues)
         earlierObservation.switches.firstMatch.tap()
@@ -101,25 +90,23 @@ extension CutoutAppUITests {
         earlierTime.tap()
         earlierTime.typeText("0")
         app.buttons["capture.settings.keyboard.done"].tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        requireDisappears(app.keyboards.firstMatch)
         let brightness = findBrightness()
         brightness.tap()
         brightness.typeText("145")
         app.buttons["capture.settings.keyboard.done"].tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
-        let note = app.descendants(matching: .any)["capture.settings.note"].firstMatch
-        scrollElementFrameIntoViewport(
-            note, in: worksheet, maxScrolls: 8, occludedBy: app.buttons["capture.settings.save"]
-        )
+        requireDisappears(app.keyboards.firstMatch)
+        let note = app.any("capture.settings.note").firstMatch
+        scrollElementFrameIntoViewport(note, in: worksheet, maxScrolls: 8, occludedBy: saveValues)
         note.tap()
         note.typeText("Before brightness change")
         app.buttons["capture.settings.keyboard.done"].tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        requireDisappears(app.keyboards.firstMatch)
         scrollElementFrameIntoViewport(saveValues, in: app, maxScrolls: 4, occludedBy: app.keyboards.firstMatch)
         saveValues.tap()
-        XCTAssertTrue(worksheet.waitForNonExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(recording.waitForExistence(timeout: 10), app.debugDescription)
-        for _ in 0..<6 where !stationary.isHittable { recording.swipeDown() }
+        requireDisappears(worksheet, timeout: 10, app.debugDescription)
+        requireElement(recording, timeout: 10, app.debugDescription)
+        swipeUntilHittable(stationary, in: recording, down: true, maxSwipes: 6)
         scrollElementFrameIntoViewport(
             stationary, in: recording, maxScrolls: 6, occludedBy: app.buttons["capture.stop"]
         )
@@ -138,50 +125,46 @@ extension CutoutAppUITests {
         XCTAssertEqual(repeatedBrightness.value as? String, "30", app.debugDescription)
         scrollElementFrameIntoViewport(saveValues, in: app, maxScrolls: 4, occludedBy: app.keyboards.firstMatch)
         saveValues.tap()
-        XCTAssertTrue(worksheet.waitForNonExistence(timeout: 10), app.debugDescription)
+        requireDisappears(worksheet, timeout: 10, app.debugDescription)
         let observations = app.buttons["capture.settings.observations"]
         scrollElementFrameIntoViewport(
             observations, in: recording, maxScrolls: 8, occludedBy: app.buttons["capture.stop"]
         )
         observations.tap()
-        let review = app.descendants(matching: .any)["capture.settings.review"]
-        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        let review = requireElement(app.any("capture.settings.review"))
         scrollElementFrameIntoViewport(app.staticTexts["You recorded, 145 %"], in: review, maxScrolls: 12)
         XCTAssertTrue(app.staticTexts["You recorded, 145 %"].exists)
         let secondObservation = app.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH[c] %@", "Observation 2 · ")
         ).firstMatch
         scrollElementFrameIntoViewport(secondObservation, in: review, maxScrolls: 12)
-        XCTAssertTrue(secondObservation.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(secondObservation, app.debugDescription)
         XCTAssertNotEqual(secondObservation.label.lowercased(), "observation 2 · 00:00")
         scrollElementFrameIntoViewport(app.staticTexts["You recorded, 30 %"], in: review, maxScrolls: 12)
         XCTAssertTrue(app.staticTexts["You recorded, 30 %"].exists)
         app.navigationBars.buttons.firstMatch.tap()
         app.buttons["capture.stop"].tap()
-        let detail = app.descendants(matching: .any)["captures.detail"]
-        XCTAssertTrue(detail.waitForExistence(timeout: 15), app.debugDescription)
+        let detail = requireElement(app.any("captures.detail"), timeout: 15, app.debugDescription)
         let saved = app.buttons["capture.settings.saved"]
         scrollElementFrameIntoViewport(saved, in: detail, maxScrolls: 12)
-        XCTAssertTrue(saved.waitForExistence(timeout: 10), app.debugDescription)
+        requireElement(saved, timeout: 10, app.debugDescription)
         app.navigationBars.buttons.firstMatch.tap()
-        let stored = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "captures.database."))
-            .firstMatch
-        XCTAssertTrue(stored.waitForExistence(timeout: 10), app.debugDescription)
-        let captureID = stored.identifier
+        let captureID = requireElement(
+            app.buttonsWithPrefix("captures.database.").firstMatch, timeout: 10, app.debugDescription
+        ).identifier
         app.terminate()
         app.launch()
         app.tabBars.buttons["More"].tap()
         let captures = app.buttons["more.captures"]
-        scrollElementFrameIntoViewport(captures, in: app.descendants(matching: .any)["more.screen"], maxScrolls: 8)
+        scrollElementFrameIntoViewport(captures, in: app.any("more.screen"), maxScrolls: 8)
         captures.tap()
         app.buttons[captureID].tap()
         let restoredSaved = app.buttons["capture.settings.saved"]
         scrollElementFrameIntoViewport(restoredSaved, in: app.collectionViews.firstMatch, maxScrolls: 12)
         restoredSaved.tap()
-        let restoredReview = app.descendants(matching: .any)["capture.settings.review"]
-        XCTAssertTrue(restoredReview.waitForExistence(timeout: 5))
+        let restoredReview = requireElement(app.any("capture.settings.review"))
         scrollElementFrameIntoViewport(app.staticTexts["You recorded, 145 %"], in: restoredReview, maxScrolls: 12)
-        XCTAssertTrue(app.staticTexts["You recorded, 145 %"].waitForExistence(timeout: 10))
+        requireElement(app.staticTexts["You recorded, 145 %"], timeout: 10)
         scrollElementFrameIntoViewport(app.staticTexts["You recorded, 30 %"], in: restoredReview, maxScrolls: 12)
         XCTAssertTrue(app.staticTexts["You recorded, 30 %"].exists)
         retainCaptureScreenshot("Capture settings retained after relaunch")
@@ -285,20 +268,12 @@ extension CutoutAppUITests {
     func testFinishCaptureOpensSavedArtifactAndShareSheet() throws {
         _ = try finishCaptureAndOpenArtifact()
         let prepareShare = app.buttons["captures.share"]
-        let prepareReady = XCTNSPredicateExpectation(
-            predicate: NSPredicate {
-                _, _ in prepareShare.exists && prepareShare.isEnabled && prepareShare.isHittable
-            }, object: prepareShare
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [prepareReady], timeout: 10), .completed, app.debugDescription)
+        waitForReady(prepareShare, app.debugDescription)
         prepareShare.tap()
         let share = app.buttons["captures.share.link"]
-        let ready = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in share.exists && share.isEnabled && share.isHittable }, object: share
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, app.debugDescription)
+        waitForReady(share, app.debugDescription)
         share.tap()
-        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(app.otherElements["ActivityListView"], app.debugDescription)
     }
 
     func testFinishCapturePrivateSendCanBeDeclinedAndCancelledWithoutLosingLocalShareAfterRelaunch() throws {
@@ -306,31 +281,31 @@ extension CutoutAppUITests {
             throw XCTSkip("Private capture Send regression is restricted to Simulator")
         #endif
         executionTimeAllowance = 180
-        app.terminate()
-        app.launchEnvironment["CUTOUT_UI_TEST_RIDE_DATABASE_ID"] = UUID().uuidString
-        app.launch()
+        launchWithDatabase(app)
 
         // Database captures finish durably before an explicit file export.
         enterCapture()
         let finish = app.buttons["capture.stop"]
         waitForReady(finish)
         finish.tap()
-        let detail = app.descendants(matching: .any)["captures.detail"]
-        XCTAssertTrue(detail.waitForExistence(timeout: 10), app.debugDescription)
+        let detail = requireElement(app.any("captures.detail"), timeout: 10, app.debugDescription)
         let review = app.buttons["captures.send.review"]
         scrollElementFrameIntoViewport(review, in: detail, maxScrolls: 12)
         waitForReady(review)
-        XCTAssertFalse(app.descendants(matching: .any)["captures.send.receipt"].exists)
+        XCTAssertFalse(app.any("captures.send.receipt").exists)
         review.tap()
 
         // Only review the locally prepared snapshot; this test never confirms Send.
         let confirmation = app.sheets["Send this capture privately?"]
         let confirm = confirmation.buttons.matching(identifier: "captures.send.confirm").firstMatch
         waitForReady(confirm)
-        let disclosure = app.staticTexts.matching(
-            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Music is excluded.", "CutOut maintainer")
-        ).firstMatch
-        XCTAssertTrue(disclosure.waitForExistence(timeout: 5), app.debugDescription)
+        let disclosure = requireElement(
+            app.staticTexts.matching(
+                NSPredicate(
+                    format: "label CONTAINS %@ AND label CONTAINS %@", "Music is excluded.", "CutOut maintainer")
+            ).firstMatch,
+            app.debugDescription
+        )
         XCTAssertTrue(disclosure.label.contains("raw Bluetooth evidence"), disclosure.label)
         XCTAssertTrue(disclosure.label.contains("event order and timing"), disclosure.label)
         XCTAssertTrue(disclosure.label.contains("device and platform identifiers"), disclosure.label)
@@ -355,54 +330,38 @@ extension CutoutAppUITests {
             }
             outside.tap()
         }
-        let dismissed = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in !confirmation.exists }, object: confirmation
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, app.debugDescription)
-        XCTAssertTrue(detail.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["captures.send.receipt"].exists)
+        requireDisappears(confirmation, app.debugDescription)
+        requireElement(detail, app.debugDescription)
+        XCTAssertFalse(app.any("captures.send.receipt").exists)
 
         let cancel = app.buttons["captures.send.cancel"]
         scrollElementFrameIntoViewport(cancel, in: detail, maxScrolls: 8)
         waitForReady(cancel)
         cancel.tap()
-        let cancelled = app.staticTexts["Send cancelled"]
-        XCTAssertTrue(cancelled.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["captures.send.receipt"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["captures.send.error"].exists)
+        requireElement(app.staticTexts["Send cancelled"], timeout: 10, app.debugDescription)
+        XCTAssertFalse(app.any("captures.send.receipt").exists)
+        XCTAssertFalse(app.any("captures.send.error").exists)
         retainCaptureScreenshot("Private Send declined and cancelled; local capture retained")
 
         app.navigationBars.buttons.firstMatch.tap()
-        let home = app.descendants(matching: .any)["captures.home"]
-        XCTAssertTrue(home.waitForExistence(timeout: 5), app.debugDescription)
-        let storedCapture = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "captures.database."))
-            .firstMatch
-        XCTAssertTrue(storedCapture.waitForExistence(timeout: 10), app.debugDescription)
-        let storedCaptureID = storedCapture.identifier
+        requireElement(app.any("captures.home"), app.debugDescription)
+        let storedCaptureID = requireElement(
+            app.buttonsWithPrefix("captures.database.").firstMatch, timeout: 10, app.debugDescription
+        ).identifier
         app.terminate()
         app.launch()
 
-        let moreButton = app.tabBars.buttons["More"]
-        waitForReady(moreButton)
-        moreButton.tap()
-        let moreScreen = app.descendants(matching: .any)["more.screen"]
-        XCTAssertTrue(moreScreen.waitForExistence(timeout: 5), app.debugDescription)
-        let captures = app.buttons["more.captures"]
-        scrollElementFrameIntoViewport(captures, in: moreScreen, maxScrolls: 8)
-        waitForReady(captures)
-        captures.tap()
-        XCTAssertTrue(home.waitForExistence(timeout: 5), app.debugDescription)
+        openMoreItem("more.captures", expectingScreen: "captures.home")
         let restoredCapture = app.buttons[storedCaptureID]
         waitForReady(restoredCapture)
         restoredCapture.tap()
         assertStoredCaptureDetail()
         let restoredDetail = app.collectionViews.firstMatch
-        let restoredCancelled = app.staticTexts["Send cancelled"]
-        scrollElementFrameIntoViewport(restoredCancelled, in: restoredDetail, maxScrolls: 12)
-        XCTAssertFalse(app.descendants(matching: .any)["captures.send.receipt"].exists)
+        scrollElementFrameIntoViewport(app.staticTexts["Send cancelled"], in: restoredDetail, maxScrolls: 12)
+        XCTAssertFalse(app.any("captures.send.receipt").exists)
         let sendAgain = app.buttons["captures.send"]
         scrollElementFrameIntoViewport(sendAgain, in: restoredDetail, maxScrolls: 12)
-        XCTAssertTrue(sendAgain.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(sendAgain, app.debugDescription)
         XCTAssertFalse(app.buttons["captures.send.review"].exists)
 
         let export = app.buttons["Export recording"]
@@ -412,7 +371,7 @@ extension CutoutAppUITests {
         let restoredShare = app.buttons["Share recording"]
         waitForReady(restoredShare)
         restoredShare.tap()
-        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(app.otherElements["ActivityListView"], app.debugDescription)
     }
 
     func testFinishCapturePrivateSendLiveUnsupportedFixturePersistsReceiptAndDeletesOnlySentCopy() throws {
@@ -490,10 +449,10 @@ extension CutoutAppUITests {
             NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Music is excluded.", "CutOut maintainer")
         ).firstMatch
         XCTAssertTrue(disclosure.waitForExistence(timeout: 5), app.debugDescription)
-        let identity = XCTAttachment(string: "Synthetic \(caseName) fixture; isolated database \(databaseID)")
-        identity.name = "Live private Send cleanup identity"
-        identity.lifetime = .keepAlways
-        add(identity)
+        attachText(
+            "Synthetic \(caseName) fixture; isolated database \(databaseID)",
+            named: "Live private Send cleanup identity"
+        )
         var operationIDForCleanup: String?
         livePrivateSendCleanup = { [weak self] in
             self?.bestEffortDeleteLivePrivateCapture(
@@ -503,32 +462,21 @@ extension CutoutAppUITests {
         confirm.tap()
         let operationID = try receiptOperationID(in: detail)
         operationIDForCleanup = operationID
-        let receipt = XCTAttachment(string: "Synthetic \(caseName) fixture; production operation \(operationID)")
-        receipt.name = "Live private Send receipt"
-        receipt.lifetime = .keepAlways
-        add(receipt)
+        attachText(
+            "Synthetic \(caseName) fixture; production operation \(operationID)",
+            named: "Live private Send receipt"
+        )
         XCTAssertTrue(app.staticTexts["Received privately"].exists, app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["captures.send.error"].exists)
+        XCTAssertFalse(app.any("captures.send.error").exists)
 
         app.navigationBars.buttons.firstMatch.tap()
-        let home = app.descendants(matching: .any)["captures.home"]
-        XCTAssertTrue(home.waitForExistence(timeout: 5), app.debugDescription)
-        let storedCapture = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "captures.database."))
-            .firstMatch
-        XCTAssertTrue(storedCapture.waitForExistence(timeout: 10), app.debugDescription)
-        let storedCaptureID = storedCapture.identifier
+        requireElement(app.any("captures.home"), app.debugDescription)
+        let storedCaptureID = requireElement(
+            app.buttonsWithPrefix("captures.database.").firstMatch, timeout: 10, app.debugDescription
+        ).identifier
         app.terminate()
         app.launch()
-        let moreButton = app.tabBars.buttons["More"]
-        waitForReady(moreButton)
-        moreButton.tap()
-        let moreScreen = app.descendants(matching: .any)["more.screen"]
-        XCTAssertTrue(moreScreen.waitForExistence(timeout: 5), app.debugDescription)
-        let captures = app.buttons["more.captures"]
-        scrollElementFrameIntoViewport(captures, in: moreScreen, maxScrolls: 8)
-        waitForReady(captures)
-        captures.tap()
-        XCTAssertTrue(home.waitForExistence(timeout: 5), app.debugDescription)
+        openMoreItem("more.captures", expectingScreen: "captures.home")
         let restoredCapture = app.buttons[storedCaptureID]
         waitForReady(restoredCapture)
         restoredCapture.tap()
@@ -548,14 +496,12 @@ extension CutoutAppUITests {
         var recoveredOperationID = operationID
         var removed = false
         defer {
-            let evidence = XCTAttachment(
-                string:
-                    "Synthetic \(caseName); database \(databaseID); operation \(recoveredOperationID ?? "not recovered"); "
-                    + (removed ? "cleanup confirmed" : "cleanup unconfirmed; retain this database for operator cleanup")
+            attachText(
+                "Synthetic \(caseName); database \(databaseID); operation \(recoveredOperationID ?? "not recovered"); "
+                    + (removed
+                        ? "cleanup confirmed" : "cleanup unconfirmed; retain this database for operator cleanup"),
+                named: "Live private Send failure cleanup"
             )
-            evidence.name = "Live private Send failure cleanup"
-            evidence.lifetime = .keepAlways
-            add(evidence)
         }
 
         func tapIfReachable(_ element: XCUIElement, in container: XCUIElement, maxScrolls: Int = 8) -> Bool {
@@ -643,12 +589,8 @@ extension CutoutAppUITests {
         enterCapture()
         XCUIDevice.shared.press(.home)
         app.activate()
-        let status = app.descendants(matching: .any)["capture.status"]
-        XCTAssertTrue(status.waitForExistence(timeout: 5))
-        let failure = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", "Couldn’t save"), object: status
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [failure], timeout: 5), .completed)
+        let status = requireElement(app.any("capture.status"))
+        waitFor(NSPredicate(format: "label CONTAINS %@", "Couldn’t save"), on: status)
         XCTAssertTrue(app.buttons["capture.stop"].isEnabled)
         XCTAssertFalse(app.buttons["captures.share"].exists)
         try performVisibleLayoutAccessibilityAudit()
@@ -658,12 +600,11 @@ extension CutoutAppUITests {
         enterCapture()
         XCUIDevice.shared.press(.home)
         app.activate()
-        let capture = app.descendants(matching: .any)["capture.screen"]
-        XCTAssertTrue(capture.waitForExistence(timeout: 5))
+        requireElement(app.any("capture.screen"))
         let finish = app.buttons["capture.stop"]
         XCTAssertTrue(finish.isHittable)
         finish.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["captures.detail"].waitForExistence(timeout: 10))
+        requireElement(app.any("captures.detail"), timeout: 10)
         XCTAssertTrue(app.buttons["captures.share"].exists)
         try performVisibleLayoutAccessibilityAudit()
     }
@@ -702,15 +643,12 @@ extension CutoutAppUITests {
     ) throws {
         enterCapture()
         let finish = app.buttons["capture.stop"]
-        let status = app.descendants(matching: .any)["capture.status"]
+        let status = app.any("capture.status")
         let previous = status.label
         XCTAssertTrue(finish.isHittable)
         finish.tap()
-        let changed = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label != %@ AND label != %@", previous, ""), object: status
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
-        XCTAssertTrue(app.descendants(matching: .any)["capture.screen"].exists)
+        waitFor(NSPredicate(format: "label != %@ AND label != %@", previous, ""), on: status)
+        XCTAssertTrue(app.any("capture.screen").exists)
         XCTAssertFalse(app.buttons["captures.share"].exists)
         XCTAssertTrue(finish.isEnabled, "A failed flush must permit retry")
         XCTAssertTrue(finish.isHittable)
@@ -812,18 +750,13 @@ extension CutoutAppUITests {
     }
 
     func testProductionSurfacesPassAccessibilityAudit() throws {
-        let picker = app.descendants(matching: .any)["device-picker.screen"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        requireElement(app.any("device-picker.screen"))
         try performVisibleLayoutAccessibilityAudit()
 
-        XCTAssertTrue(pairAvailableDevice(.vesc))
-        guard connectedScreen(timeout: 20) != nil else {
-            XCTFail("The deterministic VESC fixture did not open its Ride screen")
-            return
-        }
+        guard requireConnectedRide(for: .vesc) != nil else { return }
         defer { disconnectIfConnected() }
 
-        let speed = app.descendants(matching: .any)["ride.hero.speed"]
+        let speed = app.any("ride.hero.speed")
         XCTAssertTrue(speed.exists)
         XCTAssertFalse((speed.value as? String)?.isEmpty ?? true)
         try performVisibleLayoutAccessibilityAudit(
@@ -835,8 +768,7 @@ extension CutoutAppUITests {
     }
 
     func testPickerSurfaceRemainsReachableAtAccessibilityDynamicType() throws {
-        let screen = app.descendants(matching: .any)["device-picker.screen"]
-        XCTAssertTrue(screen.waitForExistence(timeout: 5))
+        requireElement(app.any("device-picker.screen"))
         XCTAssertTrue(app.tabBars.buttons["More"].isHittable)
         XCTAssertFalse(app.buttons["device-picker.capture-status"].exists)
         try performVisibleLayoutAccessibilityAudit()
@@ -856,8 +788,7 @@ extension CutoutAppUITests {
 
     func testCaptureSetupKeyboardWorkflowRemainsReachableAtAccessibilityDynamicType() throws {
         let setup = openCaptureSetup()
-        let description = app.textFields["captures.description"]
-        XCTAssertTrue(description.waitForExistence(timeout: 5))
+        let description = requireElement(app.textFields["captures.description"])
         description.tap()
         description.typeText("Testing Bluetooth reception")
         XCTAssertTrue(app.buttons["captures.start"].isEnabled)
@@ -871,7 +802,7 @@ extension CutoutAppUITests {
         let cancel = app.buttons["captures.cancel"]
         XCTAssertTrue(cancel.isHittable)
         cancel.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["captures.home"].waitForExistence(timeout: 5))
+        requireElement(app.any("captures.home"))
         XCTAssertTrue(app.buttons["captures.new"].isEnabled)
     }
 
@@ -887,15 +818,13 @@ extension CutoutAppUITests {
         exercisesKeyboard: Bool = false
     ) throws {
         let setup = openCaptureSetup()
-        let description = app.textFields["captures.description"]
-        XCTAssertTrue(description.waitForExistence(timeout: 5))
+        let description = requireElement(app.textFields["captures.description"])
         if exercisesKeyboard {
             description.tap()
             description.typeText("Capture note")
             setup.swipeUp()
         }
-        let start = app.buttons["captures.start"]
-        for _ in 0..<6 where !start.isHittable { setup.swipeUp() }
+        let start = swipeUntilHittable(app.buttons["captures.start"], in: setup, maxSwipes: 6)
         XCTAssertTrue(start.isHittable)
         XCTAssertTrue(start.isEnabled)
         try performVisibleLayoutAccessibilityAudit()
@@ -906,13 +835,5 @@ extension CutoutAppUITests {
         throws
     {
         try assertCaptureSetupAccessible()
-    }
-
-    func waitForReady(_ element: XCUIElement) {
-        let ready = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in element.exists && element.isEnabled && element.isHittable },
-            object: element
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, app.debugDescription)
     }
 }

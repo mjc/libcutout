@@ -82,10 +82,7 @@ final class CutoutAppUITests: XCTestCase {
             return
         }
         deny.tap()
-        let dismissed = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in !locationPrompt.exists }, object: locationPrompt
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, springboard.debugDescription)
+        requireDisappears(locationPrompt, timeout: 5, springboard.debugDescription)
     }
 
     func assertConnectedSurface(
@@ -113,20 +110,16 @@ final class CutoutAppUITests: XCTestCase {
         XCTAssertEqual(screen.identifier, family.screenIdentifier)
         XCTAssertFalse(app.descendants(matching: .any)["device-picker.screen"].isHittable)
 
-        let speed = app.descendants(matching: .any)["ride.hero.speed"]
-        XCTAssertTrue(speed.waitForExistence(timeout: 5))
-        let liveTelemetry = XCTNSPredicateExpectation(
-            predicate: NSPredicate { object, _ in
+        let speed = requireElement(app.any("ride.hero.speed"))
+        waitFor(
+            NSPredicate { object, _ in
                 guard let speed = object as? XCUIElement,
                     let value = speed.value as? String
                 else { return false }
                 return speed.exists && !value.isEmpty && value != "unavailable"
             },
-            object: speed
-        )
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [liveTelemetry], timeout: 20),
-            .completed,
+            on: speed,
+            timeout: 20,
             "The \(family.name) Ride screen never exposed live speed through accessibility"
         )
         if family == .vesc {
@@ -198,26 +191,22 @@ final class CutoutAppUITests: XCTestCase {
         }
         defer { disconnectIfConnected() }
 
-        tapNavigationTab("tune", title: "Tune")
-        let tuneScreen = app.descendants(matching: .any)["settings.screen.tune"]
-        XCTAssertTrue(tuneScreen.waitForExistence(timeout: 5), app.debugDescription)
+        let debugScreen = openAndRequireScreen(
+            tab: "tune", title: "Tune", screenIdentifier: "settings.screen.tune"
+        )
         let debugButton = app.buttons["tune.open-vesc-debug"]
-        scrollElementFrameIntoViewport(debugButton, in: tuneScreen, maxScrolls: 8)
-        XCTAssertTrue(debugButton.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(debugButton.isHittable, app.debugDescription)
-        debugButton.tap()
+        scrollElementFrameIntoViewport(debugButton, in: debugScreen, maxScrolls: 8)
+        tapWhenExists(debugButton, hittable: true, app.debugDescription)
 
-        let debugScreen = app.descendants(matching: .any)["dashboard.screen.vescDebug"]
-        XCTAssertTrue(debugScreen.waitForExistence(timeout: 5))
+        let vescDebug = requireElement(app.any("dashboard.screen.vescDebug"))
         XCTAssertTrue(app.tabBars.buttons["dashboard.nav.tune"].isSelected)
         for rowID in ["phase", "voltage"] {
-            let row = app.descendants(matching: .any)["dashboard.key-value.\(rowID)"]
-            XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+            let row = requireElement(app.any("dashboard.key-value.\(rowID)"), app.debugDescription)
             XCTAssertFalse(row.label.isEmpty)
             XCTAssertFalse((row.value as? String)?.isEmpty ?? true)
         }
         if let requiredMetricLabel {
-            assertMetricIsReachable(requiredMetricLabel, in: debugScreen)
+            assertMetricIsReachable(requiredMetricLabel, in: vescDebug)
         }
         try performVisibleLayoutAccessibilityAudit(
             excluding: auditExclusions
@@ -567,24 +556,20 @@ final class CutoutAppUITests: XCTestCase {
 
     func enterCapture() {
         _ = openCaptureSetup()
-        let start = app.buttons["captures.start"]
-        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        let start = requireElement(app.buttons["captures.start"])
         XCTAssertTrue(start.isEnabled)
         start.tap()
-        XCTAssertTrue(
-            app.descendants(matching: .any)["capture.screen"].waitForExistence(timeout: 10), app.debugDescription)
-        retainCaptureScreenshot("Recording")
+        requireElement(app.any("capture.screen"), timeout: 10, app.debugDescription)
+        attachScreenshot(of: app, named: "Recording")
     }
 
     func assertProductionPickerAccessibility(
         excluding excluded: XCUIAccessibilityAuditType = [],
         assertsPseudolocalizedCopy: Bool = false
     ) throws {
-        let screen = app.descendants(matching: .any)["device-picker.screen"]
-        XCTAssertTrue(screen.waitForExistence(timeout: 5))
+        requireElement(app.any("device-picker.screen"))
         if assertsPseudolocalizedCopy {
-            let useButton = app.buttons["device-picker.use.ui-test-vesc"]
-            XCTAssertTrue(useButton.waitForExistence(timeout: 5))
+            let useButton = requireElement(app.buttons["device-picker.use.ui-test-vesc"])
             XCTAssertNotEqual(
                 useButton.label,
                 "Connect to Refloat VESC",
@@ -601,14 +586,10 @@ final class CutoutAppUITests: XCTestCase {
     ) throws {
         enterCapture()
 
-        let screen = app.descendants(matching: .any)["capture.screen"]
+        let screen = app.any("capture.screen")
         let stopCapture = app.buttons["capture.stop"]
         XCTAssertTrue(screen.exists)
-
-        for _ in 0..<6 where !stopCapture.isHittable {
-            screen.swipeUp()
-        }
-
+        swipeUntilHittable(stopCapture, in: screen, maxSwipes: 6)
         XCTAssertTrue(stopCapture.exists)
         XCTAssertTrue(stopCapture.isHittable, app.debugDescription)
         try performVisibleLayoutAccessibilityAudit(
@@ -619,72 +600,40 @@ final class CutoutAppUITests: XCTestCase {
             return
         }
         app.buttons["captures.labels"].tap()
-        let firstAnnotation = reachableCaptureAnnotation("ride", in: screen)
-        XCTAssertTrue(firstAnnotation.isHittable)
-        let firstAnnotationInitialLabel = firstAnnotation.label
-        XCTAssertFalse(firstAnnotationInitialLabel.isEmpty)
-        firstAnnotation.tap()
-        XCTAssertNotEqual(firstAnnotation.label, firstAnnotationInitialLabel)
-
-        let lastAnnotation = reachableCaptureAnnotation("pwm_percent", in: screen)
-        XCTAssertTrue(lastAnnotation.exists)
-        XCTAssertTrue(lastAnnotation.isHittable)
-        let lastAnnotationInitialLabel = lastAnnotation.label
-        XCTAssertFalse(lastAnnotationInitialLabel.isEmpty)
-        lastAnnotation.tap()
-        XCTAssertNotEqual(lastAnnotation.label, lastAnnotationInitialLabel)
+        for id in ["ride", "pwm_percent"] {
+            let annotation = reachableCaptureAnnotation(id, in: screen)
+            XCTAssertTrue(annotation.exists)
+            XCTAssertTrue(annotation.isHittable)
+            let initialLabel = annotation.label
+            XCTAssertFalse(initialLabel.isEmpty)
+            annotation.tap()
+            XCTAssertNotEqual(annotation.label, initialLabel)
+        }
     }
 
     func openCaptureSetup() -> XCUIElement {
-        let more = app.tabBars.buttons["More"]
-        XCTAssertTrue(more.waitForExistence(timeout: 5))
-        more.tap()
+        tapWhenExists(app.tabBars.buttons["More"])
         let captures = app.buttons["more.captures"]
-        scrollElementFrameIntoViewport(
-            captures, in: app.descendants(matching: .any)["more.screen"], maxScrolls: 8
-        )
-        XCTAssertTrue(captures.waitForExistence(timeout: 5))
-        captures.tap()
+        scrollElementFrameIntoViewport(captures, in: app.any("more.screen"), maxScrolls: 8)
+        tapWhenExists(captures)
         app.buttons["captures.new"].tap()
-        let device = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "captures.select."))
-            .firstMatch
-        XCTAssertTrue(device.waitForExistence(timeout: 5), app.debugDescription)
-        device.tap()
-        let screen = app.descendants(matching: .any)["captures.setup"]
-        XCTAssertTrue(screen.waitForExistence(timeout: 5))
-        return screen
+        tapWhenExists(app.buttonsWithPrefix("captures.select.").firstMatch, app.debugDescription)
+        return requireElement(app.any("captures.setup"))
     }
 
     func retainCaptureScreenshot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        attachScreenshot(of: app, named: name)
     }
 
     func assertProbeFailure(_ expectedStatus: String) throws {
-        let probeButton = app.buttons["device-picker.use.ui-test-probe"]
-        let status = app.descendants(matching: .any)["device-picker.connection-status"]
-        let picker = app.descendants(matching: .any)["device-picker.screen"]
+        let status = app.any("device-picker.connection-status")
+        let picker = app.any("device-picker.screen")
 
-        XCTAssertTrue(probeButton.waitForExistence(timeout: 5))
-        probeButton.tap()
-
-        XCTAssertEqual(
-            XCTWaiter.wait(
-                for: [
-                    XCTNSPredicateExpectation(
-                        predicate: NSPredicate(format: "label == %@", expectedStatus),
-                        object: status
-                    )
-                ],
-                timeout: 5
-            ),
-            .completed
-        )
+        tapWhenExists(app.buttons["device-picker.use.ui-test-probe"])
+        waitFor(NSPredicate(format: "label == %@", expectedStatus), on: status)
         XCTAssertTrue(picker.exists)
         XCTAssertTrue(status.isHittable, "Probe failure must be visible when the transition occurs")
-        XCTAssertFalse(app.descendants(matching: .any)["dashboard.screen.eucRide"].exists)
+        XCTAssertFalse(app.any("dashboard.screen.eucRide").exists)
         restorePickerViewport(picker)
         try performVisibleLayoutAccessibilityAudit()
     }
@@ -806,20 +755,14 @@ final class CutoutAppUITests: XCTestCase {
     func performTextClippingAudit(
         named name: String, allowingCompactMusicTitleTruncation: Bool = false
     ) throws {
-        let hierarchy = XCTAttachment(string: app.debugDescription)
-        hierarchy.name = "\(name)-accessibility-hierarchy"
-        hierarchy.lifetime = .keepAlways
-        add(hierarchy)
+        attachText(app.debugDescription, named: "\(name)-accessibility-hierarchy")
         try app.performAccessibilityAudit(for: .textClipped) { issue in
             let detail = """
                 \(issue.detailedDescription)
                 Frame: \(issue.element.map { String(describing: $0.frame) } ?? "No frame")
                 \(issue.element?.debugDescription ?? "No element")
                 """
-            let attachment = XCTAttachment(string: detail)
-            attachment.name = "\(name)-clipping-issue"
-            attachment.lifetime = .keepAlways
-            self.add(attachment)
+            self.attachText(detail, named: "\(name)-clipping-issue")
             // A native tab accessory ellipsizes long track titles. Full metadata
             // is asserted on music.expand and remains unrestricted in details.
             return allowingCompactMusicTitleTruncation
@@ -1201,10 +1144,7 @@ final class CutoutAppUITests: XCTestCase {
             ), object: readback)
         let result = XCTWaiter.wait(for: [ended], timeout: 15)
         let value = readback.value as? String ?? "No lifecycle cleanup readback"
-        let attachment = XCTAttachment(string: value)
-        attachment.name = "Actual Live Activity end acknowledgment"
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        attachText(value, named: "Actual Live Activity end acknowledgment")
         XCTAssertEqual(result, .completed, value)
     }
 
@@ -1220,30 +1160,28 @@ final class CutoutAppUITests: XCTestCase {
         }
 
         XCTAssertEqual(rideScreen.identifier, ConnectedDeviceFamily.euc.screenIdentifier)
-        XCTAssertTrue(app.descendants(matching: .any)["ride.hero.speed"].exists)
+        XCTAssertTrue(app.any("ride.hero.speed").exists)
         if !name.contains("Pseudolocalized") {
             assertMetricIsReachable("speed", in: rideScreen)
         }
 
-        tapNavigationTab("tune", title: "Tune")
-        let tuneScreen = app.descendants(matching: .any)["settings.screen.tune"]
-        XCTAssertTrue(tuneScreen.waitForExistence(timeout: 5), app.debugDescription)
+        let tuneScreen = openAndRequireScreen(
+            tab: "tune", title: "Tune", screenIdentifier: "settings.screen.tune"
+        )
         let packButton = app.buttons["tune.open-pack"]
         scrollElementFrameIntoViewport(packButton, in: tuneScreen, maxScrolls: 8)
-        XCTAssertTrue(packButton.waitForExistence(timeout: 5), app.debugDescription)
-        packButton.tap()
+        tapWhenExists(packButton, app.debugDescription)
 
         if identifier == "dashboard.screen.bmsCellMap" {
-            let overview = app.descendants(matching: .any)["dashboard.screen.bmsOverview"]
+            let overview = app.any("dashboard.screen.bmsOverview")
             if overview.waitForExistence(timeout: 2) {
                 let explore = app.buttons["bms.pack.explore_cell_map"]
                 scrollElementFrameIntoViewport(explore, in: overview, maxScrolls: 8)
-                XCTAssertTrue(explore.waitForExistence(timeout: 5), app.debugDescription)
-                explore.tap()
+                tapWhenExists(explore, app.debugDescription)
             }
         }
 
-        let bmsScreen = app.descendants(matching: .any)[identifier]
+        let bmsScreen = app.any(identifier)
         guard bmsScreen.waitForExistence(timeout: 5) else {
             XCTFail("Tune -> Pack did not open \(identifier)")
             return nil
@@ -1304,8 +1242,7 @@ final class CutoutAppUITests: XCTestCase {
         let bmsScreen = try XCTUnwrap(openEucBmsScreen(identifier: "dashboard.screen.bmsOverview"))
         defer { disconnectIfConnected() }
 
-        let energyHero = app.descendants(matching: .any)["bms.pack.charge"]
-        XCTAssertTrue(energyHero.waitForExistence(timeout: 5))
+        let energyHero = requireElement(app.any("bms.pack.charge"))
         if assertsEnglishEnergy {
             XCTAssertEqual(energyHero.label, "Charge")
             XCTAssertEqual(energyHero.value as? String, "64%")
@@ -1328,17 +1265,13 @@ final class CutoutAppUITests: XCTestCase {
         let bmsScreen = try XCTUnwrap(openEucBmsMap())
         defer { disconnectIfConnected() }
 
-        let group = reachableBmsGroup(7, in: bmsScreen)
-        group.tap()
+        reachableBmsGroup(7, in: bmsScreen).tap()
 
-        let detailScreen = app.descendants(matching: .any)["dashboard.screen.bmsCellDetail"]
-        XCTAssertTrue(detailScreen.waitForExistence(timeout: 5))
+        let detailScreen = requireElement(app.any("dashboard.screen.bmsCellDetail"))
         assertSelectedBmsGroupDetailIsReachable(in: detailScreen)
         restoreDashboardViewport(detailScreen)
         if let auditTopTitle {
-            let title = detailScreen.staticTexts[auditTopTitle]
-            XCTAssertTrue(title.waitForExistence(timeout: 5))
-            XCTAssertTrue(title.isHittable, detailScreen.debugDescription)
+            requireHittable(detailScreen.staticTexts[auditTopTitle], detailScreen.debugDescription)
         }
         try performVisibleLayoutAccessibilityAudit(
             excluding: excluded,
@@ -1353,9 +1286,7 @@ final class CutoutAppUITests: XCTestCase {
         let bmsScreen = try XCTUnwrap(openEucBmsScreen(identifier: "dashboard.screen.bmsNoData"))
         defer { disconnectIfConnected() }
 
-        let warning = bmsScreen.descendants(matching: .any)["bms.no-data.warning"]
-        XCTAssertTrue(warning.waitForExistence(timeout: 5))
-        XCTAssertFalse(warning.label.isEmpty)
+        XCTAssertFalse(requireElement(bmsScreen.any("bms.no-data.warning")).label.isEmpty)
         try performVisibleLayoutAccessibilityAudit(excluding: auditExclusions)
     }
 
@@ -1365,13 +1296,9 @@ final class CutoutAppUITests: XCTestCase {
         let bmsScreen = try XCTUnwrap(openEucBmsScreen(identifier: "dashboard.screen.bmsUnknownTopology"))
         defer { disconnectIfConnected() }
 
-        let voltage = bmsScreen.descendants(matching: .any)["bms.pack.voltage"]
-        XCTAssertTrue(voltage.waitForExistence(timeout: 5))
-        XCTAssertFalse(voltage.label.isEmpty)
-        XCTAssertFalse(bmsScreen.descendants(matching: .any)["bms.unknown.capture-flow"].exists)
-        try performVisibleLayoutAccessibilityAudit(
-            excluding: auditExclusions
-        )
+        XCTAssertFalse(requireElement(bmsScreen.any("bms.pack.voltage")).label.isEmpty)
+        XCTAssertFalse(bmsScreen.any("bms.unknown.capture-flow").exists)
+        try performVisibleLayoutAccessibilityAudit(excluding: auditExclusions)
     }
 
     @discardableResult
@@ -1415,13 +1342,77 @@ final class CutoutAppUITests: XCTestCase {
             XCTAssertTrue(tab.isHittable, app.debugDescription)
             tab.tap()
         } else {
-            let more = navigationTab("more", title: "More")
-            XCTAssertTrue(more.waitForExistence(timeout: 5), app.debugDescription)
-            more.tap()
-            let row = app.descendants(matching: .any)["dashboard.nav.\(id)"]
-            XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
-            row.tap()
+            tapWhenExists(navigationTab("more", title: "More"), app.debugDescription)
+            tapWhenExists(app.any("dashboard.nav.\(id)"), app.debugDescription)
         }
+    }
+
+    @discardableResult
+    func requireConnectedRide(
+        for family: ConnectedDeviceFamily,
+        timeout: TimeInterval = 20,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> XCUIElement? {
+        XCTAssertTrue(pairAvailableDevice(family), file: file, line: line)
+        guard let screen = connectedScreen(timeout: timeout) else {
+            XCTFail("The deterministic \(family.name) fixture did not open its Ride screen", file: file, line: line)
+            return nil
+        }
+        return screen
+    }
+
+    @discardableResult
+    func openAndRequireScreen(
+        tab id: String,
+        title: String,
+        screenIdentifier: String,
+        timeout: TimeInterval = 5,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> XCUIElement {
+        tapNavigationTab(id, title: title)
+        return requireElement(app.any(screenIdentifier), timeout: timeout, app.debugDescription, file: file, line: line)
+    }
+
+    @discardableResult
+    func openMoreScreen(timeout: TimeInterval = 5) -> XCUIElement {
+        tapWhenExists(app.tabBars.buttons["More"], timeout: max(timeout, 8), app.debugDescription)
+        return requireElement(app.any("more.screen"), timeout: timeout, app.debugDescription)
+    }
+
+    @discardableResult
+    func openMoreItem(
+        _ identifier: String,
+        expectingScreen screenID: String? = nil,
+        maxScrolls: Int = 8
+    ) -> XCUIElement {
+        let more = openMoreScreen()
+        let item = app.buttons[identifier]
+        scrollElementFrameIntoViewport(item, in: more, maxScrolls: maxScrolls)
+        tapWhenExists(item, app.debugDescription)
+        if let screenID {
+            return requireElement(app.any(screenID), timeout: 8, app.debugDescription)
+        }
+        return item
+    }
+}
+
+extension XCUIElement {
+    func any(_ identifier: String) -> XCUIElement {
+        descendants(matching: .any)[identifier]
+    }
+
+    func byLabel(_ label: String) -> XCUIElement {
+        descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+
+    func identifierPrefix(_ prefix: String) -> XCUIElementQuery {
+        descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+    }
+
+    func buttonsWithPrefix(_ prefix: String) -> XCUIElementQuery {
+        buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
     }
 }
 
@@ -1440,6 +1431,171 @@ extension XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    @MainActor
+    func attachText(_ text: String, named name: String) {
+        let attachment = XCTAttachment(string: text)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
+    @discardableResult
+    func requireElement(
+        _ element: XCUIElement,
+        timeout: TimeInterval = 5,
+        _ message: @autoclosure () -> String = "",
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> XCUIElement {
+        if !element.waitForExistence(timeout: timeout) {
+            let custom = message()
+            XCTFail(custom.isEmpty ? element.debugDescription : custom, file: file, line: line)
+        }
+        return element
+    }
+
+    @MainActor
+    @discardableResult
+    func requireHittable(
+        _ element: XCUIElement,
+        timeout: TimeInterval = 5,
+        _ message: @autoclosure () -> String = "",
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> XCUIElement {
+        requireElement(element, timeout: timeout, message(), file: file, line: line)
+        if !element.isHittable {
+            let custom = message()
+            XCTFail(custom.isEmpty ? element.debugDescription : custom, file: file, line: line)
+        }
+        return element
+    }
+
+    @MainActor
+    @discardableResult
+    func tapWhenExists(
+        _ element: XCUIElement,
+        timeout: TimeInterval = 5,
+        hittable: Bool = false,
+        _ message: @autoclosure () -> String = "",
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> XCUIElement {
+        if hittable {
+            requireHittable(element, timeout: timeout, message(), file: file, line: line)
+        } else {
+            requireElement(element, timeout: timeout, message(), file: file, line: line)
+        }
+        element.tap()
+        return element
+    }
+
+    @MainActor
+    func requireDisappears(
+        _ element: XCUIElement,
+        timeout: TimeInterval = 5,
+        _ message: @autoclosure () -> String = "",
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        if !element.waitForNonExistence(timeout: timeout) {
+            let custom = message()
+            XCTFail(custom.isEmpty ? element.debugDescription : custom, file: file, line: line)
+        }
+    }
+
+    @MainActor
+    func waitFor(
+        _ predicate: NSPredicate,
+        on object: Any? = nil,
+        timeout: TimeInterval = 5,
+        inverted: Bool = false,
+        expecting expected: XCTWaiter.Result = .completed,
+        _ message: @autoclosure () -> String = "",
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: object)
+        expectation.isInverted = inverted
+        let result = XCTWaiter.wait(for: [expectation], timeout: timeout)
+        if result != expected {
+            let custom = message()
+            XCTFail(
+                custom.isEmpty ? "Wait returned \(result.rawValue), expected \(expected.rawValue)" : custom,
+                file: file, line: line
+            )
+        }
+    }
+
+    @MainActor
+    func waitForReady(
+        _ element: XCUIElement,
+        timeout: TimeInterval = 10,
+        _ message: @autoclosure () -> String = "",
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        waitFor(
+            NSPredicate { _, _ in element.exists && element.isEnabled && element.isHittable },
+            on: element, timeout: timeout, message(), file: file, line: line
+        )
+    }
+
+    @MainActor
+    func assertMinimumControlDimension(
+        _ dimension: CGFloat,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        // CGRect arithmetic can return 43.99999999999997 for a logical 44pt
+        // target. One millionth of a point absorbs that rounding, not undersizing.
+        XCTAssertGreaterThanOrEqual(dimension + 0.000001, 44, file: file, line: line)
+    }
+
+    @MainActor
+    func assertMinimumTouchTarget(
+        _ element: XCUIElement,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        assertMinimumControlDimension(element.frame.width, file: file, line: line)
+        assertMinimumControlDimension(element.frame.height, file: file, line: line)
+    }
+
+    @MainActor
+    @discardableResult
+    func swipeUntilHittable(
+        _ element: XCUIElement,
+        in container: XCUIElement,
+        down: Bool = false,
+        maxSwipes: Int = 8
+    ) -> XCUIElement {
+        for _ in 0..<maxSwipes where !element.isHittable {
+            if down { container.swipeDown() } else { container.swipeUp() }
+        }
+        return element
+    }
+
+    @MainActor
+    func openMusicSettings(in app: XCUIApplication, moreTimeout: TimeInterval = 30) {
+        tapWhenExists(app.tabBars.buttons["More"], timeout: moreTimeout, app.debugDescription)
+        tapWhenExists(app.buttons["more.music"], app.debugDescription)
+        tapWhenExists(app.buttons["music.open-settings"], app.debugDescription)
+        requireElement(app.buttons["music.history-picker"], app.debugDescription)
+    }
+
+    @MainActor
+    func launchWithDatabase(
+        _ app: XCUIApplication,
+        key: String = "CUTOUT_UI_TEST_RIDE_DATABASE_ID",
+        terminateFirst: Bool = true
+    ) {
+        if terminateFirst { app.terminate() }
+        app.launchEnvironment[key] = UUID().uuidString
+        app.launch()
     }
 }
 

@@ -3,18 +3,28 @@ import XCTest
 
 @testable import CutoutMobile
 
-private actor CameraReadOnlyFetchCounter {
-    private var count = 0
-
-    func next() -> Int {
-        count += 1
-        return count
+final class CameraLocalNetworkAdapterTests: XCTestCase {
+    private static func readOnlyResponses(mediaList: String = "<LIST></LIST>") -> [String: Data] {
+        [
+            "3012": Data("<Function><Cmd>3012</Cmd><Status>0</Status><String>R3V1.1_20240411</String></Function>".utf8),
+            "2019": Data(
+                "<LIST><MovieLiveViewLink>rtsp://192.168.1.254/xxx.mov</MovieLiveViewLink><PhotoLiveViewLink>rtsp://192.168.1.254/xxx.mov</PhotoLiveViewLink></LIST>"
+                    .utf8),
+            "3014": Data("<Function><Cmd>2016</Cmd><Status>0</Status></Function>".utf8),
+            "3024": Data("<Function><Cmd>3024</Cmd><Status>0</Status><Value>1</Value></Function>".utf8),
+            "3015": Data(mediaList.utf8),
+        ]
     }
 
-    var value: Int { count }
-}
+    private static let sampleClipMedia = CameraMediaEvidence(
+        name: "clip.TS",
+        path: #"A:\Novatek\Movie\clip.TS"#,
+        sizeBytes: 4,
+        timecode: 7,
+        time: "2025/01/01 00:00:00",
+        attributes: 32
+    )
 
-final class CameraLocalNetworkAdapterTests: XCTestCase {
     func testCameraPathRequiresWiFiBeforeCameraConfiguration() {
         XCTAssertEqual(
             cameraConnectionPresentation(pathStatus: .unavailable, usesWiFi: false),
@@ -139,17 +149,10 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
 
     @MainActor
     func testReadOnlyLoaderUsesFixedTargetsAndRustParser() async throws {
-        let responses: [String: Data] = [
-            "3012": Data("<Function><Cmd>3012</Cmd><Status>0</Status><String>R3V1.1_20240411</String></Function>".utf8),
-            "2019": Data(
-                "<LIST><MovieLiveViewLink>rtsp://192.168.1.254/xxx.mov</MovieLiveViewLink><PhotoLiveViewLink>rtsp://192.168.1.254/xxx.mov</PhotoLiveViewLink></LIST>"
-                    .utf8),
-            "3014": Data("<Function><Cmd>2016</Cmd><Status>0</Status></Function>".utf8),
-            "3024": Data("<Function><Cmd>3024</Cmd><Status>0</Status><Value>1</Value></Function>".utf8),
-            "3015": Data(
+        let responses = Self.readOnlyResponses(
+            mediaList:
                 "<LIST><File><NAME>clip.TS</NAME><FPATH>A:\\Novatek\\Movie\\clip.TS</FPATH><SIZE>42</SIZE><TIMECODE>7</TIMECODE><TIME>2025/01/01 00:00:00</TIME><ATTR>32</ATTR></File></LIST>"
-                    .utf8),
-        ]
+        )
         let adapter = CameraLocalNetworkAdapter()
 
         let evidence = try await adapter.loadReadOnlyEvidence(
@@ -173,17 +176,10 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
 
     @MainActor
     func testConnectionLoadsStatusWithoutRequestingMediaList() async throws {
-        let responses: [String: Data] = [
-            "3012": Data("<Function><Cmd>3012</Cmd><Status>0</Status><String>R3V1.1_20240411</String></Function>".utf8),
-            "2019": Data(
-                "<LIST><MovieLiveViewLink>rtsp://192.168.1.254/xxx.mov</MovieLiveViewLink><PhotoLiveViewLink>rtsp://192.168.1.254/xxx.mov</PhotoLiveViewLink></LIST>"
-                    .utf8),
-            "3014": Data("<Function><Cmd>2016</Cmd><Status>0</Status></Function>".utf8),
-            "3024": Data("<Function><Cmd>3024</Cmd><Status>0</Status><Value>1</Value></Function>".utf8),
-            "3015": Data(
+        let responses = Self.readOnlyResponses(
+            mediaList:
                 "<LIST><File><NAME>clip.TS</NAME><FPATH>A:\\Novatek\\Movie\\clip.TS</FPATH><SIZE>42</SIZE><TIMECODE>7</TIMECODE><TIME>2025/01/01 00:00:00</TIME><ATTR>32</ATTR></File></LIST>"
-                    .utf8),
-        ]
+        )
         let adapter = CameraLocalNetworkAdapter()
 
         let evidence = try await adapter.loadReadOnlyEvidence(
@@ -256,15 +252,7 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
 
     @MainActor
     func testReadOnlyLoaderAcceptsAnEmptyMediaListing() async throws {
-        let responses: [String: Data] = [
-            "3012": Data("<Function><Cmd>3012</Cmd><Status>0</Status><String>R3V1.1_20240411</String></Function>".utf8),
-            "2019": Data(
-                "<LIST><MovieLiveViewLink>rtsp://192.168.1.254/xxx.mov</MovieLiveViewLink><PhotoLiveViewLink>rtsp://192.168.1.254/xxx.mov</PhotoLiveViewLink></LIST>"
-                    .utf8),
-            "3014": Data("<Function><Cmd>2016</Cmd><Status>0</Status></Function>".utf8),
-            "3024": Data("<Function><Cmd>3024</Cmd><Status>0</Status><Value>1</Value></Function>".utf8),
-            "3015": Data("<LIST></LIST>".utf8),
-        ]
+        let responses = Self.readOnlyResponses()
 
         let evidence = try await CameraLocalNetworkAdapter().loadReadOnlyEvidence(
             address: "192.168.1.254",
@@ -437,7 +425,7 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
             "3024": Data("<Function><Cmd>3024</Cmd><Status>0</Status><Value>1</Value></Function>".utf8),
             "3015": Data("<LIST></LIST>".utf8),
         ]
-        let fetchCounter = CameraReadOnlyFetchCounter()
+        let fetchCounter = TestCounter()
 
         do {
             _ = try await adapter.loadReadOnlyEvidence(
@@ -471,15 +459,7 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
     @MainActor
     func testReadOnlyRefreshCannotRestoreEvidenceAfterWiFiLoss() async {
         let adapter = CameraLocalNetworkAdapter()
-        let responses: [String: Data] = [
-            "3012": Data("<Function><Cmd>3012</Cmd><Status>0</Status><String>R3V1.1_20240411</String></Function>".utf8),
-            "2019": Data(
-                "<LIST><MovieLiveViewLink>rtsp://192.168.1.254/xxx.mov</MovieLiveViewLink><PhotoLiveViewLink>rtsp://192.168.1.254/xxx.mov</PhotoLiveViewLink></LIST>"
-                    .utf8),
-            "3014": Data("<Function><Cmd>2016</Cmd><Status>0</Status></Function>".utf8),
-            "3024": Data("<Function><Cmd>3024</Cmd><Status>0</Status><Value>1</Value></Function>".utf8),
-            "3015": Data("<LIST></LIST>".utf8),
-        ]
+        let responses = Self.readOnlyResponses()
         do {
             _ = try await adapter.loadReadOnlyEvidence(
                 address: "192.168.1.254",
@@ -508,15 +488,7 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
     @MainActor
     func testReadOnlyDiscoveryCannotCommitAcrossSatisfiedPathObservation() async {
         let adapter = CameraLocalNetworkAdapter()
-        let responses: [String: Data] = [
-            "3012": Data("<Function><Cmd>3012</Cmd><Status>0</Status><String>R3V1.1_20240411</String></Function>".utf8),
-            "2019": Data(
-                "<LIST><MovieLiveViewLink>rtsp://192.168.1.254/xxx.mov</MovieLiveViewLink><PhotoLiveViewLink>rtsp://192.168.1.254/xxx.mov</PhotoLiveViewLink></LIST>"
-                    .utf8),
-            "3014": Data("<Function><Cmd>2016</Cmd><Status>0</Status></Function>".utf8),
-            "3024": Data("<Function><Cmd>3024</Cmd><Status>0</Status><Value>1</Value></Function>".utf8),
-            "3015": Data("<LIST></LIST>".utf8),
-        ]
+        let responses = Self.readOnlyResponses()
 
         do {
             _ = try await adapter.loadReadOnlyEvidence(
@@ -682,14 +654,7 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
 
     @MainActor
     func testMediaDownloadMapsCameraPathAndMovesFetchedFile() async throws {
-        let media = CameraMediaEvidence(
-            name: "clip.TS",
-            path: #"A:\Novatek\Movie\clip.TS"#,
-            sizeBytes: 4,
-            timecode: 7,
-            time: "2025/01/01 00:00:00",
-            attributes: 32
-        )
+        let media = Self.sampleClipMedia
         let source = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("cutout-camera-source-\(UUID().uuidString).tmp")
         let destination = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -700,7 +665,7 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
             try? FileManager.default.removeItem(at: destination)
         }
 
-        let requestedURL = DownloadURLCapture()
+        let requestedURL = TestValueCapture<URL>()
         let adapter = CameraLocalNetworkAdapter()
         applyTestEvidence(cameraEvidence(advertisedCommandIDs: []), to: adapter)
         _ = try await adapter.downloadMedia(
@@ -749,14 +714,7 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
     func testMediaDownloadCannotInstallFileAfterWiFiLoss() async {
         let adapter = CameraLocalNetworkAdapter()
         applyTestEvidence(cameraEvidence(advertisedCommandIDs: []), to: adapter)
-        let media = CameraMediaEvidence(
-            name: "clip.TS",
-            path: #"A:\Novatek\Movie\clip.TS"#,
-            sizeBytes: 4,
-            timecode: 7,
-            time: "2025/01/01 00:00:00",
-            attributes: 32
-        )
+        let media = Self.sampleClipMedia
         let source = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("cutout-camera-loss-source-\(UUID().uuidString).tmp")
         let destination = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -788,14 +746,7 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
 
     @MainActor
     func testMediaThumbnailRequiresAdvertisedCommandBeforeFetching() async {
-        let media = CameraMediaEvidence(
-            name: "clip.TS",
-            path: #"A:\Novatek\Movie\clip.TS"#,
-            sizeBytes: 4,
-            timecode: 7,
-            time: "2025/01/01 00:00:00",
-            attributes: 32
-        )
+        let media = Self.sampleClipMedia
         let adapter = CameraLocalNetworkAdapter()
         applyTestEvidence(cameraEvidence(advertisedCommandIDs: []), to: adapter)
 
@@ -818,15 +769,8 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
 
     @MainActor
     func testMediaThumbnailUsesRustAuthorizedTargetForAdvertisedCommand() async throws {
-        let media = CameraMediaEvidence(
-            name: "clip.TS",
-            path: #"A:\Novatek\Movie\clip.TS"#,
-            sizeBytes: 4,
-            timecode: 7,
-            time: "2025/01/01 00:00:00",
-            attributes: 32
-        )
-        let requestedURL = DownloadURLCapture()
+        let media = Self.sampleClipMedia
+        let requestedURL = TestValueCapture<URL>()
         let adapter = CameraLocalNetworkAdapter()
         applyTestEvidence(cameraEvidence(advertisedCommandIDs: [4001]), to: adapter)
 
@@ -849,14 +793,7 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
     func testMediaThumbnailCannotPublishAfterWiFiLoss() async {
         let adapter = CameraLocalNetworkAdapter()
         applyTestEvidence(cameraEvidence(advertisedCommandIDs: [4001]), to: adapter)
-        let media = CameraMediaEvidence(
-            name: "clip.TS",
-            path: #"A:\Novatek\Movie\clip.TS"#,
-            sizeBytes: 4,
-            timecode: 7,
-            time: "2025/01/01 00:00:00",
-            attributes: 32
-        )
+        let media = Self.sampleClipMedia
 
         do {
             _ = try await adapter.fetchMediaThumbnail(
@@ -879,14 +816,7 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
     func testMediaThumbnailRejectsAnOversizedResponse() async {
         let adapter = CameraLocalNetworkAdapter()
         applyTestEvidence(cameraEvidence(advertisedCommandIDs: [4001]), to: adapter)
-        let media = CameraMediaEvidence(
-            name: "clip.TS",
-            path: #"A:\Novatek\Movie\clip.TS"#,
-            sizeBytes: 4,
-            timecode: 7,
-            time: "2025/01/01 00:00:00",
-            attributes: 32
-        )
+        let media = Self.sampleClipMedia
 
         do {
             _ = try await adapter.fetchMediaThumbnail(
@@ -1010,7 +940,7 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
     @MainActor
     func testOnboardRecordingRequestUsesExplicitStartAndStopTargetsWithoutInference() async throws {
         let adapter = CameraLocalNetworkAdapter()
-        let capture = RecordingRequestCapture()
+        let capture = TestValuesCapture<URL>()
         applyTestEvidence(cameraEvidence(advertisedCommandIDs: [2001]), to: adapter)
 
         let startOutcome = try await adapter.requestOnboardRecording(
@@ -1030,7 +960,7 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
             return Data("<Function><Cmd>2001</Cmd></Function>".utf8)
         }
 
-        let values = await capture.values()
+        let values = await capture.values().map(\.pathAndQuery)
         XCTAssertEqual(
             values,
             [
@@ -1198,7 +1128,7 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
     @MainActor
     func testCameraCommandRejectsASecondRequestWhileTheFirstIsInFlight() async throws {
         let adapter = CameraLocalNetworkAdapter()
-        let gate = CameraCommandGate()
+        let gate = TestAsyncGate<Data>()
         applyTestEvidence(cameraEvidence(advertisedCommandIDs: [1001, 2001]), to: adapter)
         let first = Task { @MainActor in
             try await adapter.requestStillCapture(
@@ -1253,7 +1183,7 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
 
     @MainActor
     func testStillCaptureRequestUsesExplicitTargetWithoutClaimingMediaReadback() async throws {
-        let capture = RecordingRequestCapture()
+        let capture = TestValuesCapture<URL>()
         let adapter = CameraLocalNetworkAdapter()
         applyTestEvidence(cameraEvidence(advertisedCommandIDs: [1001]), to: adapter)
 
@@ -1265,7 +1195,7 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
             return Data()
         }
 
-        let values = await capture.values()
+        let values = await capture.values().map(\.pathAndQuery)
         XCTAssertEqual(values, ["/?custom=1&cmd=1001"])
     }
 }
@@ -1341,49 +1271,6 @@ private func applyTestEvidence(
         adapter.apply(readOnlyEvidence: evidence)
     } catch {
         XCTFail("test evidence failed Rust validation: \(error)")
-    }
-}
-
-private actor DownloadURLCapture {
-    private var recordedURL: URL?
-
-    func record(_ url: URL) {
-        recordedURL = url
-    }
-
-    func value() -> URL? {
-        recordedURL
-    }
-}
-
-private actor RecordingRequestCapture {
-    private var urls: [URL] = []
-
-    func record(_ url: URL) {
-        urls.append(url)
-    }
-
-    func values() -> [String] {
-        urls.map(\.pathAndQuery)
-    }
-}
-
-private actor CameraCommandGate {
-    private var didStart = false
-    private var continuation: CheckedContinuation<Data, Never>?
-
-    func wait() async -> Data {
-        didStart = true
-        return await withCheckedContinuation { continuation = $0 }
-    }
-
-    func started() -> Bool {
-        didStart
-    }
-
-    func release(_ response: Data) {
-        continuation?.resume(returning: response)
-        continuation = nil
     }
 }
 

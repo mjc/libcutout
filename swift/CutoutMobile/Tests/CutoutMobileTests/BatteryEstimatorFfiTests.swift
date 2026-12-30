@@ -5,13 +5,10 @@ import XCTest
 @testable import CutoutMobile
 
 final class BatteryEstimatorFfiTests: XCTestCase {
-    private let vescReply = Data([
-        2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104, 0,
-        38, 208, 3,
-    ])
+    private let vescReply = testVescReplyData
 
     func testBatteryEstimatorPreferencesDefaultOffRoundTripAndIsolation() throws {
-        let (directory, database) = try openTempDatabase(label: "prefs")
+        let (directory, database) = try openTempRideDatabase(label: "BatteryEstimatorFfiTests-prefs")
         defer {
             try? database.shutdown()
             try? FileManager.default.removeItem(at: directory)
@@ -97,7 +94,7 @@ final class BatteryEstimatorFfiTests: XCTestCase {
     }
 
     func testSessionHandleBatteryEstimatorEligibilityStatusSyncAndPersist() async throws {
-        let (directory, database) = try openTempDatabase(label: "session")
+        let (directory, database) = try openTempRideDatabase(label: "BatteryEstimatorFfiTests-session")
         defer {
             try? database.shutdown()
             try? FileManager.default.removeItem(at: directory)
@@ -366,20 +363,6 @@ final class BatteryEstimatorFfiTests: XCTestCase {
         return try XCTUnwrap(next)
     }
 
-    private func openTempDatabase(label: String) throws -> (URL, RideDatabaseHandle) {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "CutoutMobile-BatteryEstimatorFfiTests-\(label)-\(UUID().uuidString)",
-            isDirectory: true
-        )
-        try FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: true
-        )
-        let databasePath = directory.appendingPathComponent("rides.sqlite").path
-        let database = try openRideDatabase(path: databasePath)
-        return (directory, database)
-    }
-
     private func makeVescProfile(
         reportsBatteryCurrent: Bool,
         includeChargeProfile: Bool
@@ -481,25 +464,6 @@ final class BatteryEstimatorFfiTests: XCTestCase {
             UInt8(truncatingIfNeeded: voltageBits >> 8),
             UInt8(truncatingIfNeeded: voltageBits),
         ]
-        let crc = crc16Xmodem(payload)
-        var frame = Data([2, UInt8(payload.count)])
-        frame.append(contentsOf: payload)
-        frame.append(contentsOf: [UInt8(crc >> 8), UInt8(truncatingIfNeeded: crc), 3])
-        return frame
-    }
-
-    private func crc16Xmodem(_ bytes: [UInt8]) -> UInt16 {
-        var crc: UInt16 = 0
-        for byte in bytes {
-            crc ^= UInt16(byte) << 8
-            for _ in 0..<8 {
-                if (crc & 0x8000) != 0 {
-                    crc = (crc << 1) ^ 0x1021
-                } else {
-                    crc <<= 1
-                }
-            }
-        }
-        return crc
+        return vescFrame(payload)
     }
 }

@@ -25,8 +25,8 @@ final class ChargingServiceSyncTests: XCTestCase {
 
         let pathA = directory.appendingPathComponent("client-a.sqlite")
         let pathB = directory.appendingPathComponent("client-b.sqlite")
-        let credentialsA = IntegrationCredentialStore()
-        let credentialsB = IntegrationCredentialStore()
+        let credentialsA = StubChargingCredentialStore()
+        let credentialsB = StubChargingCredentialStore()
         let initialA = try await withClient(path: pathA, credentials: credentialsA, baseURL: baseURL) {
             _, sync in await sync.run()
         }
@@ -179,7 +179,7 @@ final class ChargingServiceSyncTests: XCTestCase {
 
     private func makeSync(
         database: RideDatabaseHandle,
-        credentials: IntegrationCredentialStore,
+        credentials: StubChargingCredentialStore,
         baseURL: URL
     ) -> ChargingCommunitySync {
         ChargingCommunitySync(
@@ -208,7 +208,7 @@ final class ChargingServiceSyncTests: XCTestCase {
 
     private func withClient<Result>(
         path: URL,
-        credentials: IntegrationCredentialStore,
+        credentials: StubChargingCredentialStore,
         baseURL: URL,
         operation: @MainActor (RideDatabaseHandle, ChargingCommunitySync) async throws -> Result
     ) async throws -> Result {
@@ -247,36 +247,5 @@ final class ChargingServiceSyncTests: XCTestCase {
         guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
             throw URLError(.badServerResponse)
         }
-    }
-}
-
-private actor IntegrationCredentialStore: ChargingCredentialStore {
-    private var record: ChargingCredentialRecord?
-
-    func load() async throws -> ChargingCredentialRecord? { record }
-
-    func beginRegistration() async throws -> Bool {
-        guard record == nil else { return false }
-        record = .registrationStarted
-        return true
-    }
-
-    func save(_ credential: ChargingCommunityCredential) async throws {
-        guard record == .registrationStarted else { throw ChargingCredentialStoreError.unavailable }
-        record = .ready(credential)
-    }
-
-    func markDeletionPending(_ credential: ChargingCommunityCredential) async throws {
-        guard record == .ready(credential) || record == .deletionPending(credential) else {
-            throw ChargingCredentialStoreError.unavailable
-        }
-        record = .deletionPending(credential)
-    }
-
-    func finishDeletion(token: String) async throws {
-        guard case .deletionPending(let credential) = record, credential.token == token else {
-            throw ChargingCredentialStoreError.unavailable
-        }
-        record = .deleted
     }
 }

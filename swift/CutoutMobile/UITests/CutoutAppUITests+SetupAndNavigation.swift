@@ -7,35 +7,18 @@ extension CutoutAppUITests {
     }
 
     func testMusicSettingsDoneReturnsToMore() {
-        let more = navigationTab("more", title: "More")
-        XCTAssertTrue(more.waitForExistence(timeout: 5), app.debugDescription)
-        more.tap()
-        let music = app.buttons["more.music"]
-        XCTAssertTrue(music.waitForExistence(timeout: 5), app.debugDescription)
-        music.tap()
-        let settings = app.buttons["music.open-settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
-        settings.tap()
-
-        XCTAssertTrue(app.buttons["music.provider-picker"].waitForExistence(timeout: 5), app.debugDescription)
+        tapWhenExists(navigationTab("more", title: "More"), app.debugDescription)
+        tapWhenExists(app.buttons["more.music"], app.debugDescription)
+        tapWhenExists(app.buttons["music.open-settings"], app.debugDescription)
+        requireElement(app.buttons["music.provider-picker"], app.debugDescription)
         XCTAssertFalse(app.staticTexts["Music settings"].exists, app.debugDescription)
-        let done = app.buttons["music.done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(done.isHittable, app.debugDescription)
-        done.tap()
-        XCTAssertTrue(app.buttons["more.music"].waitForExistence(timeout: 5), app.debugDescription)
+        tapWhenExists(app.buttons["music.done"], hittable: true, app.debugDescription)
+        requireElement(app.buttons["more.music"], app.debugDescription)
     }
 
     func testSetupOffersManualCapturesWithoutAutomaticDiagnosticsSetting() {
-        app.terminate()
-        app.launchEnvironment["CUTOUT_UI_TEST_RIDE_DATABASE_ID"] = UUID().uuidString
-        app.launch()
-
-        let more = app.tabBars.buttons["More"]
-        XCTAssertTrue(more.waitForExistence(timeout: 10), app.debugDescription)
-        more.tap()
-        let moreScreen = app.descendants(matching: .any)["more.screen"]
-        XCTAssertTrue(moreScreen.waitForExistence(timeout: 5), app.debugDescription)
+        launchWithDatabase(app)
+        let moreScreen = openMoreScreen(timeout: 10)
         XCTAssertFalse(app.switches["setup.diagnostics.automatic"].exists, app.debugDescription)
         XCTAssertFalse(app.staticTexts["setup.diagnostics.automatic"].exists, app.debugDescription)
 
@@ -45,70 +28,47 @@ extension CutoutAppUITests {
 
         let help = app.buttons["more.help"]
         scrollElementFrameIntoViewport(help, in: moreScreen, maxScrolls: 8)
-        XCTAssertTrue(help.waitForExistence(timeout: 5), app.debugDescription)
-        help.tap()
-        let helpScreen = app.descendants(matching: .any)["more.help.screen"]
-        XCTAssertTrue(helpScreen.waitForExistence(timeout: 5), app.debugDescription)
+        tapWhenExists(help, app.debugDescription)
+        let helpScreen = requireElement(app.any("more.help.screen"), app.debugDescription)
 
         for identifier in ["setup.privacy-policy", "setup.support"] {
-            let link = app.descendants(matching: .any)[identifier]
+            let link = app.any(identifier)
             scrollElementFrameIntoViewport(link, in: helpScreen, maxScrolls: 8)
             XCTAssertTrue(link.exists && link.isHittable, app.debugDescription)
         }
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "Manual captures and privacy-contact links"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
+        attachScreenshot(of: app, named: "Manual captures and privacy-contact links")
     }
 
     func testRideMapShowsUnavailableStorageWithoutFalseEmptyStateOrStart() throws {
-        let map = app.tabBars.buttons["Map"]
-        XCTAssertTrue(map.waitForExistence(timeout: 10), app.debugDescription)
-        map.tap()
+        tapWhenExists(app.tabBars.buttons["Map"], timeout: 10, app.debugDescription)
 
         let persistenceUnavailable = "Ride storage is unavailable."
-        let status = app.descendants(matching: .any)["ride-map.recording-pill"]
-        XCTAssertTrue(status.waitForExistence(timeout: 10), app.debugDescription)
-        let unavailableStatus = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == %@", persistenceUnavailable),
-            object: status
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [unavailableStatus], timeout: 10), .completed, app.debugDescription)
+        let status = requireElement(app.any("ride-map.recording-pill"), timeout: 10, app.debugDescription)
+        waitFor(
+            NSPredicate(format: "label == %@", persistenceUnavailable), on: status, timeout: 10, app.debugDescription)
         XCTAssertEqual(status.label, persistenceUnavailable, app.debugDescription)
         XCTAssertFalse(app.staticTexts["No active ride"].exists, app.debugDescription)
         XCTAssertFalse(app.buttons["ride-map.start"].exists, app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["ride-map.map"].exists, app.debugDescription)
+        XCTAssertFalse(app.any("ride-map.map").exists, app.debugDescription)
         XCTAssertFalse(app.buttons["ride-map.recenter"].exists, app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["ride-map.persistence-warning"].exists, app.debugDescription)
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "ride-map-storage-unavailable"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
+        XCTAssertFalse(app.any("ride-map.persistence-warning").exists, app.debugDescription)
+        attachScreenshot(of: app, named: "ride-map-storage-unavailable")
     }
 
     func testPickerSurfaceMusicHistoryPreferenceSurvivesRelaunchWithoutRide() throws {
         func assertNoActiveRide() {
-            let map = app.tabBars.buttons["Map"]
-            XCTAssertTrue(map.waitForExistence(timeout: 10), app.debugDescription)
-            map.tap()
-            XCTAssertTrue(app.staticTexts["No active ride"].waitForExistence(timeout: 5), app.debugDescription)
+            tapWhenExists(app.tabBars.buttons["Map"], timeout: 10, app.debugDescription)
+            requireElement(app.staticTexts["No active ride"], app.debugDescription)
             app.tabBars.buttons["Devices"].tap()
         }
 
         func openHistoryPicker() -> XCUIElement {
-            let more = app.tabBars.buttons["More"]
-            XCTAssertTrue(more.waitForExistence(timeout: 10), app.debugDescription)
-            more.tap()
-            let music = app.buttons["more.music"]
-            XCTAssertTrue(music.waitForExistence(timeout: 5), app.debugDescription)
-            music.tap()
-            let settings = app.buttons["music.open-settings"]
-            XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
-            settings.tap()
+            tapWhenExists(app.tabBars.buttons["More"], timeout: 10, app.debugDescription)
+            tapWhenExists(app.buttons["more.music"], app.debugDescription)
+            tapWhenExists(app.buttons["music.open-settings"], app.debugDescription)
             let picker = app.buttons["music.history-picker"]
             scrollElementFrameIntoViewport(picker, in: app.collectionViews.firstMatch, maxScrolls: 8)
-            XCTAssertTrue(picker.waitForExistence(timeout: 5), app.debugDescription)
-            return picker
+            return requireElement(picker, app.debugDescription)
         }
 
         assertNoActiveRide()
@@ -137,24 +97,11 @@ extension CutoutAppUITests {
         try verifyMusicOpensWithoutSnapshotAfterRelaunch()
     }
 
-    func assertMinimumControlDimension(
-        _ dimension: CGFloat,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) {
-        // CGRect arithmetic can return 43.99999999999997 for a logical 44pt
-        // target. One millionth of a point absorbs that rounding, not undersizing.
-        XCTAssertGreaterThanOrEqual(dimension + 0.000001, 44, file: file, line: line)
-    }
-
     @discardableResult
     func assertReachableSheetDone(_ identifier: String) -> XCUIElement {
-        let done = app.buttons[identifier]
-        XCTAssertTrue(done.waitForExistence(timeout: 5), app.debugDescription)
+        let done = requireHittable(app.buttons[identifier], app.debugDescription)
         XCTAssertEqual(done.elementType, .button)
-        XCTAssertTrue(done.isHittable, app.debugDescription)
-        assertMinimumControlDimension(done.frame.width)
-        assertMinimumControlDimension(done.frame.height)
+        assertMinimumTouchTarget(done)
         XCTAssertTrue(app.windows.firstMatch.frame.insetBy(dx: -2, dy: -2).contains(done.frame), app.debugDescription)
         return done
     }
@@ -165,98 +112,83 @@ extension CutoutAppUITests {
                 app.terminate()
                 app.launch()
             }
-            XCTAssertFalse(app.descendants(matching: .any)["music.compact-player"].exists)
+            XCTAssertFalse(app.any("music.compact-player").exists)
             app.tabBars.buttons["More"].tap()
-            let music = app.buttons["more.music"]
-            XCTAssertTrue(music.waitForExistence(timeout: 5), app.debugDescription)
-            XCTAssertTrue(music.isHittable)
-            music.tap()
-            XCTAssertTrue(app.descendants(matching: .any)["music.player.screen"].waitForExistence(timeout: 5))
+            let music = tapWhenExists(app.buttons["more.music"], hittable: true, app.debugDescription)
+            requireElement(app.any("music.player.screen"))
             assertReachableSheetDone("music.done")
             if !name.contains("Spotify") {
                 XCTAssertTrue(app.staticTexts["music.player.not-connected"].exists, app.debugDescription)
                 XCTAssertTrue(app.buttons["music.open-provider"].isHittable)
             }
-            let settings = app.buttons["music.open-settings"]
-            XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
+            let settings = requireElement(app.buttons["music.open-settings"], app.debugDescription)
             if !settings.isHittable { app.swipeUp() }
             settings.tap()
-            XCTAssertTrue(app.descendants(matching: .any)["music.settings.screen"].waitForExistence(timeout: 5))
+            requireElement(app.any("music.settings.screen"))
             XCTAssertTrue(app.buttons["music.connect-provider"].exists)
-            let history = app.descendants(matching: .any)["music.history-picker"]
+            let history = app.any("music.history-picker")
             scrollElementFrameIntoViewport(history, in: app.collectionViews.firstMatch, maxScrolls: 8)
             XCTAssertTrue(history.exists)
             XCTAssertTrue(history.isHittable)
             assertReachableSheetDone("music.done").tap()
-            XCTAssertFalse(app.descendants(matching: .any)["music.settings.screen"].exists)
-            XCTAssertTrue(music.waitForExistence(timeout: 5))
-            XCTAssertTrue(music.isHittable)
+            XCTAssertFalse(app.any("music.settings.screen").exists)
+            requireHittable(music)
         }
     }
 
     func testMusicPlayerCanReopenFromMoreAfterHiding() throws {
         app.buttons["music.expand"].tap()
-        let expandedPlayer = app.descendants(matching: .any)["music.player.screen"]
-        XCTAssertTrue(expandedPlayer.waitForExistence(timeout: 5))
+        let expandedPlayer = requireElement(app.any("music.player.screen"))
         assertReachableSheetDone("music.done")
         let hide = app.buttons["music.hide"]
         scrollElementFrameIntoViewport(hide, in: expandedPlayer.collectionViews.firstMatch, maxScrolls: 8)
         hide.tap()
-        XCTAssertFalse(app.descendants(matching: .any)["music.compact-player"].exists)
+        XCTAssertFalse(app.any("music.compact-player").exists)
         navigationTab("more", title: "More").tap()
         app.buttons["more.music"].tap()
-        XCTAssertTrue(expandedPlayer.waitForExistence(timeout: 5))
+        requireElement(expandedPlayer)
         assertReachableSheetDone("music.done")
         let pause = expandedPlayer.buttons["Pause"]
         scrollElementFrameIntoViewport(pause, in: app.collectionViews.firstMatch, maxScrolls: 8)
-        let pauseIsHittable = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in pause.isHittable }, object: pause
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [pauseIsHittable], timeout: 5), .completed, app.debugDescription)
+        waitFor(NSPredicate { _, _ in pause.isHittable }, on: pause, app.debugDescription)
         pause.tap()
-        XCTAssertTrue(expandedPlayer.buttons["Play"].waitForExistence(timeout: 5), app.debugDescription)
-        expandedPlayer.buttons["Play"].tap()
-        XCTAssertTrue(pause.waitForExistence(timeout: 5), app.debugDescription)
+        tapWhenExists(expandedPlayer.buttons["Play"], app.debugDescription)
+        requireElement(pause, app.debugDescription)
         app.buttons["music.done"].tap()
-        XCTAssertTrue(app.buttons["music.expand"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["music.expand"].isHittable)
-        app.buttons["music.expand"].tap()
+        tapWhenExists(app.buttons["music.expand"], hittable: true)
         let settings = app.buttons["music.open-settings"]
         scrollElementFrameIntoViewport(settings, in: expandedPlayer.collectionViews.firstMatch, maxScrolls: 8)
         XCTAssertTrue(settings.isHittable, app.debugDescription)
         settings.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["music.settings.screen"].waitForExistence(timeout: 5))
+        requireElement(app.any("music.settings.screen"))
         app.buttons["music.done"].tap()
-        XCTAssertTrue(app.buttons["music.expand"].waitForExistence(timeout: 5))
+        requireElement(app.buttons["music.expand"])
     }
 
     func testMusicPlayerPlayingAcrossPickerMapMore() throws {
         try assertMusicPlayerAcrossRoutes(expectedTransport: "Pause")
-        let player = app.descendants(matching: .any)["music.compact-player"]
+        let player = app.any("music.compact-player")
         let pause = player.buttons["Pause"]
         pause.tap()
-        XCTAssertTrue(player.buttons["Play"].waitForExistence(timeout: 5), app.debugDescription)
-        player.buttons["Play"].tap()
-        XCTAssertTrue(pause.waitForExistence(timeout: 5), app.debugDescription)
+        tapWhenExists(player.buttons["Play"], app.debugDescription)
+        requireElement(pause, app.debugDescription)
         player.buttons["Next track"].tap()
-        let nextTitle = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value CONTAINS %@", "Everything In Its Right Place 2"),
-            object: app.buttons["music.expand"]
+        waitFor(
+            NSPredicate(format: "value CONTAINS %@", "Everything In Its Right Place 2"),
+            on: app.buttons["music.expand"],
+            app.debugDescription
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [nextTitle], timeout: 5), .completed, app.debugDescription)
         app.buttons["music.expand"].tap()
         app.buttons["Previous track"].tap()
-        XCTAssertTrue(app.staticTexts["Everything In Its Right Place 1"].waitForExistence(timeout: 5))
-        let hide = app.buttons["music.hide"]
-        for _ in 0..<5 where !hide.isHittable { app.swipeUp() }
+        requireElement(app.staticTexts["Everything In Its Right Place 1"])
+        let hide = swipeUntilHittable(app.buttons["music.hide"], in: app, maxSwipes: 5)
         XCTAssertTrue(hide.isHittable, app.debugDescription)
         hide.tap()
         XCTAssertFalse(player.exists, app.debugDescription)
-        let restore = app.buttons["music.restore"]
-        for _ in 0..<5 where !restore.isHittable { app.swipeUp() }
+        let restore = swipeUntilHittable(app.buttons["music.restore"], in: app, maxSwipes: 5)
         XCTAssertTrue(restore.isHittable, app.debugDescription)
         restore.tap()
-        XCTAssertTrue(player.waitForExistence(timeout: 5))
+        requireElement(player)
         XCTAssertTrue(app.buttons["music.expand"].isHittable)
     }
 
@@ -322,25 +254,23 @@ extension CutoutAppUITests {
                 ride.descendants(matching: .any)["ride.hero.status"],
                 ride.descendants(matching: .any)["ride.hero.speed"],
             ]
-        let settled = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
-                let frame = window.frame
-                guard XCUIDevice.shared.orientation == (isLandscape ? .landscapeLeft : .portrait),
-                    frame.width > 0, frame.height > 0,
-                    (frame.width > frame.height) == isLandscape,
-                    ride.exists, tabs.exists,
-                    playerIsHidden ? !player.exists : player.exists
-                else { return false }
-                if !playerIsHidden {
-                    guard frame.contains(player.frame), player.frame.maxY <= tabs.frame.minY + 2 else { return false }
-                }
-                let viewport = self.unobscuredFrame(in: ride, above: playerIsHidden ? tabs : player)
-                return essentialContent.allSatisfy {
-                    $0.exists && $0.isHittable && viewport.insetBy(dx: -2, dy: -2).contains($0.frame)
-                }
-            }, object: app
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed, app.debugDescription)
+        let settled = NSPredicate { _, _ in
+            let frame = window.frame
+            guard XCUIDevice.shared.orientation == (isLandscape ? .landscapeLeft : .portrait),
+                frame.width > 0, frame.height > 0,
+                (frame.width > frame.height) == isLandscape,
+                ride.exists, tabs.exists,
+                playerIsHidden ? !player.exists : player.exists
+            else { return false }
+            if !playerIsHidden {
+                guard frame.contains(player.frame), player.frame.maxY <= tabs.frame.minY + 2 else { return false }
+            }
+            let viewport = self.unobscuredFrame(in: ride, above: playerIsHidden ? tabs : player)
+            return essentialContent.allSatisfy {
+                $0.exists && $0.isHittable && viewport.insetBy(dx: -2, dy: -2).contains($0.frame)
+            }
+        }
+        waitFor(settled, on: app, app.debugDescription)
         XCTAssertEqual(ride.scrollViews.count, 0, app.debugDescription)
         let viewport = unobscuredFrame(in: ride, above: playerIsHidden ? tabs : player)
         for metric in essentialContent {
@@ -373,10 +303,10 @@ extension CutoutAppUITests {
     }
 
     private func retainMusicRideScreenshot(isLandscape: Bool, playerIsHidden: Bool) {
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "music-ride-\(isLandscape ? "landscape" : "portrait")-\(playerIsHidden ? "hidden" : "shown")"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
+        attachScreenshot(
+            of: app,
+            named: "music-ride-\(isLandscape ? "landscape" : "portrait")-\(playerIsHidden ? "hidden" : "shown")"
+        )
     }
 
     func testMusicPlayerRecoveryAcrossPickerSurfaceMapMoreAtAccessibilityDynamicType() throws {
@@ -430,22 +360,15 @@ extension CutoutAppUITests {
                     XCTAssertTrue(viewport.insetBy(dx: -2, dy: -2).contains(control.frame), app.debugDescription)
                     XCTAssertTrue(control.isHittable, app.debugDescription)
                     XCTAssertLessThanOrEqual(control.frame.maxY, player.frame.minY, app.debugDescription)
-                    let screenshot = XCTAttachment(screenshot: app.screenshot())
-                    screenshot.name = "music-map-\(action)-visible"
-                    screenshot.lifetime = .keepAlways
-                    add(screenshot)
+                    attachScreenshot(of: app, named: "music-map-\(action)-visible")
                 }
                 XCTAssertGreaterThan(visibleActionCount, 0, app.debugDescription)
             }
-            let ride = app.descendants(matching: .any)["dashboard.screen.eucRide"]
+            let ride = app.any("dashboard.screen.eucRide")
             if route == nil, ride.exists {
                 XCTAssertEqual(ride.scrollViews.count, 0)
-                let labels =
-                    eucRideMetricLabels
-                for label in labels {
-                    let metric = ride.descendants(matching: .any).matching(
-                        NSPredicate(format: "label == %@", label)
-                    ).firstMatch
+                for label in eucRideMetricLabels {
+                    let metric = ride.byLabel(label)
                     XCTAssertTrue(metric.isHittable, app.debugDescription)
                     XCTAssertLessThanOrEqual(metric.frame.maxY, player.frame.minY, app.debugDescription)
                 }
@@ -453,8 +376,7 @@ extension CutoutAppUITests {
             if let expectedTransport {
                 let transport = player.buttons[expectedTransport]
                 XCTAssertTrue(transport.isHittable, app.debugDescription)
-                assertMinimumControlDimension(transport.frame.height)
-                assertMinimumControlDimension(transport.frame.width)
+                assertMinimumTouchTarget(transport)
                 XCTAssertFalse(expand.frame.intersects(transport.frame), app.debugDescription)
             } else {
                 XCTAssertFalse(player.buttons["Play"].exists)
@@ -463,10 +385,7 @@ extension CutoutAppUITests {
             try performTextClippingAudit(
                 named: "music-player-\(route ?? "initial")", allowingCompactMusicTitleTruncation: true
             )
-            let screenshot = XCTAttachment(screenshot: app.screenshot())
-            screenshot.name = "music-player-\(route ?? "initial")"
-            screenshot.lifetime = .keepAlways
-            add(screenshot)
+            attachScreenshot(of: app, named: "music-player-\(route ?? "initial")")
         }
         app.buttons["music.expand"].tap()
         let done = assertReachableSheetDone("music.done")
@@ -474,7 +393,7 @@ extension CutoutAppUITests {
         XCTAssertTrue(app.staticTexts["Radiohead"].exists, app.debugDescription)
         try performTextClippingAudit(named: "music-details")
         done.tap()
-        XCTAssertTrue(app.buttons["music.expand"].waitForExistence(timeout: 5))
+        requireElement(app.buttons["music.expand"])
     }
 
     func testPickerSetupOpensGeneralSettingsInDarkAppearanceAtAccessibilityDynamicType() throws {
@@ -486,28 +405,17 @@ extension CutoutAppUITests {
     }
 
     private func verifySetupNavigation() throws {
-        let more = navigationTab("more", title: "More")
-        XCTAssertTrue(more.waitForExistence(timeout: 5))
-        XCTAssertTrue(more.isHittable)
-        more.tap()
-        let music = app.buttons["more.music"]
-        XCTAssertTrue(music.waitForExistence(timeout: 5))
-        XCTAssertTrue(music.isHittable)
+        let more = tapWhenExists(navigationTab("more", title: "More"), hittable: true)
+        tapWhenExists(app.buttons["more.music"], hittable: true)
         XCTAssertFalse(app.buttons["music.connect-provider"].exists)
-        music.tap()
-        let settings = app.buttons["music.open-settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
-        settings.tap()
-        XCTAssertTrue(app.buttons["music.provider-picker"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["music.provider-picker"].isHittable)
+        tapWhenExists(app.buttons["music.open-settings"])
+        requireHittable(app.buttons["music.provider-picker"])
         XCTAssertFalse(app.staticTexts["Music settings"].exists, app.debugDescription)
         XCTAssertTrue(app.buttons["music.history-picker"].exists)
         XCTAssertEqual(app.state, .runningForeground)
         try performVisibleLayoutAccessibilityAudit()
-        let done = app.buttons["music.done"]
-        XCTAssertTrue(done.isHittable)
-        done.tap()
-        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        tapWhenExists(app.buttons["music.done"], hittable: true)
+        requireElement(more)
         XCTAssertFalse(app.buttons["device-picker.open-advanced-capture"].exists)
     }
 
@@ -650,90 +558,69 @@ extension CutoutAppUITests {
 
     func testEucMoreKeepsMapOnTabBar() {
         XCTAssertTrue(pairAvailableDevice(.euc))
-        XCTAssertTrue(app.descendants(matching: .any)["dashboard.screen.eucRide"].waitForExistence(timeout: 20))
+        requireElement(app.any("dashboard.screen.eucRide"), timeout: 20)
         for id in ["ride", "map", "tune", "more"] {
             let title = id.capitalized
             let tab = navigationTab(id, title: title)
             XCTAssertTrue(tab.exists, app.debugDescription)
             XCTAssertEqual(tab.elementType, .button)
             XCTAssertTrue(tab.isHittable, app.debugDescription)
-            assertMinimumControlDimension(tab.frame.width)
-            assertMinimumControlDimension(tab.frame.height)
+            assertMinimumTouchTarget(tab)
             XCTAssertEqual(app.tabBars.buttons.matching(NSPredicate(format: "label == %@", title)).count, 1)
         }
         for id in ["camera", "lighting", "pack"] {
             XCTAssertFalse(app.tabBars.buttons["dashboard.nav.\(id)"].exists)
             XCTAssertFalse(app.tabBars.buttons[id.capitalized].exists)
         }
-        tapNavigationTab("map", title: "Map")
-        XCTAssertTrue(app.descendants(matching: .any)["ride-map.screen"].waitForExistence(timeout: 5))
-        tapNavigationTab("more", title: "More")
-        XCTAssertTrue(app.descendants(matching: .any)["more.screen"].waitForExistence(timeout: 5))
+        openAndRequireScreen(tab: "map", title: "Map", screenIdentifier: "ride-map.screen")
+        openAndRequireScreen(tab: "more", title: "More", screenIdentifier: "more.screen")
         for id in ["camera", "lighting"] {
-            XCTAssertTrue(app.descendants(matching: .any)["dashboard.nav.\(id)"].isHittable)
+            XCTAssertTrue(app.any("dashboard.nav.\(id)").isHittable)
         }
         attachScreenshot(of: app, named: "More menu with Camera and Lighting")
-        tapNavigationTab("camera", title: "Camera")
-        XCTAssertTrue(app.descendants(matching: .any)["camera.screen"].waitForExistence(timeout: 5))
-        let back = app.buttons["dashboard.back"]
-        XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(back.isHittable, app.debugDescription)
-        assertMinimumControlDimension(back.frame.width)
-        assertMinimumControlDimension(back.frame.height)
+        openAndRequireScreen(tab: "camera", title: "Camera", screenIdentifier: "camera.screen")
+        let back = requireHittable(app.buttons["dashboard.back"], app.debugDescription)
+        assertMinimumTouchTarget(back)
         back.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["more.screen"].waitForExistence(timeout: 5))
-        tapNavigationTab("ride", title: "Ride")
-        XCTAssertTrue(app.descendants(matching: .any)["dashboard.screen.eucRide"].waitForExistence(timeout: 5))
+        requireElement(app.any("more.screen"))
+        openAndRequireScreen(tab: "ride", title: "Ride", screenIdentifier: "dashboard.screen.eucRide")
         disconnectIfConnected()
     }
 
     func testEucCameraKeepsTuneOnTabBar() {
         XCTAssertTrue(pairAvailableDevice(.euc))
-        XCTAssertTrue(app.descendants(matching: .any)["dashboard.screen.eucRide"].waitForExistence(timeout: 20))
-        tapNavigationTab("camera", title: "Camera")
-        XCTAssertTrue(app.descendants(matching: .any)["camera.screen"].waitForExistence(timeout: 5))
+        requireElement(app.any("dashboard.screen.eucRide"), timeout: 20)
+        openAndRequireScreen(tab: "camera", title: "Camera", screenIdentifier: "camera.screen")
         XCTAssertTrue(navigationTab("tune", title: "Tune").isHittable, app.debugDescription)
-        tapNavigationTab("tune", title: "Tune")
-        XCTAssertTrue(app.descendants(matching: .any)["settings.screen.tune"].waitForExistence(timeout: 5))
+        openAndRequireScreen(tab: "tune", title: "Tune", screenIdentifier: "settings.screen.tune")
         navigationTab("ride", title: "Ride").tap()
-        XCTAssertTrue(app.descendants(matching: .any)["dashboard.screen.eucRide"].waitForExistence(timeout: 5))
+        requireElement(app.any("dashboard.screen.eucRide"))
         disconnectIfConnected()
     }
 
     func testPickerSurfaceCameraTabReturnsToDevicesWithoutConnecting() {
-        let picker = app.descendants(matching: .any)["device-picker.screen"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 10), app.debugDescription)
+        let picker = requireElement(app.any("device-picker.screen"), timeout: 10, app.debugDescription)
         XCTAssertFalse(app.tabBars.buttons["dashboard.nav.camera"].exists)
-        tapNavigationTab("camera", title: "Camera")
-        XCTAssertTrue(app.descendants(matching: .any)["camera.screen"].waitForExistence(timeout: 5))
-        let devicesTab = app.tabBars.buttons["dashboard.nav.devices"]
-        XCTAssertTrue(devicesTab.isHittable, app.debugDescription)
-        devicesTab.tap()
-        XCTAssertTrue(picker.waitForExistence(timeout: 5), app.debugDescription)
+        openAndRequireScreen(tab: "camera", title: "Camera", screenIdentifier: "camera.screen")
+        tapWhenExists(app.tabBars.buttons["dashboard.nav.devices"], hittable: true, app.debugDescription)
+        requireElement(picker, app.debugDescription)
         XCTAssertTrue(app.tabBars.buttons["dashboard.nav.more"].isHittable)
         XCTAssertFalse(app.buttons["dashboard.disconnect"].exists)
     }
 
     private func assertCameraTabReturnsToRide(_ family: ConnectedDeviceFamily) {
         XCTAssertTrue(pairAvailableDevice(family))
-        let ride = app.descendants(matching: .any)[family.screenIdentifier]
-        XCTAssertTrue(ride.waitForExistence(timeout: 20), app.debugDescription)
+        let ride = requireElement(app.any(family.screenIdentifier), timeout: 20, app.debugDescription)
 
-        tapNavigationTab("camera", title: "Camera")
-
-        let camera = app.descendants(matching: .any)["camera.screen"]
-        XCTAssertTrue(camera.waitForExistence(timeout: 5), app.debugDescription)
+        openAndRequireScreen(tab: "camera", title: "Camera", screenIdentifier: "camera.screen")
         XCTAssertFalse(app.textFields["camera.origin.address"].exists)
         XCTAssertFalse(app.textFields["camera.origin.port"].exists)
-        XCTAssertTrue(app.buttons["camera.connect"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["camera.truth.card"].exists)
+        requireElement(app.buttons["camera.connect"], app.debugDescription)
+        XCTAssertFalse(app.any("camera.truth.card").exists)
         attachScreenshot(of: app, named: "Camera connection without address setup")
-        let rideTab = app.tabBars.buttons["dashboard.nav.ride"]
-        XCTAssertTrue(rideTab.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(rideTab.isHittable)
-        rideTab.tap()
+        tapWhenExists(app.tabBars.buttons["dashboard.nav.ride"], hittable: true, app.debugDescription)
 
-        XCTAssertTrue(ride.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(ride, app.debugDescription)
         XCTAssertTrue(app.buttons["dashboard.disconnect"].isHittable)
         disconnectIfConnected()
     }
@@ -756,13 +643,9 @@ extension CutoutAppUITests {
 
     func testBluetoothUnavailableAfterLiveReturnsToAccessiblePickerAtAccessibilityDynamicType() throws {
         XCTAssertTrue(pairAvailableDevice(.vesc))
-        let ride = app.descendants(matching: .any)["dashboard.screen.vescRide"]
-        XCTAssertTrue(ride.waitForExistence(timeout: 5))
-
-        let picker = app.descendants(matching: .any)["device-picker.screen"]
-        let status = app.descendants(matching: .any)["device-picker.connection-status"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 8))
-        XCTAssertTrue(status.waitForExistence(timeout: 2))
+        let ride = requireElement(app.any("dashboard.screen.vescRide"))
+        requireElement(app.any("device-picker.screen"), timeout: 8)
+        let status = requireElement(app.any("device-picker.connection-status"), timeout: 2)
         XCTAssertEqual(status.label, "Bluetooth unavailable")
         XCTAssertTrue(status.isHittable)
         XCTAssertFalse(ride.exists)
@@ -785,15 +668,13 @@ extension CutoutAppUITests {
     }
 
     private func assertBluetoothBlockedPicker(status expectedStatus: String) throws {
-        let picker = app.descendants(matching: .any)["device-picker.screen"]
-        let status = app.descendants(matching: .any)["device-picker.connection-status"]
-
-        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        requireElement(app.any("device-picker.screen"))
+        let status = app.any("device-picker.connection-status")
         XCTAssertEqual(status.label, expectedStatus)
         XCTAssertTrue(status.isHittable, "The blocking Bluetooth status must be visible without scrolling")
         XCTAssertFalse(app.buttons["device-picker.use.ui-test-vesc"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["dashboard.screen.vescRide"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["dashboard.screen.eucRide"].exists)
+        XCTAssertFalse(app.any("dashboard.screen.vescRide").exists)
+        XCTAssertFalse(app.any("dashboard.screen.eucRide").exists)
         try performVisibleLayoutAccessibilityAudit()
     }
 

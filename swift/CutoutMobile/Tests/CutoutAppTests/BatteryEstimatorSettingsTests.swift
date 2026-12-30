@@ -140,7 +140,7 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
     }
 
     func testEstimatorToggleHiddenWhenDeviceIneligibleAndOffByDefaultWhenEligible() async throws {
-        let (directory, database) = try openTempDatabase(label: "eligibility")
+        let (directory, database) = try openTempRideDatabase(label: "BatteryEstimator-eligibility")
         defer {
             try? database.shutdown()
             try? FileManager.default.removeItem(at: directory)
@@ -229,7 +229,7 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
     }
 
     func testEstimatorSaveFailurePreservesPriorStateAndSurfacesError() async throws {
-        let (directory, database) = try openTempDatabase(label: "save-failure")
+        let (directory, database) = try openTempRideDatabase(label: "BatteryEstimator-save-failure")
         defer {
             try? database.shutdown()
             try? FileManager.default.removeItem(at: directory)
@@ -291,7 +291,7 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
     }
 
     func testChemistrySelectionUpdatesEstimatorStatusesForLiPoLiIonLiFePO4LeadAcidAndUnknown() async throws {
-        let (directory, database) = try openTempDatabase(label: "chemistry")
+        let (directory, database) = try openTempRideDatabase(label: "BatteryEstimator-chemistry")
         defer {
             try? database.shutdown()
             try? FileManager.default.removeItem(at: directory)
@@ -391,7 +391,7 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
             selectedDeviceStore: DevicePickerSelectionStore(defaults: defaults.defaults),
             garageDatabase: nil
         )
-        let gate = AsyncSnapshotGate()
+        let gate = TestValueGate<MobileBatteryEstimatorProjectionSnapshotDto>()
         driver.observeHandler = { _ in
             await gate.next()
         }
@@ -420,7 +420,7 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
 
         // Start observing a fresh session and verify backwards generation and regressing revisions
         // are ignored while details-only updates leave summary untouched.
-        let freshGate = AsyncSnapshotGate()
+        let freshGate = TestValueGate<MobileBatteryEstimatorProjectionSnapshotDto>()
         let otherSession = CutoutSessionStateHandle()
         let otherDriver = BatteryEstimatorDriverSpy(rideSessionStateHandle: otherSession)
         otherDriver.observeHandler = { _ in
@@ -569,16 +569,6 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
         }
         XCTFail("Timed out waiting for \(label)")
         throw CancellationError()
-    }
-
-    private func openTempDatabase(label: String) throws -> (URL, RideDatabaseHandle) {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "CutoutAppTests-BatteryEstimator-\(label)-\(UUID().uuidString)",
-            isDirectory: true
-        )
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let database = try openRideDatabase(path: directory.appendingPathComponent("rides.sqlite").path)
-        return (directory, database)
     }
 
     private func makeIsolatedDefaults(label: String) throws -> (defaults: UserDefaults, domainCleanup: () -> Void) {
@@ -730,28 +720,6 @@ private struct StringCatalog: Decodable {
 @MainActor
 private final class BatteryEstimatorDriverSpy: CutoutSessionDriving {
     let rideSessionStateHandle: CutoutSessionStateHandle
-    var rideMapStateHandle: MobileRideMapState? { nil }
-
-    var onDeviceSessionSnapshotChange: ((MobileDeviceSessionSnapshotDto) -> Void)?
-    var onDisplayStateChange: ((RideDisplayState) -> Void)?
-    var onPhaseChange: ((SessionConnectionPresentation) -> Void)?
-    var onReconnectScheduled: ((SessionConnectionRetry) -> Void)?
-    var onCaptureEvent: ((CaptureEvent) -> Void)?
-    var onScanStateChange: ((DevicePickerScanState) -> Void)?
-    var onSettingsChange: ((DeviceSettings) -> Void)?
-    var onFaultHistoryReadbackChange: ((FaultHistoryReadback?) -> Void)?
-    var onBmsSnapshotChange: ((BmsSnapshot?) -> Void)?
-    var onPhoneLocationSnapshotChange: ((MobilePhoneLocationSnapshotDto, MonotonicMilliseconds) -> Void)?
-    var onRideMapDecisionChange: ((MobileRideMapSnapshotDto, MobileRideMapDecisionDto) -> Void)?
-    var onRideMapSnapshotChange: ((MobileRideMapSnapshotDto) -> Void)?
-    var onRideMapErrorChange: ((MobileRideMapErrorEvent) -> Void)?
-    var onRideMapAvailabilityChange: ((MobileRideMapAvailability) -> Void)?
-    var onProtocolIdentityCandidateChange: ((DevicePickerDiscoveryCandidate?) -> Void)?
-    var onBluetoothRestorationResolved: ((String?) -> Void)?
-
-    var protocolIdentityCandidate: DevicePickerDiscoveryCandidate?
-    var electricUnicycleModel: ElectricUnicycleModel?
-    var settings: DeviceSettings { rideSessionStateHandle.settings() }
     var nowValue: UInt64 = 0
     var observeHandler:
         ((MobileBatteryEstimatorProjectionSnapshotDto?) async -> MobileBatteryEstimatorProjectionSnapshotDto)?
@@ -764,9 +732,7 @@ private final class BatteryEstimatorDriverSpy: CutoutSessionDriving {
         after snapshot: MobileBatteryEstimatorProjectionSnapshotDto?,
         using observer: MobileBatteryEstimatorObserver
     ) async -> MobileBatteryEstimatorProjectionSnapshotDto? {
-        if let observeHandler {
-            return await observeHandler(snapshot)
-        }
+        if let observeHandler { return await observeHandler(snapshot) }
         return await withTaskCancellationHandler {
             await observer.next(
                 afterGeneration: snapshot?.generation,
@@ -778,51 +744,6 @@ private final class BatteryEstimatorDriverSpy: CutoutSessionDriving {
             observer.cancel()
         }
     }
-
-    func start() {}
-
-    func pair(platformIdentifier _: String) -> Bool { true }
-
-    func pair(platformIdentifier _: String, model _: ElectricUnicycleModel) -> Bool { true }
-
-    func probe(platformIdentifier _: String) -> Bool { true }
-
-    func recordOnly(platformIdentifier _: String, note _: String?, annotations _: [String]) -> Bool { false }
-
-    func changeCaptureLabel(generation _: CaptureGeneration, action _: MobileCaptureLabelActionDto) throws
-        -> [MobileCaptureLabelDto]
-    {
-        throw MobileCaptureAnnotationError.NotRecording
-    }
-
-    func recordCaptureSettingsObservation(
-        generation _: CaptureGeneration, draft _: MobileCaptureSettingsDraftDto
-    ) async throws -> MobileCaptureSettingsObservationDto {
-        throw MobileCaptureResearchError.NotRecording
-    }
-
-    func captureSettingsObservations(generation _: CaptureGeneration) throws -> [MobileCaptureSettingsObservationDto] {
-        throw MobileCaptureResearchError.NotRecording
-    }
-
-    func captureSettingsReadbackBatch(
-        generation _: CaptureGeneration, requests _: [MobileCaptureResearchReadbackRequestDto]
-    ) async throws -> [MobileCaptureResearchReadbackDto] {
-        throw MobileCaptureResearchError.NotRecording
-    }
-
-    func annotateCapture(key _: String, value _: String) -> Bool { false }
-
-    func flushCapture() async -> Bool { true }
-
-    func finishCapture() async -> Bool { false }
-
-    func disconnectAndScan() {}
-
-    func submitDeviceSetting(token _: ConnectionAttemptToken, id _: DeviceSettingID, value _: DeviceSettingValue) throws
-    {}
-
-    func submitDeviceAction(token _: ConnectionAttemptToken, id _: DeviceActionID) throws {}
 
     func now() -> MonotonicMilliseconds { MonotonicMilliseconds(nowValue) }
 
@@ -849,69 +770,5 @@ private final class BatteryEstimatorDriverSpy: CutoutSessionDriving {
             deviceIdentity: deviceIdentity,
             updatedAtMs: updatedAtMs
         )
-    }
-
-    func startRideMapGpsOnly(atMs _: UInt64, musicHistoryPolicy _: MobileMusicHistoryPolicyDto) async throws
-        -> MobileRideMapSnapshotDto
-    {
-        throw NSError(domain: "BatteryEstimatorDriverSpy", code: 1)
-    }
-
-    func pauseRideMap(expected _: MobileRideMapCommandTokenDto, atMs _: UInt64) async throws -> MobileRideMapSnapshotDto
-    {
-        throw NSError(domain: "BatteryEstimatorDriverSpy", code: 1)
-    }
-
-    func resumeRideMap(expected _: MobileRideMapCommandTokenDto, atMs _: UInt64) async throws
-        -> MobileRideMapSnapshotDto
-    {
-        throw NSError(domain: "BatteryEstimatorDriverSpy", code: 1)
-    }
-
-    func stopRideMap(expected _: MobileRideMapCommandTokenDto, atMs _: UInt64) async throws -> MobileRideMapSnapshotDto
-    {
-        throw NSError(domain: "BatteryEstimatorDriverSpy", code: 1)
-    }
-
-    func saveRideMap(expected _: MobileRideMapCommandTokenDto) async throws -> MobileRideMapSnapshotDto {
-        throw NSError(domain: "BatteryEstimatorDriverSpy", code: 1)
-    }
-
-    func discardRideMap(expected _: MobileRideMapCommandTokenDto) async throws -> MobileRideMapSnapshotDto {
-        throw NSError(domain: "BatteryEstimatorDriverSpy", code: 1)
-    }
-}
-
-private actor AsyncSnapshotGate {
-    private var waiters: [CheckedContinuation<MobileBatteryEstimatorProjectionSnapshotDto, Never>] = []
-    private var countWaiters: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
-
-    func next() async -> MobileBatteryEstimatorProjectionSnapshotDto {
-        await withCheckedContinuation { continuation in
-            waiters.append(continuation)
-            flushCountWaiters()
-        }
-    }
-
-    func waitForWaiterCount(_ target: Int) async {
-        if waiters.count >= target {
-            return
-        }
-        await withCheckedContinuation { continuation in
-            countWaiters.append((target: target, continuation: continuation))
-        }
-    }
-
-    func resumeOldest(with snapshot: MobileBatteryEstimatorProjectionSnapshotDto) {
-        guard !waiters.isEmpty else { return }
-        waiters.removeFirst().resume(returning: snapshot)
-    }
-
-    private func flushCountWaiters() {
-        let ready = countWaiters.filter { waiters.count >= $0.target }
-        countWaiters.removeAll { waiters.count >= $0.target }
-        for waiter in ready {
-            waiter.continuation.resume()
-        }
     }
 }

@@ -5,6 +5,15 @@ import XCTest
 @testable import CutoutMobile
 
 final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
+    private func makeCoordinator(
+        blockFirstStart: Bool = false
+    ) -> (RecordingLiveActivityRideLifecycleManager, CutoutSessionStateHandle, LiveActivityRideLifecycleCoordinator) {
+        let manager = RecordingLiveActivityRideLifecycleManager(blockFirstStart: blockFirstStart)
+        let sessionState = CutoutSessionStateHandle()
+        let coordinator = LiveActivityRideLifecycleCoordinator(manager: manager, sessionState: sessionState)
+        return (manager, sessionState, coordinator)
+    }
+
     override func setUp() {
         super.setUp()
         XCTAssertNoThrow(try RideSessionMarkerStore().clear())
@@ -16,9 +25,7 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testCoordinatorPersistsOnlyTheOpaqueRustMarkerUntilTheRideEnds() async throws {
-        let suiteName = "LiveActivityRideLifecycleCoordinatorTests.marker.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let markerStore = RideSessionMarkerStore(defaults: defaults)
         let manager = RecordingLiveActivityRideLifecycleManager()
         let coordinator = LiveActivityRideLifecycleCoordinator(
@@ -42,9 +49,7 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testPersistedRideRecoveryAdoptsTheSameRustIdentity() async throws {
-        let suiteName = "LiveActivityRideLifecycleCoordinatorTests.restore.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let markerStore = RideSessionMarkerStore(defaults: defaults)
         let source = CutoutSessionStateHandle()
         let started = try source.reduceRideSession(
@@ -75,9 +80,7 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testPersistedRideRecoveryPreservesRideWithoutARestoredPeripheral() async throws {
-        let suiteName = "LiveActivityRideLifecycleCoordinatorTests.orphan.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let markerStore = RideSessionMarkerStore(defaults: defaults)
         let source = CutoutSessionStateHandle()
         _ = try source.reduceRideSession(input: .start(platformIdentifier: "vesc-platform-id"))
@@ -106,9 +109,7 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     func testMissingPresentationAfterRecoveryPreservesRideUntilExplicitEnd() async throws {
         let restoredIdentifiers: [String?] = [nil, "different-wheel"]
         for restoredIdentifier in restoredIdentifiers {
-            let suiteName = "LiveActivityRideLifecycleCoordinatorTests.noPresentation.\(UUID().uuidString)"
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-            defer { defaults.removePersistentDomain(forName: suiteName) }
+            let defaults = try makeIsolatedDefaults()
             let markerStore = RideSessionMarkerStore(defaults: defaults)
             let source = CutoutSessionStateHandle()
             let started = try source.reduceRideSession(input: .start(platformIdentifier: "previous-wheel"))
@@ -147,12 +148,7 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testCoordinatorPublishesActivityKitStartIntoSharedRustLifecycle() async {
-        let manager = RecordingLiveActivityRideLifecycleManager()
-        let sessionState = CutoutSessionStateHandle()
-        let coordinator = LiveActivityRideLifecycleCoordinator(
-            manager: manager,
-            sessionState: sessionState
-        )
+        let (manager, sessionState, coordinator) = makeCoordinator()
         let snapshot = liveSnapshot(label: "Connected ride", speedMph: 19.8)
 
         await coordinator.reconcile(
@@ -174,12 +170,7 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testTransientDisconnectKeepsRustIdentityAndResumesWithoutDuplicateStart() async {
-        let manager = RecordingLiveActivityRideLifecycleManager()
-        let sessionState = CutoutSessionStateHandle()
-        let coordinator = LiveActivityRideLifecycleCoordinator(
-            manager: manager,
-            sessionState: sessionState
-        )
+        let (manager, sessionState, coordinator) = makeCoordinator()
         let first = liveSnapshot(label: "Connected ride", speedMph: 19.8)
         let resumed = liveSnapshot(label: "Connected ride", speedMph: 21.6)
 
@@ -211,12 +202,7 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testReconnectResumesWhenTheTelemetrySnapshotIsUnchanged() async {
-        let manager = RecordingLiveActivityRideLifecycleManager()
-        let sessionState = CutoutSessionStateHandle()
-        let coordinator = LiveActivityRideLifecycleCoordinator(
-            manager: manager,
-            sessionState: sessionState
-        )
+        let (manager, sessionState, coordinator) = makeCoordinator()
         let snapshot = liveSnapshot(label: "Connected ride", speedMph: 19.8)
 
         await coordinator.reconcile(
@@ -241,14 +227,9 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testBackgroundTransitionExecutesRustRequestedCaptureFlushOnce() async {
-        let manager = RecordingLiveActivityRideLifecycleManager()
-        let sessionState = CutoutSessionStateHandle()
-        let coordinator = LiveActivityRideLifecycleCoordinator(
-            manager: manager,
-            sessionState: sessionState
-        )
+        let (_, sessionState, coordinator) = makeCoordinator()
         let snapshot = liveSnapshot(label: "Connected ride", speedMph: 19.8)
-        let capture = CaptureFlushSpy()
+        let capture = TestCounter()
 
         await coordinator.reconcile(
             requestID: 1,
@@ -260,13 +241,19 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
             requestID: 2,
             atMs: 200,
             snapshot: snapshot,
-            captureFlush: { await capture.flush() }
+            captureFlush: {
+                _ = await capture.next()
+                return true
+            }
         )
         await coordinator.appDidEnterBackground(
             requestID: 3,
             atMs: 300,
             snapshot: snapshot,
-            captureFlush: { await capture.flush() }
+            captureFlush: {
+                _ = await capture.next()
+                return true
+            }
         )
 
         let firstBackgroundFlushCount = await capture.count()
@@ -278,7 +265,10 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
             requestID: 5,
             atMs: 500,
             snapshot: snapshot,
-            captureFlush: { await capture.flush() }
+            captureFlush: {
+                _ = await capture.next()
+                return true
+            }
         )
 
         let secondBackgroundFlushCount = await capture.count()
@@ -313,12 +303,7 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testReconnectExhaustionEndsOnceWithTheTypedRustReason() async {
-        let manager = RecordingLiveActivityRideLifecycleManager()
-        let sessionState = CutoutSessionStateHandle()
-        let coordinator = LiveActivityRideLifecycleCoordinator(
-            manager: manager,
-            sessionState: sessionState
-        )
+        let (manager, sessionState, coordinator) = makeCoordinator()
         let snapshot = liveSnapshot(label: "Connected ride", speedMph: 19.8)
 
         await coordinator.reconcile(
@@ -340,12 +325,7 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testUnrecoverableSessionFailureEndsOnceWithTheTypedRustReason() async {
-        let manager = RecordingLiveActivityRideLifecycleManager()
-        let sessionState = CutoutSessionStateHandle()
-        let coordinator = LiveActivityRideLifecycleCoordinator(
-            manager: manager,
-            sessionState: sessionState
-        )
+        let (manager, sessionState, coordinator) = makeCoordinator()
         let snapshot = liveSnapshot(label: "Connected ride", speedMph: 19.8)
 
         await coordinator.reconcile(
@@ -633,21 +613,20 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testBackgroundFlushAndPresenceAdvanceWhilePlatformStartRemainsBlocked() async {
-        let manager = RecordingLiveActivityRideLifecycleManager(blockFirstStart: true)
-        let state = CutoutSessionStateHandle()
-        let coordinator = LiveActivityRideLifecycleCoordinator(manager: manager, sessionState: state)
+        let (manager, state, coordinator) = makeCoordinator(blockFirstStart: true)
         let snapshot = liveSnapshot(label: "Connected ride", speedMph: 19.8)
         let firstRequest = Task {
             await coordinator.reconcile(requestID: 1, snapshot: snapshot, shouldBeActive: true)
         }
         await manager.waitUntilFirstStartIsBlocked()
-        let capture = CaptureFlushSpy()
+        let capture = TestCounter()
         let flushed = expectation(description: "capture flush bypasses stalled ActivityKit")
         let background = Task {
             await coordinator.appDidEnterBackground(
                 requestID: 2, atMs: 200, snapshot: snapshot,
                 captureFlush: {
-                    let result = await capture.flush()
+                    _ = await capture.next()
+                    let result = true
                     flushed.fulfill()
                     return result
                 }
@@ -664,9 +643,7 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testDisconnectReducesRustLifecycleWhilePlatformStartRemainsBlocked() async {
-        let manager = RecordingLiveActivityRideLifecycleManager(blockFirstStart: true)
-        let state = CutoutSessionStateHandle()
-        let coordinator = LiveActivityRideLifecycleCoordinator(manager: manager, sessionState: state)
+        let (manager, state, coordinator) = makeCoordinator(blockFirstStart: true)
         let snapshot = liveSnapshot(label: "Connected ride", speedMph: 19.8)
         let firstRequest = Task {
             await coordinator.reconcile(requestID: 1, snapshot: snapshot, shouldBeActive: true)
@@ -691,9 +668,7 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testRecoveryIdentitySurvivesReplacementByLatestPresentationWhilePlatformIsBlocked() async throws {
-        let suiteName = "LiveActivityRideLifecycleCoordinatorTests.queued-recovery.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let markerStore = RideSessionMarkerStore(defaults: defaults)
         let manager = RecordingLiveActivityRideLifecycleManager(blockFirstEnd: true)
         let state = CutoutSessionStateHandle()
@@ -741,9 +716,7 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testDistinctRecoveryMarkerCannotReplaceInFlightIdentityOrItsDurableMarker() async throws {
-        let suiteName = "LiveActivityRideLifecycleCoordinatorTests.fenced-recovery.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let markerStore = RideSessionMarkerStore(defaults: defaults)
         let manager = RecordingLiveActivityRideLifecycleManager(blockFirstStart: true)
         let state = CutoutSessionStateHandle()
@@ -780,9 +753,7 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testStartAcknowledgementPreservesDisconnectWhenBackgroundProjectionReplacesPendingStaleWork() async {
-        let manager = RecordingLiveActivityRideLifecycleManager(blockFirstStart: true)
-        let state = CutoutSessionStateHandle()
-        let coordinator = LiveActivityRideLifecycleCoordinator(manager: manager, sessionState: state)
+        let (manager, state, coordinator) = makeCoordinator(blockFirstStart: true)
         let snapshot = liveSnapshot(label: "Connected ride", speedMph: 19.8)
         let firstRequest = Task {
             await coordinator.reconcile(requestID: 1, snapshot: snapshot, shouldBeActive: true)
@@ -961,9 +932,13 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
         await coordinator.reconcile(
             requestID: 2, monotonicTimeMs: 2_000, presentationAtMs: 2_000,
             snapshot: latest, shouldBeActive: true)
-        let capture = CaptureFlushSpy()
+        let capture = TestCounter()
         await coordinator.appDidEnterBackground(
-            requestID: 3, atMs: 2_000, snapshot: latest, captureFlush: { await capture.flush() })
+            requestID: 3, atMs: 2_000, snapshot: latest,
+            captureFlush: {
+                _ = await capture.next()
+                return true
+            })
         nativeTime.withLock { $0 = 12_000 }
         wallTime.withLock { $0 = Date(timeIntervalSince1970: 2_002) }
         await manager.resumeFirstStart()
@@ -982,9 +957,13 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
         let snapshot = liveSnapshot(label: "Parked wheel", speedMph: 0)
         await coordinator.reconcile(requestID: 1, snapshot: snapshot, shouldBeActive: true)
         await coordinator.reconcile(requestID: 3, snapshot: snapshot, shouldBeActive: true)
-        let capture = CaptureFlushSpy()
+        let capture = TestCounter()
         await coordinator.appDidEnterBackground(
-            requestID: 2, atMs: 100, snapshot: snapshot, captureFlush: { await capture.flush() })
+            requestID: 2, atMs: 100, snapshot: snapshot,
+            captureFlush: {
+                _ = await capture.next()
+                return true
+            })
         let count = await capture.count()
         XCTAssertEqual(count, 1)
         XCTAssertEqual(state.rideSessionSnapshot().appPresence, .background)
@@ -1010,11 +989,19 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
         let snapshot = liveSnapshot(label: "Parked wheel", speedMph: 0)
         await coordinator.reconcile(requestID: 1, snapshot: snapshot, shouldBeActive: true)
         await coordinator.appDidBecomeActive(requestID: 3, snapshot: snapshot)
-        let capture = CaptureFlushSpy()
+        let capture = TestCounter()
         await coordinator.appDidEnterBackground(
-            requestID: 2, atMs: 100, snapshot: snapshot, captureFlush: { await capture.flush() })
+            requestID: 2, atMs: 100, snapshot: snapshot,
+            captureFlush: {
+                _ = await capture.next()
+                return true
+            })
         await coordinator.appDidEnterBackground(
-            requestID: 2, atMs: 100, snapshot: snapshot, captureFlush: { await capture.flush() })
+            requestID: 2, atMs: 100, snapshot: snapshot,
+            captureFlush: {
+                _ = await capture.next()
+                return true
+            })
         let count = await capture.count()
         XCTAssertEqual(count, 1)
         XCTAssertEqual(state.rideSessionSnapshot().appPresence, .foreground)
@@ -1059,9 +1046,13 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
         let manager = RecordingLiveActivityRideLifecycleManager()
         let coordinator = LiveActivityRideLifecycleCoordinator(manager: manager, sessionState: state)
         let snapshot = liveSnapshot(label: "Parked wheel", speedMph: 0)
-        let capture = CaptureFlushSpy()
+        let capture = TestCounter()
         await coordinator.appDidEnterBackground(
-            requestID: 2, atMs: 100, snapshot: snapshot, captureFlush: { await capture.flush() })
+            requestID: 2, atMs: 100, snapshot: snapshot,
+            captureFlush: {
+                _ = await capture.next()
+                return true
+            })
         await coordinator.reconcile(requestID: 1, snapshot: snapshot, shouldBeActive: true)
         let count = await capture.count()
         let events = await manager.recordedEvents()
@@ -1072,9 +1063,7 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testBackgroundBeforeRecoveryStillFlushesAndRestoresOriginalIdentity() async throws {
-        let suiteName = "LiveActivityRideLifecycleCoordinatorTests.bg-recovery.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let markerStore = RideSessionMarkerStore(defaults: defaults)
         let source = CutoutSessionStateHandle()
         let original = try source.reduceRideSession(input: .start(platformIdentifier: "wheel"))
@@ -1084,9 +1073,13 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
         let coordinator = LiveActivityRideLifecycleCoordinator(
             manager: manager, sessionState: state, markerStore: markerStore)
         let snapshot = liveSnapshot(label: "Parked wheel", speedMph: 0)
-        let capture = CaptureFlushSpy()
+        let capture = TestCounter()
         await coordinator.appDidEnterBackground(
-            requestID: 2, atMs: 100, snapshot: snapshot, captureFlush: { await capture.flush() })
+            requestID: 2, atMs: 100, snapshot: snapshot,
+            captureFlush: {
+                _ = await capture.next()
+                return true
+            })
         let result = await coordinator.recoverPersistedRide(
             requestID: 1, restoredPlatformIdentifier: "wheel", snapshot: snapshot)
         let count = await capture.count()
@@ -1123,9 +1116,7 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testExplicitStopBeforeRecoveryClearsMarkerAndFencesLateRecovery() async throws {
-        let suiteName = "LiveActivityRideLifecycleCoordinatorTests.stop-recovery.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let markerStore = RideSessionMarkerStore(defaults: defaults)
         let original = CutoutSessionStateHandle()
         _ = try original.reduceRideSession(input: .start(platformIdentifier: "wheel"))
@@ -1205,9 +1196,7 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testQueuedTerminalCleanupPrecedesNewRidePresentationAndRejectsLateStartAcknowledgement() async {
-        let manager = RecordingLiveActivityRideLifecycleManager(blockFirstStart: true)
-        let sessionState = CutoutSessionStateHandle()
-        let coordinator = LiveActivityRideLifecycleCoordinator(manager: manager, sessionState: sessionState)
+        let (manager, sessionState, coordinator) = makeCoordinator(blockFirstStart: true)
         let first = liveSnapshot(label: "Connected ride", speedMph: 19.8)
         let latest = liveSnapshot(label: "Connected ride", speedMph: 21.6)
 
@@ -1354,17 +1343,6 @@ private actor RecordingLiveActivityRideLifecycleManager: LiveActivityRideLifecyc
         firstEndWaiter?.resume()
         firstEndWaiter = nil
     }
-}
-
-private actor CaptureFlushSpy {
-    private var flushCount = 0
-
-    func flush() -> Bool {
-        flushCount += 1
-        return true
-    }
-
-    func count() -> Int { flushCount }
 }
 
 private func liveSnapshot(label: String, speedMph: Double) -> LiveActivityRideSnapshot {

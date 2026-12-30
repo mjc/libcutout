@@ -626,7 +626,7 @@ final class CaptureSubmissionModelTests: XCTestCase {
         let lateSent = status(.sent)
         let credential = ChargingCommunityCredential(identityID: UUID().uuidString, token: "test-token")
         let entered = expectation(description: "Send is in flight")
-        let gate = CaptureOperationGate(entered: entered)
+        let gate = TestAsyncGate(entered: entered)
         var sends = 0
         let source = MobileCaptureSubmissionSourceDto.liveCapture(id: UUID().uuidString)
         let model = CaptureSubmissionModel(
@@ -706,8 +706,8 @@ final class CaptureSubmissionModelTests: XCTestCase {
         let credential = ChargingCommunityCredential(identityID: UUID().uuidString, token: "test-token")
         let uploading = expectation(description: "Partial upload")
         let verifying = expectation(description: "Body uploaded; receipt pending")
-        let uploadGate = CaptureOperationGate(entered: uploading)
-        let receiptGate = CaptureOperationGate(entered: verifying)
+        let uploadGate = TestAsyncGate(entered: uploading)
+        let receiptGate = TestAsyncGate(entered: verifying)
         let sent = status(.sent)
         let model = CaptureSubmissionModel(
             source: .liveCapture(id: UUID().uuidString), loadStatus: { _ in prepared },
@@ -745,7 +745,7 @@ final class CaptureSubmissionModelTests: XCTestCase {
         let cancelled = status(.cancelled)
         let credential = ChargingCommunityCredential(identityID: UUID().uuidString, token: "test-token")
         let entered = expectation(description: "Retry uploading")
-        let gate = CaptureOperationGate(entered: entered)
+        let gate = TestAsyncGate(entered: entered)
         var callbacks: [CaptureSubmissionModel.Progress] = []
         let model = CaptureSubmissionModel(
             source: .liveCapture(id: UUID().uuidString), loadStatus: { _ in prepared },
@@ -809,7 +809,7 @@ final class CaptureSubmissionModelTests: XCTestCase {
     func testInvalidatedExportRequestsCleanupAfterItsStaleFileCompletes() async {
         let entered = expectation(description: "Export started")
         let cleanupCompleted = expectation(description: "Receipt-aware cleanup completed")
-        let gate = CaptureOperationGate(entered: entered)
+        let gate = TestAsyncGate(entered: entered)
         let destination = URL(fileURLWithPath: "/tmp/stale-share-capture.jsonl")
         let export = CaptureExportModel(
             sourceExport: { _ in
@@ -829,24 +829,5 @@ final class CaptureSubmissionModelTests: XCTestCase {
 
         XCTAssertNil(export.fileURL, "The completed stale export must not become shareable")
         await fulfillment(of: [cleanupCompleted], timeout: 2)
-    }
-}
-
-private actor CaptureOperationGate {
-    let entered: XCTestExpectation
-    private var continuation: CheckedContinuation<Void, Never>?
-
-    init(entered: XCTestExpectation) { self.entered = entered }
-
-    func suspend() async {
-        await withCheckedContinuation {
-            continuation = $0
-            entered.fulfill()
-        }
-    }
-
-    func release() {
-        continuation?.resume()
-        continuation = nil
     }
 }

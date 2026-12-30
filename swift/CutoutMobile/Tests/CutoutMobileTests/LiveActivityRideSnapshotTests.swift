@@ -4,6 +4,31 @@ import XCTest
 @testable import CutoutMobile
 
 final class LiveActivityRideSnapshotTests: XCTestCase {
+    private func aeroSnapshot(
+        speed: Int32 = 12_000,
+        operatingState: RideOperatingState = .riding,
+        pwm: Int16? = nil,
+        battery: UInt8? = nil,
+        now: UInt64 = 1_100,
+        staleAfter: MonotonicMilliseconds = RideTelemetryFreshnessPolicy.staleAfter
+    ) -> LiveActivityRideSnapshot {
+        LiveActivityRideSnapshot(
+            identity: .model(.aero),
+            rideState: liveRideState(
+                speed: speed,
+                telemetry: TelemetrySnapshot(
+                    at: MonotonicMilliseconds(1_000),
+                    speed: Speed(value: speed),
+                    operatingState: operatingState,
+                    pwm: pwm.map { DutyCycle(permille: $0) },
+                    batteryLevelReported: battery.map { BatteryLevel(value: $0) }
+                )
+            ),
+            now: MonotonicMilliseconds(now),
+            staleAfter: staleAfter
+        )
+    }
+
     func testStationaryStatusStaysDistinctFromParkedInLiveActivityAndAccessibility() {
         for (state, expected) in [
             (RideOperatingState.standing, "Stationary"), (.parked, "Parked"),
@@ -307,18 +332,7 @@ final class LiveActivityRideSnapshotTests: XCTestCase {
                 ),
                 now: MonotonicMilliseconds(3_000)
             ),
-            LiveActivityRideSnapshot(
-                identity: .model(.aero),
-                rideState: liveRideState(
-                    speed: 2_000,
-                    telemetry: TelemetrySnapshot(
-                        at: MonotonicMilliseconds(1_000),
-                        speed: Speed(value: 2_000)
-                    )
-                ),
-                now: MonotonicMilliseconds(3_000),
-                staleAfter: MonotonicMilliseconds(1_000)
-            ),
+            aeroSnapshot(speed: 2_000, now: 3_000, staleAfter: MonotonicMilliseconds(1_000)),
         ]
 
         for snapshot in snapshots {
@@ -402,19 +416,7 @@ final class LiveActivityRideSnapshotTests: XCTestCase {
     }
 
     func testLowHeadroomUsesTypedReduceAccelerationSeverity() {
-        let snapshot = LiveActivityRideSnapshot(
-            identity: .model(.aero),
-            rideState: liveRideState(
-                speed: 12_000,
-                telemetry: TelemetrySnapshot(
-                    at: MonotonicMilliseconds(1_000),
-                    speed: Speed(value: 12_000),
-                    operatingState: .riding,
-                    pwm: DutyCycle(permille: 800)
-                )
-            ),
-            now: MonotonicMilliseconds(1_100)
-        )
+        let snapshot = aeroSnapshot(pwm: 800)
 
         XCTAssertEqual(snapshot.headroomSeverity, .reduceAcceleration)
         XCTAssertFalse(snapshot.showsSecondarySafetyMetrics)
@@ -426,20 +428,7 @@ final class LiveActivityRideSnapshotTests: XCTestCase {
     }
 
     func testNominalCompactPresentationKeepsBatteryAndOmitsRedundantHeadroom() {
-        let snapshot = LiveActivityRideSnapshot(
-            identity: .model(.aero),
-            rideState: liveRideState(
-                speed: 12_000,
-                telemetry: TelemetrySnapshot(
-                    at: MonotonicMilliseconds(1_000),
-                    speed: Speed(value: 12_000),
-                    operatingState: .riding,
-                    pwm: DutyCycle(permille: 540),
-                    batteryLevelReported: BatteryLevel(value: 68)
-                )
-            ),
-            now: MonotonicMilliseconds(1_100)
-        )
+        let snapshot = aeroSnapshot(pwm: 540, battery: 68)
 
         XCTAssertEqual(snapshot.compactTrailingValue, snapshot.battery)
         XCTAssertTrue(snapshot.showsSecondarySafetyMetrics)
@@ -578,15 +567,7 @@ final class LiveActivityRideSnapshotTests: XCTestCase {
             now: MonotonicMilliseconds(3_000),
             staleAfter: MonotonicMilliseconds(1_000)
         )
-        let stale = LiveActivityRideSnapshot(
-            identity: .model(.aero),
-            rideState: liveRideState(
-                speed: 2_000,
-                telemetry: TelemetrySnapshot(at: MonotonicMilliseconds(1_000), speed: Speed(value: 2_000))
-            ),
-            now: MonotonicMilliseconds(3_000),
-            staleAfter: MonotonicMilliseconds(1_000)
-        )
+        let stale = aeroSnapshot(speed: 2_000, now: 3_000, staleAfter: MonotonicMilliseconds(1_000))
 
         XCTAssertEqual(disconnected.connectionState, .disconnected)
         XCTAssertEqual(waiting.connectionState, .waitingForFirstTelemetry)
@@ -595,17 +576,7 @@ final class LiveActivityRideSnapshotTests: XCTestCase {
     }
 
     func testSystemStaleStateOverridesAConnectedSnapshotPresentation() {
-        let snapshot = LiveActivityRideSnapshot(
-            identity: .model(.aero),
-            rideState: liveRideState(
-                speed: 2_000,
-                telemetry: TelemetrySnapshot(
-                    at: MonotonicMilliseconds(1_000),
-                    speed: Speed(value: 2_000)
-                )
-            ),
-            now: MonotonicMilliseconds(1_100)
-        )
+        let snapshot = aeroSnapshot(speed: 2_000)
 
         let presented = snapshot.presented(isStale: true)
 
@@ -617,43 +588,9 @@ final class LiveActivityRideSnapshotTests: XCTestCase {
     }
 
     func testMinimalAccessibilitySummaryNamesNormalAlertStaleAndUnavailableStates() {
-        let normal = LiveActivityRideSnapshot(
-            identity: .model(.aero),
-            rideState: liveRideState(
-                speed: 2_000,
-                telemetry: TelemetrySnapshot(
-                    at: MonotonicMilliseconds(1_000),
-                    speed: Speed(value: 2_000),
-                    operatingState: .riding
-                )
-            ),
-            now: MonotonicMilliseconds(1_100)
-        )
-        let alert = LiveActivityRideSnapshot(
-            identity: .model(.aero),
-            rideState: liveRideState(
-                speed: 12_000,
-                telemetry: TelemetrySnapshot(
-                    at: MonotonicMilliseconds(1_000),
-                    speed: Speed(value: 12_000),
-                    operatingState: .riding,
-                    pwm: DutyCycle(permille: 800)
-                )
-            ),
-            now: MonotonicMilliseconds(1_100)
-        )
-        let stale = LiveActivityRideSnapshot(
-            identity: .model(.aero),
-            rideState: liveRideState(
-                speed: 2_000,
-                telemetry: TelemetrySnapshot(
-                    at: MonotonicMilliseconds(1_000),
-                    speed: Speed(value: 2_000)
-                )
-            ),
-            now: MonotonicMilliseconds(3_000),
-            staleAfter: MonotonicMilliseconds(1_000)
-        )
+        let normal = aeroSnapshot(speed: 2_000)
+        let alert = aeroSnapshot(pwm: 800)
+        let stale = aeroSnapshot(speed: 2_000, now: 3_000, staleAfter: MonotonicMilliseconds(1_000))
         let unavailable = LiveActivityRideSnapshot(
             identity: .unavailable,
             rideState: EucRideScreenState(
@@ -727,20 +664,8 @@ final class LiveActivityRideSnapshotTests: XCTestCase {
     }
 
     func testParkedSnapshotKeepsPwmHeadroomAvailable() {
-        let snapshot = LiveActivityRideSnapshot(
-            identity: .model(.aero),
-            rideState: liveRideState(
-                speed: 0,
-                telemetry: TelemetrySnapshot(
-                    at: MonotonicMilliseconds(1_000),
-                    speed: Speed(value: 0),
-                    operatingState: .parked,
-                    pwm: DutyCycle(permille: 120)
-                )
-            ),
-            now: MonotonicMilliseconds(1_100),
-            staleAfter: MonotonicMilliseconds(2_000)
-        )
+        let snapshot = aeroSnapshot(
+            speed: 0, operatingState: .parked, pwm: 120, staleAfter: MonotonicMilliseconds(2_000))
 
         XCTAssertEqual(snapshot.connectionState, .connected)
         XCTAssertEqual(snapshot.pwm.state, .available)

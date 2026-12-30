@@ -114,7 +114,8 @@ final class CaptureFeatureModelTests: XCTestCase {
     }
 
     func testCaptureExportRetryClearsFailureAndOwnsTheBusyState() async {
-        let gate = CaptureExportGate()
+        let started = expectation(description: "retry export is held")
+        let gate = TestAsyncGate(entered: started)
         var requests = 0
         let destination = URL(fileURLWithPath: "/tmp/retry-export.jsonl")
         let model = CaptureExportModel(sourceExport: { _ in
@@ -130,7 +131,7 @@ final class CaptureFeatureModelTests: XCTestCase {
         XCTAssertFalse(model.isExporting)
 
         let retry = Task { await model.export(source: source) }
-        await fulfillment(of: [gate.started], timeout: 2)
+        await fulfillment(of: [started], timeout: 2)
         XCTAssertTrue(model.isExporting)
         XCTAssertNil(model.error)
 
@@ -1016,23 +1017,6 @@ final class CaptureFeatureModelTests: XCTestCase {
         XCTAssertEqual(capture.activeGeneration, second)
         XCTAssertTrue(capture.activeLabels.isEmpty)
         XCTAssertNil(capture.annotationError)
-    }
-}
-
-private actor CaptureExportGate {
-    nonisolated let started = XCTestExpectation(description: "retry export is held")
-    private var continuation: CheckedContinuation<Void, Never>?
-
-    func suspend() async {
-        await withCheckedContinuation { continuation in
-            self.continuation = continuation
-            started.fulfill()
-        }
-    }
-
-    func release() {
-        continuation?.resume()
-        continuation = nil
     }
 }
 

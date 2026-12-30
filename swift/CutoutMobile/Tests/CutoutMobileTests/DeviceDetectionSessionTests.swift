@@ -10,9 +10,7 @@ final class DeviceDetectionSessionTests: XCTestCase {
         0x00, 0x09, 0x00, 0x18, 0x5a, 0x5a, 0x5a, 0x5a,
     ])
     private func syntheticVeteranFrameWithModelId43() -> Data {
-        var bytes = Array(repeating: UInt8(0), count: 42)
-        bytes.replaceSubrange(0..<4, with: [0xdc, 0x5a, 0x5c, 38])
-        bytes.replaceSubrange(28..<30, with: [0xa7, 0xf8])
+        let bytes = testAeroIdentityFrame
         return Data(bytes)
     }
 

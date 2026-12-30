@@ -4,6 +4,15 @@ import XCTest
 @testable import CutoutMobile
 
 final class BmsSnapshotContractTests: XCTestCase {
+    private static let splitPackTopology = BmsTopology(
+        layoutLabel: "20S4P split pack",
+        seriesGroupCount: 20,
+        parallelCount: 4,
+        packCount: 2,
+        bmsCount: 2,
+        confidence: .verified
+    )
+
     func testBatteryCurrentPreservesUnsignedMagnitudeAndExplicitDirection() {
         let cases: [(BatteryCurrent, UInt32, String)] = [
             (.currentIn(milliamps: 12_400), 12_400, "12.4 A in"),
@@ -286,14 +295,7 @@ final class BmsSnapshotContractTests: XCTestCase {
 
     func testSnapshotPreservesSplitPackIdentityAndGroupMetadata() {
         let snapshot = BmsSnapshot(
-            topology: BmsTopology(
-                layoutLabel: "20S4P split pack",
-                seriesGroupCount: 20,
-                parallelCount: 4,
-                packCount: 2,
-                bmsCount: 2,
-                confidence: .verified
-            ),
+            topology: Self.splitPackTopology,
             pageSelector: 3,
             pageKind: "temperature",
             pageVerification: .hardwareVerified,
@@ -467,14 +469,7 @@ final class BmsSnapshotContractTests: XCTestCase {
 
     func testSnapshotExposesReadbackRowsForLivePackData() {
         let snapshot = BmsSnapshot(
-            topology: BmsTopology(
-                layoutLabel: "20S4P split pack",
-                seriesGroupCount: 20,
-                parallelCount: 4,
-                packCount: 2,
-                bmsCount: 2,
-                confidence: .verified
-            ),
+            topology: Self.splitPackTopology,
             pageSelector: 3,
             pageKind: "temperature",
             pageVerification: .hardwareVerified,
@@ -564,14 +559,7 @@ final class BmsSnapshotContractTests: XCTestCase {
 
     func testSnapshotExposesOverviewHelpersForLivePackData() {
         let snapshot = BmsSnapshot(
-            topology: BmsTopology(
-                layoutLabel: "20S4P split pack",
-                seriesGroupCount: 20,
-                parallelCount: 4,
-                packCount: 2,
-                bmsCount: 2,
-                confidence: .verified
-            ),
+            topology: Self.splitPackTopology,
             cellDelta: VoltageDelta(value: 18),
             lowestGroupIndex: 17,
             groups: [

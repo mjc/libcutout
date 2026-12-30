@@ -8,7 +8,7 @@ final class MusicProviderTransportExecutorTests: XCTestCase {
     func testOverlappingAppleCommandsAdmitOnlyOneRustTransport() async {
         let lifecycle = MobileMusicProviderLifecycle()
         let provider = try! XCTUnwrap(lifecycle.beginProviderSession())
-        let gate = TransportOperationGate()
+        let gate = TestAsyncGate<Bool>()
         let transport = MusicProviderTransportExecutor(
             lifecycle: lifecycle,
             effects: MusicProviderEffectExecutor(),
@@ -40,7 +40,7 @@ final class MusicProviderTransportExecutorTests: XCTestCase {
     func testProviderChangeRejectsLateAppleCommandCompletion() async {
         let lifecycle = MobileMusicProviderLifecycle()
         let apple = try! XCTUnwrap(lifecycle.beginProviderSession())
-        let gate = TransportOperationGate()
+        let gate = TestAsyncGate<Bool>()
         let transport = MusicProviderTransportExecutor(
             lifecycle: lifecycle,
             effects: MusicProviderEffectExecutor(),
@@ -68,7 +68,7 @@ final class MusicProviderTransportExecutorTests: XCTestCase {
     func testAppleBackgroundSuspensionCompletesPendingCommand() async {
         let lifecycle = MobileMusicProviderLifecycle()
         let provider = try! XCTUnwrap(lifecycle.beginProviderSession())
-        let gate = TransportOperationGate()
+        let gate = TestAsyncGate<Bool>()
         let transport = MusicProviderTransportExecutor(
             lifecycle: lifecycle,
             effects: MusicProviderEffectExecutor(),
@@ -115,54 +115,5 @@ final class MusicProviderTransportExecutorTests: XCTestCase {
         let outcome = await command.value
         XCTAssertEqual(outcome, .unavailable)
         XCTAssertFalse(dispatched)
-    }
-}
-
-private actor TransportOperationGate {
-    private var continuation: CheckedContinuation<Bool, Never>?
-    private var bufferedValue: Bool?
-
-    func wait() async -> Bool {
-        if let bufferedValue {
-            self.bufferedValue = nil
-            return bufferedValue
-        }
-        return await withCheckedContinuation { continuation = $0 }
-    }
-
-    func resume(returning value: Bool) {
-        if let continuation {
-            self.continuation = nil
-            continuation.resume(returning: value)
-        } else {
-            bufferedValue = value
-        }
-    }
-
-    func waitUntilOperationStarted(timeout: Duration = .seconds(1)) async -> Bool {
-        await withTaskGroup(of: Bool.self) { group in
-            group.addTask {
-                while !Task.isCancelled {
-                    if await self.isOperationStarted() { return true }
-                    await Task.yield()
-                }
-                return false
-            }
-            group.addTask {
-                do {
-                    try await Task.sleep(for: timeout)
-                    return false
-                } catch {
-                    return true
-                }
-            }
-            let result = await group.next() ?? false
-            group.cancelAll()
-            return result
-        }
-    }
-
-    func isOperationStarted() -> Bool {
-        continuation != nil
     }
 }

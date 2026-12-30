@@ -65,10 +65,10 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testSupersededViewportCannotReplaceNewResults() async {
-        let gate = ChargingPageGate()
+        let gate = TestValueGate<MobileChargingPageDto>()
         let model = ChargingMapModel(
             queryPage: { bounds, _, _, _ in
-                if bounds.minimumLatitudeDegrees == 1 { return await gate.wait() }
+                if bounds.minimumLatitudeDegrees == 1 { return await gate.next() }
                 return Self.page([Self.spot("new")], cursor: nil)
             },
             readSpot: { _ in nil },
@@ -80,20 +80,20 @@ final class ChargingMapModelTests: XCTestCase {
 
         model.setViewport(bounds(latitude: 2))
         await model.load()
-        await gate.release(Self.page([Self.spot("old")], cursor: nil))
+        await gate.resumeOldest(with: Self.page([Self.spot("old")], cursor: nil))
         await oldLoad.value
 
         XCTAssertEqual(model.spots.map(\.id), ["new"])
     }
 
     func testVoteGateAndIdentityPreserveAuthoritativeCounts() async {
-        let gate = ChargingVoteGate()
+        let gate = TestAsyncGate()
         let original = Self.spot("one")
         let refreshed = Self.spot("one", revision: 2, pendingVote: true, votesUp: 7)
         let model = ChargingMapModel(
             queryPage: { _, _, _, _ in Self.page([original], cursor: nil) },
             readSpot: { _ in refreshed },
-            writeVote: { _, _, _ in await gate.waitForWrite() }
+            writeVote: { _, _, _ in await gate.suspend() }
         )
         model.setViewport(bounds())
         await model.load()
@@ -114,8 +114,8 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testNewerSpotRevisionWinsOverDelayedVoteReadback() async {
-        let voteWrite = ChargingVoteGate()
-        let oldReadbackGate = ChargingSpotReadGate()
+        let voteWrite = TestAsyncGate()
+        let oldReadbackGate = TestValueGate<MobileChargingSpotDto?>()
         let original = Self.spot("one", revision: 1, votesUp: 4)
         let oldVoteReadback = Self.spot("one", revision: 2, votesUp: 5)
         let newerSpot = Self.spot("one", revision: 3, votesUp: 6)
@@ -123,8 +123,8 @@ final class ChargingMapModelTests: XCTestCase {
             queryPage: { bounds, _, _, _ in
                 Self.page([bounds.minimumLatitudeDegrees == 0 ? original : newerSpot], cursor: nil)
             },
-            readSpot: { _ in await oldReadbackGate.wait() },
-            writeVote: { _, _, _ in await voteWrite.waitForWrite() }
+            readSpot: { _ in await oldReadbackGate.next() },
+            writeVote: { _, _, _ in await voteWrite.suspend() }
         )
         model.setViewport(bounds())
         await model.load()
@@ -138,7 +138,7 @@ final class ChargingMapModelTests: XCTestCase {
         model.setViewport(bounds(latitude: 1))
         await model.load()
         XCTAssertEqual(model.selectedSpot?.localRevision, 3)
-        await oldReadbackGate.release(oldVoteReadback)
+        await oldReadbackGate.resumeOldest(with: oldVoteReadback)
         await vote.value
 
         XCTAssertEqual(model.spots.first?.localRevision, 3)
@@ -256,14 +256,14 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testQueryStartedBeforeVoteCannotOverwriteVoteReadback() async {
-        let pageGate = ChargingPageGate()
-        let voteGate = ChargingVoteGate()
+        let pageGate = TestValueGate<MobileChargingPageDto>()
+        let voteGate = TestAsyncGate()
         let oldPageSpot = Self.spot("one", revision: 1, votesUp: 4)
         let voteReadback = Self.spot("one", revision: 2, pendingVote: true, votesUp: 5)
         let model = ChargingMapModel(
-            queryPage: { _, _, _, _ in await pageGate.wait() },
+            queryPage: { _, _, _, _ in await pageGate.next() },
             readSpot: { _ in voteReadback },
-            writeVote: { _, _, _ in await voteGate.waitForWrite() }
+            writeVote: { _, _, _ in await voteGate.suspend() }
         )
         model.setViewport(bounds())
         let query = Task { await model.load() }
@@ -273,7 +273,7 @@ final class ChargingMapModelTests: XCTestCase {
         await voteGate.waitUntilStarted()
         await voteGate.release()
         await vote.value
-        await pageGate.release(Self.page([oldPageSpot], cursor: nil))
+        await pageGate.resumeOldest(with: Self.page([oldPageSpot], cursor: nil))
         await query.value
 
         XCTAssertEqual(model.spots.first?.votesUp, 5)
@@ -281,9 +281,9 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testCancelledViewLoadClearsLoadingWithoutStorageError() async {
-        let gate = ChargingPageGate()
+        let gate = TestValueGate<MobileChargingPageDto>()
         let model = ChargingMapModel(
-            queryPage: { _, _, _, _ in await gate.wait() },
+            queryPage: { _, _, _, _ in await gate.next() },
             readSpot: { _ in nil },
             writeVote: { _, _, _ in }
         )
@@ -291,7 +291,7 @@ final class ChargingMapModelTests: XCTestCase {
         let load = Task { await model.load() }
         await gate.waitUntilStarted()
         load.cancel()
-        await gate.release(Self.page([Self.spot("cancelled")], cursor: nil))
+        await gate.resumeOldest(with: Self.page([Self.spot("cancelled")], cursor: nil))
         await load.value
         XCTAssertFalse(model.isLoading)
         XCTAssertNil(model.error)
@@ -299,10 +299,10 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testCancelledViewLoadDropsLateStorageFailure() async {
-        let gate = ChargingPageGate()
+        let gate = TestValueGate<MobileChargingPageDto>()
         let model = ChargingMapModel(
             queryPage: { _, _, _, _ in
-                _ = await gate.wait()
+                _ = await gate.next()
                 throw MobileChargingError.StorageFailure
             },
             readSpot: { _ in nil },
@@ -312,7 +312,7 @@ final class ChargingMapModelTests: XCTestCase {
         let load = Task { await model.load() }
         await gate.waitUntilStarted()
         load.cancel()
-        await gate.release(Self.page([], cursor: nil))
+        await gate.resumeOldest(with: Self.page([], cursor: nil))
         await load.value
         XCTAssertFalse(model.isLoading)
         XCTAssertNil(model.error)
@@ -332,16 +332,16 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testNearbyFallbackWaitsForRealLocationAndReturnsNearestTargetOnce() async {
-        let gate = ChargingNearbyGate()
-        let calls = ChargingNearbyCallCounter()
+        let gate = TestValueGate<[MobileChargingSpotDto]>()
+        let calls = TestCallLog<NearbyCall>()
         let filter = MobileChargingFilterDto(cost: .paid, connector: nil, voltageVolts: nil, venue: nil)
         let model = ChargingMapModel(
             filter: filter,
             queryPage: { _, _, _, _ in Self.page([], cursor: nil) },
             readSpot: { _ in nil },
             nearbySpots: { metro, origin, filter, limit in
-                _ = await calls.record(metro: metro, origin: origin, filter: filter, limit: limit)
-                return await gate.wait()
+                _ = await calls.record(.init(metro: metro, origin: origin, filter: filter, limit: limit))
+                return await gate.next()
             },
             writeVote: { _, _, _ in }
         )
@@ -378,7 +378,7 @@ final class ChargingMapModelTests: XCTestCase {
         XCTAssertEqual(model.userLocation, origin)
 
         let target = MobileMapCoordinateDto(latitudeDegrees: 39.75, longitudeDegrees: -104.98)
-        await gate.release([Self.spot("nearby", coordinate: target)])
+        await gate.resumeOldest(with: [Self.spot("nearby", coordinate: target)])
         await waitForTarget(on: model)
         XCTAssertEqual(model.discoveryTarget, target)
         model.setUserLocation(origin)
@@ -390,13 +390,13 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testNearbyBoundsPreserveAntimeridianCrossing() async {
-        let calls = ChargingNearbyCallCounter()
+        let calls = TestCallLog<NearbyCall>()
         let origin = MobileMapCoordinateDto(latitudeDegrees: 0, longitudeDegrees: 179.9)
         let model = ChargingMapModel(
             queryPage: { _, _, _, _ in Self.page([], cursor: nil) },
             readSpot: { _ in nil },
             nearbySpots: { metro, coordinate, filter, limit in
-                _ = await calls.record(metro: metro, origin: coordinate, filter: filter, limit: limit)
+                _ = await calls.record(.init(metro: metro, origin: coordinate, filter: filter, limit: limit))
                 return []
             },
             writeVote: { _, _, _ in }
@@ -414,12 +414,12 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testNearbyFallbackDoesNotRunWhenInitialViewportHasPins() async {
-        let calls = ChargingNearbyCallCounter()
+        let calls = TestCallLog<NearbyCall>()
         let model = ChargingMapModel(
             queryPage: { _, _, _, _ in Self.page([Self.spot("local")], cursor: nil) },
             readSpot: { _ in nil },
             nearbySpots: { metro, origin, filter, limit in
-                _ = await calls.record(metro: metro, origin: origin, filter: filter, limit: limit)
+                _ = await calls.record(.init(metro: metro, origin: origin, filter: filter, limit: limit))
                 return []
             },
             writeVote: { _, _, _ in }
@@ -434,12 +434,12 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testEmptyNearbyResultSettlesWithoutRetrying() async {
-        let calls = ChargingNearbyCallCounter()
+        let calls = TestCallLog<NearbyCall>()
         let model = ChargingMapModel(
             queryPage: { _, _, _, _ in Self.page([], cursor: nil) },
             readSpot: { _ in nil },
             nearbySpots: { metro, origin, filter, limit in
-                _ = await calls.record(metro: metro, origin: origin, filter: filter, limit: limit)
+                _ = await calls.record(.init(metro: metro, origin: origin, filter: filter, limit: limit))
                 return []
             },
             writeVote: { _, _, _ in }
@@ -458,25 +458,26 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testDownloadedCommunityPinsRearmEmptyInitialDiscovery() async {
-        let calls = ChargingNearbyCallCounter()
-        let blockedLoads = ChargingBlockedOperationsReadSignal()
-        let pages = ChargingTestPageSequence([
+        let calls = TestCallLog<NearbyCall>()
+        let blockedLoads = TestCounter()
+        let pages = TestSequence<MobileChargingPageDto>([
             Self.page([], cursor: nil),
             Self.page([], cursor: nil),
-        ])
+        ]) { Self.page([], cursor: nil) }
         let origin = MobileMapCoordinateDto(latitudeDegrees: 39.74, longitudeDegrees: -104.99)
         let distant = MobileMapCoordinateDto(latitudeDegrees: 39.80, longitudeDegrees: -105.04)
         let model = ChargingMapModel(
             queryPage: { _, _, _, _ in await pages.next() },
             readSpot: { _ in nil },
             nearbySpots: { metro, coordinate, filter, limit in
-                let call = await calls.record(
-                    metro: metro, origin: coordinate, filter: filter, limit: limit
-                )
+                let call = await calls.record(.init(metro: metro, origin: coordinate, filter: filter, limit: limit))
                 return call == 1 ? [] : [Self.spot("remote", revision: 2, coordinate: distant)]
             },
             writeVote: { _, _, _ in },
-            queryBlockedOperations: { await blockedLoads.read() },
+            queryBlockedOperations: {
+                await blockedLoads.record()
+                return []
+            },
             communitySync: Self.downloadedCommunitySync()
         )
         model.setUserLocation(origin)
@@ -494,18 +495,21 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testSyncRefreshUpdatesSelectedSpotFromFreshLocalRecord() async {
-        let blockedLoads = ChargingBlockedOperationsReadSignal()
+        let blockedLoads = TestCounter()
         let updated = Self.spot("selected", revision: 2)
-        let pages = ChargingTestPageSequence([
+        let pages = TestSequence<MobileChargingPageDto>([
             Self.page([Self.spot("selected", revision: 1)], cursor: nil),
             Self.page([], cursor: nil),
-        ])
+        ]) { Self.page([], cursor: nil) }
         let model = ChargingMapModel(
             queryPage: { _, _, _, _ in await pages.next() },
             readSpot: { _ in updated },
             nearbySpots: { _, _, _, _ in [] },
             writeVote: { _, _, _ in },
-            queryBlockedOperations: { await blockedLoads.read() },
+            queryBlockedOperations: {
+                await blockedLoads.record()
+                return []
+            },
             communitySync: Self.downloadedCommunitySync()
         )
         model.setViewport(bounds())
@@ -521,18 +525,21 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testSyncRefreshKeepsRemoteTombstoneInSelectedDetailAndRemovesMapPin() async {
-        let pages = ChargingTestPageSequence([
+        let pages = TestSequence<MobileChargingPageDto>([
             Self.page([Self.spot("selected", revision: 1)], cursor: nil),
             Self.page([], cursor: nil),
-        ])
-        let readGate = ChargingSpotReadGate()
-        let blockedLoads = ChargingBlockedOperationsReadSignal()
+        ]) { Self.page([], cursor: nil) }
+        let readGate = TestValueGate<MobileChargingSpotDto?>()
+        let blockedLoads = TestCounter()
         let removed = Self.spot("selected", revision: 2, status: .removed)
         let model = ChargingMapModel(
             queryPage: { _, _, _, _ in await pages.next() },
-            readSpot: { _ in await readGate.wait() },
+            readSpot: { _ in await readGate.next() },
             writeVote: { _, _, _ in },
-            queryBlockedOperations: { await blockedLoads.read() },
+            queryBlockedOperations: {
+                await blockedLoads.record()
+                return []
+            },
             communitySync: Self.downloadedCommunitySync()
         )
         model.setViewport(bounds())
@@ -541,7 +548,7 @@ final class ChargingMapModelTests: XCTestCase {
 
         model.communitySyncRequested()
         await readGate.waitUntilStarted()
-        await readGate.release(removed)
+        await readGate.resumeOldest(with: removed)
         await blockedLoads.waitForCallCount(1)
 
         XCTAssertEqual(model.selectedSpot?.id, "selected")
@@ -550,22 +557,25 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testLateLocationUsesCacheUpdatedDuringInitialWait() async {
-        let calls = ChargingNearbyCallCounter()
-        let blockedLoads = ChargingBlockedOperationsReadSignal()
-        let pages = ChargingTestPageSequence([
+        let calls = TestCallLog<NearbyCall>()
+        let blockedLoads = TestCounter()
+        let pages = TestSequence<MobileChargingPageDto>([
             Self.page([], cursor: nil),
             Self.page([], cursor: nil),
-        ])
+        ]) { Self.page([], cursor: nil) }
         let distant = MobileMapCoordinateDto(latitudeDegrees: 39.80, longitudeDegrees: -105.04)
         let model = ChargingMapModel(
             queryPage: { _, _, _, _ in await pages.next() },
             readSpot: { _ in nil },
             nearbySpots: { metro, origin, filter, limit in
-                _ = await calls.record(metro: metro, origin: origin, filter: filter, limit: limit)
+                _ = await calls.record(.init(metro: metro, origin: origin, filter: filter, limit: limit))
                 return [Self.spot("remote", coordinate: distant)]
             },
             writeVote: { _, _, _ in },
-            queryBlockedOperations: { await blockedLoads.read() },
+            queryBlockedOperations: {
+                await blockedLoads.record()
+                return []
+            },
             communitySync: Self.downloadedCommunitySync()
         )
         model.setViewport(bounds())
@@ -584,21 +594,24 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testUserCancelledEmptyDiscoveryIsNotRearmedByDownload() async {
-        let calls = ChargingNearbyCallCounter()
-        let blockedLoads = ChargingBlockedOperationsReadSignal()
-        let pages = ChargingTestPageSequence([
+        let calls = TestCallLog<NearbyCall>()
+        let blockedLoads = TestCounter()
+        let pages = TestSequence<MobileChargingPageDto>([
             Self.page([], cursor: nil),
             Self.page([], cursor: nil),
-        ])
+        ]) { Self.page([], cursor: nil) }
         let model = ChargingMapModel(
             queryPage: { _, _, _, _ in await pages.next() },
             readSpot: { _ in nil },
             nearbySpots: { metro, origin, filter, limit in
-                _ = await calls.record(metro: metro, origin: origin, filter: filter, limit: limit)
+                _ = await calls.record(.init(metro: metro, origin: origin, filter: filter, limit: limit))
                 return []
             },
             writeVote: { _, _, _ in },
-            queryBlockedOperations: { await blockedLoads.read() },
+            queryBlockedOperations: {
+                await blockedLoads.record()
+                return []
+            },
             communitySync: Self.downloadedCommunitySync()
         )
         model.setUserLocation(MobileMapCoordinateDto(latitudeDegrees: 39.74, longitudeDegrees: -104.99))
@@ -617,10 +630,12 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testForegroundSyncOutlivesCancelledBackgroundRun() async {
-        let gate = ChargingSyncRunGate()
-        let queries = ChargingPageQueryCounter()
+        let gate = TestIndexedResultGate<MobileChargingSyncSummaryDto> { _ in
+            .init(pendingCount: 0, downloaded: 3, uploaded: 0, outcome: .finished(result: .synced))
+        }
+        let queries = TestCounter()
         let sync = ChargingCommunitySync(
-            credentialStore: ChargingModelCredentialStore(
+            credentialStore: StubChargingCredentialStore(
                 initial: .ready(.init(identityID: "identity", token: "token"))
             ),
             registerIdentity: { .init(identityID: "identity", token: "token") },
@@ -648,7 +663,7 @@ final class ChargingMapModelTests: XCTestCase {
 
         await gate.release(
             1,
-            counts: .init(
+            returning: .init(
                 pendingCount: 0, downloaded: 1, uploaded: 0, outcome: .finished(result: .synced)
             )
         )
@@ -660,7 +675,7 @@ final class ChargingMapModelTests: XCTestCase {
         model.communitySyncRequested()
         await gate.release(
             2,
-            counts: .init(
+            returning: .init(
                 pendingCount: 0, downloaded: 2, uploaded: 0, outcome: .finished(result: .synced)
             )
         )
@@ -682,11 +697,11 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testQueuedRetrySurvivesBackgroundingThroughSingleCommunityOwner() async {
-        let refreshGate = ChargingSyncRunGate()
-        let registrations = ChargingPageQueryCounter()
-        let syncCalls = ChargingPageQueryCounter()
+        let refreshGate = TestIndexedResultGate<MobileChargingSyncSummaryDto>()
+        let registrations = TestCounter()
+        let syncCalls = TestCounter()
         let sync = ChargingCommunitySync(
-            credentialStore: ChargingModelCredentialStore(initial: .registrationStarted),
+            credentialStore: StubChargingCredentialStore(initial: .registrationStarted),
             registerIdentity: {
                 await registrations.record()
                 return .init(identityID: "identity", token: "token")
@@ -718,7 +733,7 @@ final class ChargingMapModelTests: XCTestCase {
         }
         await refreshGate.release(
             1,
-            counts: .init(
+            returning: .init(
                 pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
             )
         )
@@ -745,7 +760,7 @@ final class ChargingMapModelTests: XCTestCase {
                 canRebase: false
             )
             let sync = ChargingCommunitySync(
-                credentialStore: ChargingModelCredentialStore(
+                credentialStore: StubChargingCredentialStore(
                     initial: .ready(.init(identityID: "identity", token: "token"))
                 ),
                 registerIdentity: { .init(identityID: "identity", token: "token") },
@@ -802,7 +817,7 @@ final class ChargingMapModelTests: XCTestCase {
             canRebase: true
         )
         let sync = ChargingCommunitySync(
-            credentialStore: ChargingModelCredentialStore(
+            credentialStore: StubChargingCredentialStore(
                 initial: .ready(.init(identityID: "identity", token: "token"))
             ),
             registerIdentity: { .init(identityID: "identity", token: "token") },
@@ -829,11 +844,11 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testManualPanCancellationDropsLateNearbyResult() async {
-        let gate = ChargingNearbyGate()
+        let gate = TestValueGate<[MobileChargingSpotDto]>()
         let model = ChargingMapModel(
             queryPage: { _, _, _, _ in Self.page([], cursor: nil) },
             readSpot: { _ in nil },
-            nearbySpots: { _, _, _, _ in await gate.wait() },
+            nearbySpots: { _, _, _, _ in await gate.next() },
             writeVote: { _, _, _ in }
         )
         model.setViewport(bounds())
@@ -842,7 +857,7 @@ final class ChargingMapModelTests: XCTestCase {
         await gate.waitUntilStarted()
 
         model.cancelAutomaticDiscovery()
-        await gate.release([
+        await gate.resumeOldest(with: [
             Self.spot("late", coordinate: MobileMapCoordinateDto(latitudeDegrees: 40, longitudeDegrees: -106))
         ])
         await Task.yield()
@@ -852,14 +867,14 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testFilterChangeSuppressesAutomaticZoomAndPassesFilterToNearestQuery() async {
-        let calls = ChargingNearbyCallCounter()
+        let calls = TestCallLog<NearbyCall>()
         let original = MobileChargingFilterDto(cost: .paid, connector: nil, voltageVolts: nil, venue: nil)
         let model = ChargingMapModel(
             filter: original,
             queryPage: { _, _, _, _ in Self.page([], cursor: nil) },
             readSpot: { _ in nil },
             nearbySpots: { metro, origin, filter, limit in
-                _ = await calls.record(metro: metro, origin: origin, filter: filter, limit: limit)
+                _ = await calls.record(.init(metro: metro, origin: origin, filter: filter, limit: limit))
                 return []
             },
             writeVote: { _, _, _ in }
@@ -877,7 +892,7 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testRefreshSavedSpotSelectsDirectReadWithoutChangingPageMembership() async {
-        let writes = ChargingWriteCounter()
+        let writes = TestCounter()
         let saved = Self.spot(
             "saved", coordinate: MobileMapCoordinateDto(latitudeDegrees: 4, longitudeDegrees: 5)
         )
@@ -952,16 +967,16 @@ final class ChargingMapModelTests: XCTestCase {
         let coordinate = MobileMapCoordinateDto(latitudeDegrees: 0.5, longitudeDegrees: 0.5)
         let draft = Self.spot("spot", revision: 1, coordinate: coordinate, cost: .free)
         let accepted = Self.spot("spot", revision: 2, coordinate: coordinate, cost: .paid)
-        let pages = ChargingTestPageSequence([
+        let pages = TestSequence<MobileChargingPageDto>([
             Self.page([draft], cursor: nil), Self.page([accepted], cursor: nil),
-        ])
+        ]) { Self.page([], cursor: nil) }
         let blocked = MobileChargingSyncConflictDto(
             operationId: "edit", action: .edit, id: "spot", localRevision: 1,
             input: draft.input, remoteInput: accepted.input, remoteStatus: .published,
             reason: .conflict, canRebase: false
         )
         let sync = ChargingCommunitySync(
-            credentialStore: ChargingModelCredentialStore(
+            credentialStore: StubChargingCredentialStore(
                 initial: .ready(.init(identityID: "identity", token: "token"))
             ),
             registerIdentity: { .init(identityID: "identity", token: "token") },
@@ -1005,8 +1020,8 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testRefreshSavedSpotStopsOnViewportLoadFailure() async {
-        let reads = ChargingReadCounter()
-        let writes = ChargingWriteCounter()
+        let reads = TestCounter()
+        let writes = TestCounter()
         let model = ChargingMapModel(
             queryPage: { _, _, _, _ in throw MobileChargingError.StorageFailure },
             readSpot: { _ in
@@ -1027,7 +1042,7 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testRefreshSavedSpotReadFailureReportsErrorWithoutWriting() async {
-        let writes = ChargingWriteCounter()
+        let writes = TestCounter()
         let model = ChargingMapModel(
             queryPage: { _, _, _, _ in Self.page([], cursor: nil) },
             readSpot: { _ in throw MobileChargingError.Unavailable },
@@ -1043,7 +1058,7 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testNewerViewportQueryWinsOverLateSavedSpotReadback() async {
-        let gate = ChargingSpotReadGate()
+        let gate = TestValueGate<MobileChargingSpotDto?>()
         let saved = Self.spot("saved", revision: 1)
         let model = ChargingMapModel(
             queryPage: { requestedBounds, _, _, _ in
@@ -1052,7 +1067,7 @@ final class ChargingMapModelTests: XCTestCase {
                 }
                 return Self.page([], cursor: nil)
             },
-            readSpot: { _ in await gate.wait() },
+            readSpot: { _ in await gate.next() },
             writeVote: { _, _, _ in }
         )
         model.setViewport(bounds(latitude: 1))
@@ -1061,7 +1076,7 @@ final class ChargingMapModelTests: XCTestCase {
 
         model.setViewport(bounds(latitude: 2))
         await model.load()
-        await gate.release(saved)
+        await gate.resumeOldest(with: saved)
         await refresh.value
 
         XCTAssertEqual(model.spots.map(\.id), ["newer"])
@@ -1069,7 +1084,7 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testNewerVoteReadbackWinsOverLateSavedSpotRead() async {
-        let gate = ChargingSpotReadGate()
+        let gate = TestValueGate<MobileChargingSpotDto?>()
         let original = Self.spot("saved", revision: 1, votesUp: 4)
         let voted = Self.spot("saved", revision: 2, pendingVote: true, votesUp: 5)
         let reads = ChargingSequencedSpotRead(gate: gate, laterRead: voted)
@@ -1085,7 +1100,7 @@ final class ChargingMapModelTests: XCTestCase {
         await gate.waitUntilStarted()
 
         await model.vote(.up)
-        await gate.release(original)
+        await gate.resumeOldest(with: original)
         await refresh.value
 
         XCTAssertEqual(model.selectedSpot?.localRevision, 2)
@@ -1099,7 +1114,7 @@ final class ChargingMapModelTests: XCTestCase {
 
     private static func downloadedCommunitySync() -> ChargingCommunitySync {
         ChargingCommunitySync(
-            credentialStore: ChargingModelCredentialStore(),
+            credentialStore: StubChargingCredentialStore(),
             registerIdentity: { .init(identityID: "test", token: "test") },
             synchronize: { _ in
                 MobileChargingSyncSummaryDto(
@@ -1118,7 +1133,7 @@ final class ChargingMapModelTests: XCTestCase {
 
     func testWithdrawalUsesRevisionAndPreventsStalePageResurrection() async {
         let original = Self.spot("owned", revision: 7, owned: true)
-        let writes = ChargingWriteCounter()
+        let writes = TestCounter()
         let model = ChargingMapModel(
             queryPage: { _, _, _, _ in Self.page([original], cursor: nil) },
             readSpot: { _ in original },
@@ -1146,10 +1161,10 @@ final class ChargingMapModelTests: XCTestCase {
     }
 
     func testPageStartedBeforeWithdrawalCannotRestoreSpot() async {
-        let gate = ChargingPageGate()
+        let gate = TestValueGate<MobileChargingPageDto>()
         let original = Self.spot("owned", revision: 7, owned: true)
         let model = ChargingMapModel(
-            queryPage: { _, _, _, _ in await gate.wait() },
+            queryPage: { _, _, _, _ in await gate.next() },
             readSpot: { _ in original },
             writeVote: { _, _, _ in },
             writeWithdrawal: { _, _ in }
@@ -1160,7 +1175,7 @@ final class ChargingMapModelTests: XCTestCase {
 
         let deleted = await model.withdraw(original)
         XCTAssertTrue(deleted)
-        await gate.release(Self.page([original], cursor: nil))
+        await gate.resumeOldest(with: Self.page([original], cursor: nil))
         await load.value
 
         XCTAssertTrue(model.spots.isEmpty)
@@ -1223,257 +1238,26 @@ final class ChargingMapModelTests: XCTestCase {
     }
 }
 
-private actor ChargingTestPageSequence {
-    private var pages: [MobileChargingPageDto]
-
-    init(_ pages: [MobileChargingPageDto]) {
-        self.pages = pages
-    }
-
-    func next() -> MobileChargingPageDto {
-        pages.isEmpty ? MobileChargingPageDto(spots: [], nextCursor: nil) : pages.removeFirst()
-    }
-}
-
-private actor ChargingBlockedOperationsReadSignal {
-    private var calls = 0
-    private var waiters = [(Int, CheckedContinuation<Void, Never>)]()
-
-    func read() -> [MobileChargingSyncConflictDto] {
-        calls += 1
-        waiters.filter { $0.0 <= calls }.forEach { $0.1.resume() }
-        waiters.removeAll { $0.0 <= calls }
-        return []
-    }
-
-    func waitForCallCount(_ target: Int) async {
-        if calls >= target { return }
-        await withCheckedContinuation { waiters.append((target, $0)) }
-    }
-}
-
-private actor ChargingSyncRunGate {
-    private var count = 0
-    private var waiters = [Int: CheckedContinuation<MobileChargingSyncSummaryDto, Error>]()
-    private var countWaiters = [(Int, CheckedContinuation<Void, Never>)]()
-
-    func run() async throws -> MobileChargingSyncSummaryDto {
-        count += 1
-        let current = count
-        countWaiters.filter { $0.0 <= current }.forEach { $0.1.resume() }
-        countWaiters.removeAll { $0.0 <= current }
-        if current > 2 {
-            return .init(
-                pendingCount: 0, downloaded: 3, uploaded: 0,
-                outcome: .finished(result: .synced)
-            )
-        }
-        return try await withCheckedThrowingContinuation { waiters[current] = $0 }
-    }
-
-    func waitForCallCount(_ target: Int) async {
-        if count >= target { return }
-        await withCheckedContinuation { countWaiters.append((target, $0)) }
-    }
-
-    func release(_ index: Int, counts: MobileChargingSyncSummaryDto) {
-        waiters.removeValue(forKey: index)?.resume(returning: counts)
-    }
-
-    func callCount() -> Int { count }
-}
-
-private actor ChargingPageQueryCounter {
-    private var queries = 0
-
-    func record() { queries += 1 }
-    func count() -> Int { queries }
-}
-
-private actor ChargingModelCredentialStore: ChargingCredentialStore {
-    private var record: ChargingCredentialRecord?
-
-    init(initial: ChargingCredentialRecord? = nil) {
-        record = initial
-    }
-
-    func load() async throws -> ChargingCredentialRecord? { record }
-
-    func beginRegistration() async throws -> Bool {
-        guard record == nil else { return false }
-        record = .registrationStarted
-        return true
-    }
-
-    func save(_ credential: ChargingCommunityCredential) async throws {
-        guard record == .registrationStarted else {
-            throw ChargingCredentialStoreError.unavailable
-        }
-        record = .ready(credential)
-    }
-
-    func markDeletionPending(_ credential: ChargingCommunityCredential) async throws {
-        guard record == .ready(credential) || record == .deletionPending(credential) else {
-            throw ChargingCredentialStoreError.unavailable
-        }
-        record = .deletionPending(credential)
-    }
-
-    func finishDeletion(token: String) async throws {
-        guard case .deletionPending(let credential) = record, credential.token == token else {
-            throw ChargingCredentialStoreError.unavailable
-        }
-        record = .deleted
-    }
-}
-
-private actor ChargingNearbyGate {
-    private var continuation: CheckedContinuation<[MobileChargingSpotDto], Never>?
-    private var started: CheckedContinuation<Void, Never>?
-
-    func wait() async -> [MobileChargingSpotDto] {
-        await withCheckedContinuation { continuation in
-            self.continuation = continuation
-            started?.resume()
-            started = nil
-        }
-    }
-
-    func waitUntilStarted() async {
-        if continuation != nil { return }
-        await withCheckedContinuation { started = $0 }
-    }
-
-    func release(_ spots: [MobileChargingSpotDto]) {
-        continuation?.resume(returning: spots)
-        continuation = nil
-    }
-}
-
-private actor ChargingNearbyCallCounter {
-    struct Call {
-        let metro: MobileGeoBoundsDto
-        let origin: MobileMapCoordinateDto
-        let filter: MobileChargingFilterDto
-        let limit: UInt32
-    }
-
-    private var recorded = [Call]()
-    private var waiters = [CheckedContinuation<Void, Never>]()
-
-    func record(
-        metro: MobileGeoBoundsDto, origin: MobileMapCoordinateDto, filter: MobileChargingFilterDto, limit: UInt32
-    ) -> Int {
-        recorded.append(Call(metro: metro, origin: origin, filter: filter, limit: limit))
-        waiters.forEach { $0.resume() }
-        waiters.removeAll()
-        return recorded.count
-    }
-
-    func values() -> [Call] { recorded }
-
-    func waitForCall() async {
-        if !recorded.isEmpty { return }
-        await withCheckedContinuation { waiters.append($0) }
-    }
-}
-
-private actor ChargingWriteCounter {
-    private var writes = 0
-
-    func record() { writes += 1 }
-    func count() -> Int { writes }
-}
-
-private actor ChargingReadCounter {
-    private var reads = 0
-
-    func record() { reads += 1 }
-    func count() -> Int { reads }
-}
-
-private actor ChargingSpotReadGate {
-    private var continuation: CheckedContinuation<MobileChargingSpotDto?, Never>?
-    private var started: CheckedContinuation<Void, Never>?
-
-    func wait() async -> MobileChargingSpotDto? {
-        await withCheckedContinuation { continuation in
-            self.continuation = continuation
-            started?.resume()
-            started = nil
-        }
-    }
-
-    func waitUntilStarted() async {
-        if continuation != nil { return }
-        await withCheckedContinuation { started = $0 }
-    }
-
-    func release(_ spot: MobileChargingSpotDto) {
-        continuation?.resume(returning: spot)
-        continuation = nil
-    }
+private struct NearbyCall: Sendable {
+    let metro: MobileGeoBoundsDto
+    let origin: MobileMapCoordinateDto
+    let filter: MobileChargingFilterDto
+    let limit: UInt32
 }
 
 private actor ChargingSequencedSpotRead {
-    private let gate: ChargingSpotReadGate
+    private let gate: TestValueGate<MobileChargingSpotDto?>
     private let laterRead: MobileChargingSpotDto
     private var reads = 0
 
-    init(gate: ChargingSpotReadGate, laterRead: MobileChargingSpotDto) {
+    init(gate: TestValueGate<MobileChargingSpotDto?>, laterRead: MobileChargingSpotDto) {
         self.gate = gate
         self.laterRead = laterRead
     }
 
     func read() async -> MobileChargingSpotDto? {
         reads += 1
-        if reads == 1 { return await gate.wait() }
+        if reads == 1 { return await gate.next() }
         return laterRead
-    }
-}
-
-private actor ChargingVoteGate {
-    private var continuation: CheckedContinuation<Void, Never>?
-    private var started: CheckedContinuation<Void, Never>?
-
-    func waitForWrite() async {
-        await withCheckedContinuation { continuation in
-            self.continuation = continuation
-            started?.resume()
-            started = nil
-        }
-    }
-
-    func waitUntilStarted() async {
-        if continuation != nil { return }
-        await withCheckedContinuation { started = $0 }
-    }
-
-    func release() {
-        continuation?.resume()
-        continuation = nil
-    }
-}
-
-private actor ChargingPageGate {
-    private var continuation: CheckedContinuation<MobileChargingPageDto, Never>?
-    private var started: CheckedContinuation<Void, Never>?
-
-    func wait() async -> MobileChargingPageDto {
-        await withCheckedContinuation { continuation in
-            self.continuation = continuation
-            started?.resume()
-            started = nil
-        }
-    }
-
-    func waitUntilStarted() async {
-        if continuation != nil { return }
-        await withCheckedContinuation { started = $0 }
-    }
-
-    func release(_ page: MobileChargingPageDto) {
-        continuation?.resume(returning: page)
-        continuation = nil
     }
 }

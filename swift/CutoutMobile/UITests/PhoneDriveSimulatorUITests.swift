@@ -439,10 +439,10 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         XCTAssertTrue(environment.contains("swiftui=\(category)"), environment)
         XCTAssertTrue(environment.contains("system=\(contentSize)"), environment)
         let energy = phoneApp.buttons["ride.readings.open"]
-        let estimated = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == %@ AND value CONTAINS %@", "Battery", "Estimated"),
-            object: energy)
-        XCTAssertEqual(XCTWaiter.wait(for: [estimated], timeout: 5), .completed, phoneApp.debugDescription)
+        waitFor(
+            NSPredicate(format: "label == %@ AND value CONTAINS %@", "Battery", "Estimated"),
+            on: energy, phoneApp.debugDescription
+        )
         let speed = phoneElement("ride.hero.speed")
         XCTAssertFalse(phoneApp.staticTexts["Phone control"].exists, phoneApp.debugDescription)
         XCTAssertFalse(phoneApp.staticTexts["Active"].exists, phoneApp.debugDescription)
@@ -561,13 +561,9 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
 
     private func selectPhoneMode(_ title: String) throws {
         try openPhoneDriveSettings()
-        let mode = phoneElement("ride.phone-control.mode")
-        XCTAssertTrue(mode.waitForExistence(timeout: 10), phoneApp.debugDescription)
-        let option = mode.buttons[title].firstMatch
-        XCTAssertTrue(option.waitForExistence(timeout: 5), phoneApp.debugDescription)
-        option.tap()
-        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: option)
-        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed, phoneApp.debugDescription)
+        let mode = requireElement(phoneElement("ride.phone-control.mode"), timeout: 10, phoneApp.debugDescription)
+        let option = tapWhenExists(mode.buttons[title].firstMatch, phoneApp.debugDescription)
+        waitFor(NSPredicate(format: "isSelected == true"), on: option, phoneApp.debugDescription)
         XCTAssertTrue(phoneApp.textFields["ride.phone-control.throttle-current"].exists)
         XCTAssertTrue(phoneApp.textFields["ride.phone-control.brake-current"].exists)
         let save = revealPhoneSettingsButton("ride.phone-control.save")
@@ -576,9 +572,9 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         try waitForPhoneSettingsSave(save)
         XCTAssertFalse(phoneElement("ride.phone-control.error").exists)
         phoneApp.buttons["ride.phone-control.done"].tap()
-        XCTAssertTrue(phoneElement("ride.phone-control.settings-sheet").waitForNonExistence(timeout: 5))
+        requireDisappears(phoneElement("ride.phone-control.settings-sheet"))
         phoneApp.buttons["dashboard.nav.ride"].tap()
-        XCTAssertTrue(phoneApp.buttons["ride.readings.open"].waitForExistence(timeout: 5), phoneApp.debugDescription)
+        requireElement(phoneApp.buttons["ride.readings.open"], phoneApp.debugDescription)
     }
 
     private func openPhoneRide(requiresTypeChoice: Bool = false) throws {
@@ -586,25 +582,25 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         if use.waitForExistence(timeout: 2) { use.tap() }
         let choice = phoneApp.buttons["device.type.choice.eskate"]
         if requiresTypeChoice {
-            XCTAssertTrue(choice.waitForExistence(timeout: 5), phoneApp.debugDescription)
-            choice.tap()
+            tapWhenExists(choice, phoneApp.debugDescription)
         } else if choice.waitForExistence(timeout: 2) {
             choice.tap()
         }
-        XCTAssertTrue(phoneApp.buttons["ride.readings.open"].waitForExistence(timeout: 10), phoneApp.debugDescription)
+        requireElement(phoneApp.buttons["ride.readings.open"], timeout: 10, phoneApp.debugDescription)
     }
 
     private func openPhoneReadings() throws {
         phoneApp.buttons["ride.readings.open"].tap()
-        XCTAssertTrue(phoneElement("ride.readings.detail").waitForExistence(timeout: 5), phoneApp.debugDescription)
+        let detail = requireElement(phoneElement("ride.readings.detail"), phoneApp.debugDescription)
         phoneApp.buttons["ride.readings.done"].tap()
-        XCTAssertTrue(phoneElement("ride.readings.detail").waitForNonExistence(timeout: 5))
+        requireDisappears(detail)
     }
 
     private func activatePhoneInput() throws {
         try openPhoneDriveSettings()
-        let activate = revealPhoneSettingsButton("ride.phone-control.activate")
-        XCTAssertTrue(activate.waitForExistence(timeout: 5), phoneApp.debugDescription)
+        let activate = requireElement(
+            revealPhoneSettingsButton("ride.phone-control.activate"), phoneApp.debugDescription
+        )
         XCTAssertTrue(activate.isEnabled, phoneApp.debugDescription)
         activate.tap()
         let sheet = phoneElement("ride.phone-control.settings-sheet")
@@ -649,28 +645,20 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
     }
 
     private func openPhoneDriveSettings() throws {
-        let gear = phoneApp.buttons["ride.phone-control.settings"]
-        XCTAssertTrue(gear.waitForExistence(timeout: 10), phoneApp.debugDescription)
-        XCTAssertTrue(gear.isHittable, phoneApp.debugDescription)
+        let gear = requireHittable(
+            phoneApp.buttons["ride.phone-control.settings"], timeout: 10, phoneApp.debugDescription)
         XCTAssertGreaterThanOrEqual(gear.frame.minX, phoneApp.buttons["dashboard.nav.more"].frame.maxX)
         gear.tap()
-        XCTAssertTrue(
-            phoneElement("ride.phone-control.settings-sheet").waitForExistence(timeout: 5),
-            phoneApp.debugDescription)
-        let mode = phoneElement("ride.phone-control.mode")
-        XCTAssertTrue(mode.waitForExistence(timeout: 5), phoneApp.debugDescription)
-        let loaded = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "isEnabled == true"), object: mode)
-        XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 10), .completed, phoneApp.debugDescription)
+        requireElement(phoneElement("ride.phone-control.settings-sheet"), phoneApp.debugDescription)
+        let mode = requireElement(phoneElement("ride.phone-control.mode"), phoneApp.debugDescription)
+        waitFor(NSPredicate(format: "isEnabled == true"), on: mode, timeout: 10, phoneApp.debugDescription)
     }
 
     private func waitForPhoneSettingsSave(_ save: XCUIElement) throws {
         let becameBusy = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "isEnabled == false"), object: save)
         if XCTWaiter.wait(for: [becameBusy], timeout: 1) == .completed {
-            let completed = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "isEnabled == true"), object: save)
-            XCTAssertEqual(XCTWaiter.wait(for: [completed], timeout: 10), .completed, phoneApp.debugDescription)
+            waitFor(NSPredicate(format: "isEnabled == true"), on: save, timeout: 10, phoneApp.debugDescription)
         }
         XCTAssertTrue(save.isEnabled, "Settings save must complete before the sheet is dismissed")
     }
@@ -698,37 +686,31 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
     }
 
     private func phoneReceiptBaseline() throws -> UInt64 {
-        let readback = phoneElement("phone-control.preview-receipts")
-        XCTAssertTrue(readback.waitForExistence(timeout: 5), phoneApp.debugDescription)
-        let released = XCTNSPredicateExpectation(
-            predicate: NSPredicate { [self] _, _ in
-                phoneReceipts().last?.phase == "idle"
-            }, object: readback)
-        XCTAssertEqual(XCTWaiter.wait(for: [released], timeout: 5), .completed, phoneApp.debugDescription)
+        let readback = requireElement(phoneElement("phone-control.preview-receipts"), phoneApp.debugDescription)
+        waitFor(
+            NSPredicate { [self] _, _ in phoneReceipts().last?.phase == "idle" },
+            on: readback, phoneApp.debugDescription
+        )
         return try XCTUnwrap(phoneReceipts().last?.ordinal)
     }
 
     private func awaitPhoneReceiptPhase(_ phase: String, after ordinal: UInt64) throws {
         let readback = phoneElement("phone-control.preview-receipts")
-        let observed = XCTNSPredicateExpectation(
-            predicate: NSPredicate { [self] _, _ in
-                phoneReceipts().contains { $0.ordinal > ordinal && $0.phase == phase }
-            }, object: readback)
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [observed], timeout: 5), .completed,
-            "Expected actual Rust input receipt \(phase): \(String(describing: readback.value))")
+        waitFor(
+            NSPredicate { [self] _, _ in phoneReceipts().contains { $0.ordinal > ordinal && $0.phase == phase } },
+            on: readback,
+            "Expected actual Rust input receipt \(phase): \(String(describing: readback.value))"
+        )
     }
 
     @discardableResult
     private func awaitPhoneReceipts(_ expected: [String], after ordinal: UInt64) throws -> [PhoneReceipt] {
         let readback = phoneElement("phone-control.preview-receipts")
-        let observed = XCTNSPredicateExpectation(
-            predicate: NSPredicate { [self] _, _ in
-                phoneReceipts().filter { $0.ordinal > ordinal }.map(\.phase) == expected
-            }, object: readback)
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [observed], timeout: 5), .completed,
-            "Expected actual Rust input receipts \(expected): \(String(describing: readback.value))")
+        waitFor(
+            NSPredicate { [self] _, _ in phoneReceipts().filter { $0.ordinal > ordinal }.map(\.phase) == expected },
+            on: readback,
+            "Expected actual Rust input receipts \(expected): \(String(describing: readback.value))"
+        )
         let receipts = phoneReceipts().filter { $0.ordinal > ordinal }
         XCTAssertEqual(receipts.map(\.phase), expected)
         XCTAssertTrue(receipts.allSatisfy { $0.generation != "none" })
@@ -736,17 +718,11 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
     }
 
     private func phoneElement(_ identifier: String) -> XCUIElement {
-        phoneApp.descendants(matching: .any)[identifier].firstMatch
+        phoneApp.any(identifier).firstMatch
     }
 
     private func keepPhoneScreenshot(_ title: String) {
-        let hierarchy = XCTAttachment(string: phoneApp.debugDescription)
-        hierarchy.name = title + "-hierarchy"
-        hierarchy.lifetime = .keepAlways
-        add(hierarchy)
-        let attachment = XCTAttachment(screenshot: phoneApp.screenshot())
-        attachment.name = title
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        attachText(phoneApp.debugDescription, named: title + "-hierarchy")
+        attachScreenshot(of: phoneApp, named: title)
     }
 }

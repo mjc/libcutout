@@ -82,36 +82,37 @@ final class MusicPreferencesDeviceUITests: XCTestCase {
         search.tap()
         search.typeText("house")
         app.buttons["music.soundcloud.search-button"].tap()
-        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "music.soundcloud.track."))
-        let catalogue = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in rows.count >= 2 }, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [catalogue], timeout: 60), .completed, app.debugDescription)
+        let rows = app.buttonsWithPrefix("music.soundcloud.track.")
+        waitFor(NSPredicate { _, _ in rows.count >= 2 }, on: app, timeout: 60, app.debugDescription)
         rows.element(boundBy: 0).tap()
-        let title = app.staticTexts["music.soundcloud.current-title"]
-        XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
+        let title = requireElement(app.staticTexts["music.soundcloud.current-title"], timeout: 10, app.debugDescription)
         let firstTitle = title.label
         let elapsed = app.staticTexts["music.soundcloud.elapsed"]
         func waitForPlayback(after seconds: Int) {
-            let advanced = XCTNSPredicateExpectation(
-                predicate: NSPredicate { _, _ in
+            waitFor(
+                NSPredicate { _, _ in
                     guard elapsed.exists, let value = elapsed.value as? String, let current = Int(value) else {
                         return false
                     }
                     return current > seconds
-                }, object: elapsed)
-            XCTAssertEqual(XCTWaiter.wait(for: [advanced], timeout: 60), .completed, app.debugDescription)
+                },
+                on: elapsed, timeout: 60, app.debugDescription
+            )
             XCTAssertFalse(app.staticTexts["music.soundcloud.error"].exists, app.debugDescription)
         }
         waitForPlayback(after: 2)
         let backgroundAt = try XCTUnwrap(Int(try XCTUnwrap(elapsed.value as? String)))
         XCUIDevice.shared.press(.home)
-        let enteredBackground = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
+        waitFor(
+            NSPredicate { _, _ in
                 app.state == .runningBackground || app.state == .runningBackgroundSuspended
-            }, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [enteredBackground], timeout: 10), .completed)
-        let returnedEarly = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in app.state == .runningForeground }, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [returnedEarly], timeout: 12), .timedOut)
+            },
+            on: app, timeout: 10
+        )
+        waitFor(
+            NSPredicate { _, _ in app.state == .runningForeground },
+            on: app, timeout: 12, expecting: .timedOut
+        )
         let foregroundStartedAt = ProcessInfo.processInfo.systemUptime
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
@@ -121,39 +122,29 @@ final class MusicPreferencesDeviceUITests: XCTestCase {
             foregroundAt, backgroundAt + foregroundSeconds + 10,
             "Playback did not advance while CutOut was backgrounded")
         XCTAssertEqual(title.label, firstTitle)
-        let backgroundClock = XCTAttachment(
-            string:
-                "Before background: \(backgroundAt)s; after foreground: \(foregroundAt)s; foreground handling: \(foregroundSeconds)s"
+        attachText(
+            "Before background: \(backgroundAt)s; after foreground: \(foregroundAt)s; foreground handling: \(foregroundSeconds)s",
+            named: "SoundCloud background playback clock"
         )
-        backgroundClock.name = "SoundCloud background playback clock"
-        backgroundClock.lifetime = .keepAlways
-        add(backgroundClock)
         app.buttons["music.soundcloud.music.pause"].tap()
-        XCTAssertTrue(app.buttons["music.soundcloud.music.play"].waitForExistence(timeout: 5))
+        requireElement(app.buttons["music.soundcloud.music.play"])
         let pausedAt = try XCTUnwrap(Int(try XCTUnwrap(elapsed.value as? String)))
-        let remainedPaused = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
+        waitFor(
+            NSPredicate { _, _ in
                 guard let value = elapsed.value as? String, let current = Int(value) else { return false }
                 return current > pausedAt + 1
-            }, object: elapsed)
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [remainedPaused], timeout: 3), .timedOut, "Paused audio clock kept advancing")
+            },
+            on: elapsed, timeout: 3, expecting: .timedOut, "Paused audio clock kept advancing"
+        )
         app.buttons["music.soundcloud.music.play"].tap()
         waitForPlayback(after: pausedAt + 2)
         app.buttons["music.soundcloud.music.next"].tap()
-        let changed = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label != %@", firstTitle), object: title)
-        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed, app.debugDescription)
+        waitFor(NSPredicate(format: "label != %@", firstTitle), on: title, timeout: 10, app.debugDescription)
         waitForPlayback(after: 2)
         app.buttons["music.soundcloud.music.previous"].tap()
-        let restored = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == %@", firstTitle), object: title)
-        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 10), .completed, app.debugDescription)
+        waitFor(NSPredicate(format: "label == %@", firstTitle), on: title, timeout: 10, app.debugDescription)
         waitForPlayback(after: 2)
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "SoundCloud native playback controls"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
+        attachScreenshot(of: app, named: "SoundCloud native playback controls")
         app.buttons["music.soundcloud.done"].tap()
         provider.tap()
         app.buttons["Apple Music"].firstMatch.tap()
@@ -187,10 +178,7 @@ final class MusicPreferencesDeviceUITests: XCTestCase {
         func choosePolicy(_ identifier: String, expected: String) {
             picker.tap()
             app.buttons["music.history-policy.\(identifier)"].tap()
-            let saved = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "value == %@", expected), object: picker
-            )
-            XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 5), .completed, app.debugDescription)
+            waitFor(NSPredicate(format: "value == %@", expected), on: picker, app.debugDescription)
             XCTAssertFalse(app.staticTexts["music.history-error"].exists, app.debugDescription)
         }
         defer {
@@ -342,19 +330,6 @@ final class MusicPreferencesDeviceUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground, "Cached recovery must not reopen Spotify authorization")
     }
 
-    private func openMusicSettings(in app: XCUIApplication) {
-        let more = app.tabBars.buttons["More"]
-        XCTAssertTrue(more.waitForExistence(timeout: 30), app.debugDescription)
-        more.tap()
-        let music = app.buttons["more.music"]
-        XCTAssertTrue(music.waitForExistence(timeout: 5), app.debugDescription)
-        music.tap()
-        let settings = app.buttons["music.open-settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
-        settings.tap()
-        XCTAssertTrue(app.buttons["music.history-picker"].waitForExistence(timeout: 5), app.debugDescription)
-    }
-
     private func requirePlayingTitle(in app: XCUIApplication) {
         let restore = app.buttons["music.restore"]
         if restore.exists {
@@ -369,8 +344,9 @@ final class MusicPreferencesDeviceUITests: XCTestCase {
             return components.count >= 3 && components.last == "Playing"
                 && !["Playing", "Not playing", "Spotify", ""].contains(components[1])
         }
-        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: playing, object: title)], timeout: 30)
-        XCTAssertEqual(
-            result, .completed, "Spotify must deliver an actual title without a ride:\n\(app.debugDescription)")
+        waitFor(
+            playing, on: title, timeout: 30,
+            "Spotify must deliver an actual title without a ride:\n\(app.debugDescription)"
+        )
     }
 }

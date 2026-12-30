@@ -12,145 +12,6 @@ import XCTest
 #endif
 
 final class RideHistoryModelTests: XCTestCase {
-    private static func historySummary(_ rideID: String) -> MobileRideMapHistorySummaryDto {
-        historySummary(rideID, pointCount: 0)
-    }
-
-    private static func historySummary(_ rideID: String, pointCount: UInt64) -> MobileRideMapHistorySummaryDto {
-        MobileRideMapHistorySummaryDto(
-            rideID: rideID,
-            state: .saved,
-            summary: MobileRideMapSummaryDto(
-                pointCount: pointCount,
-                distanceMeters: 0,
-                durationMilliseconds: 0
-            ),
-            segmentCount: 0,
-            createdAtMilliseconds: 0,
-            candidateVehicle: nil,
-            associatedVehicle: nil,
-            associatedVehicleName: nil,
-            telemetryState: .associatedNoTelemetry
-        )
-    }
-
-    private final class InMemoryHistoryQuery: FixtureRideHistoryQuerying, @unchecked Sendable {
-        final class PageGate: @unchecked Sendable {
-            let started = XCTestExpectation(description: "history page started")
-            let finished = XCTestExpectation(description: "history page finished")
-            private let releaseSignal = DispatchSemaphore(value: 0)
-
-            func waitForRelease() {
-                started.fulfill()
-                releaseSignal.wait()
-                finished.fulfill()
-            }
-
-            func release() { releaseSignal.signal() }
-        }
-
-        let summaries: [MobileRideMapHistorySummaryDto]
-        private let lock = NSLock()
-        private var nextPageGate: PageGate?
-        private var historyFilters = [MobileRideHistoryFilterDto]()
-
-        var historyFilterSnapshots: [MobileRideHistoryFilterDto] {
-            lock.lock()
-            defer { lock.unlock() }
-            return historyFilters
-        }
-
-        init(count: Int) {
-            summaries = (0..<count).map { RideHistoryModelTests.historySummary("ride-\($0)", pointCount: 1) }
-        }
-
-        func gateNextPage() -> PageGate {
-            let gate = PageGate()
-            lock.lock()
-            nextPageGate = gate
-            lock.unlock()
-            return gate
-        }
-
-        func storedHistoryPage(
-            cursor: MobileRideCursorDto?,
-            limit: UInt32,
-            filter: MobileRideHistoryFilterDto?
-        ) throws -> MobileRideMapHistoryPageDto {
-            // The fake uses the cursor timestamp as an array offset; Rust owns real cursor semantics.
-            let start = min(Int(cursor?.createdAtMilliseconds ?? 0), summaries.count)
-            let end = min(start + Int(limit), summaries.count)
-            let page = MobileRideMapHistoryPageDto(
-                summaries: Array(summaries[start..<end]),
-                nextCursor: end < summaries.count
-                    ? MobileRideCursorDto(
-                        createdAtMilliseconds: UInt64(end),
-                        rideId: MobileRideIdDto(bytes: Data(repeating: 0, count: 16))
-                    ) : nil
-            )
-            lock.lock()
-            if let filter {
-                historyFilters.append(filter)
-            }
-            let gate = nextPageGate
-            nextPageGate = nil
-            lock.unlock()
-            gate?.waitForRelease()
-            return page
-        }
-
-        func storedHistoryRide(rideID: String) throws -> MobileRideMapHistorySummaryDto? {
-            summaries.first { $0.rideID == rideID }
-        }
-
-        func storedHistoryRide(
-            rideID: String,
-            filter: MobileRideHistoryFilterDto
-        ) throws -> MobileRideMapHistorySummaryDto? {
-            guard let summary = summaries.first(where: { $0.rideID == rideID }) else { return nil }
-            guard filter.createdAfterMilliseconds.map({ summary.createdAtMilliseconds >= $0 }) ?? true,
-                filter.vehicleIdentity == nil,
-                filter.searchText.map({ summary.rideID.localizedCaseInsensitiveContains($0) }) ?? true
-            else { return nil }
-            return summary
-        }
-
-        func storedHistoryVehicleOptions() throws -> [MobileRideMapHistoryVehicleOptionDto] { [] }
-
-        func storedMusicHistoryAsync(rideID: String) async throws -> MobileMusicHistoryDto {
-            MobileMusicHistoryDto(status: .unavailable, events: [])
-        }
-
-        func projectStoredPoints(
-            rideID: String,
-            budget: UInt32,
-            viewport: MobileGeoBoundsDto?,
-            privacy: MobileRideMapRoutePrivacyPolicy,
-            cancellation: MobileRideMapProjectionCancellation?
-        ) throws -> MobileRideMapRouteProjection {
-            guard let index = summaries.firstIndex(where: { $0.rideID == rideID }) else {
-                throw MobileRideMapError.rideNotFound
-            }
-            return MobileRideMapRouteProjection(
-                points: [
-                    MobileRideMapRouteDisplayPoint(
-                        sequence: UInt64(index), segmentId: 1,
-                        latitudeDegrees: 39.7 + Double(index) * 0.001, longitudeDegrees: -104.9,
-                        privacyClass: .precise
-                    )
-                ],
-                segments: [],
-                sourcePointCount: 1,
-                sourceSegmentCount: 1,
-                candidatePointCount: 1,
-                candidateSegmentCount: 0,
-                displayedSegmentCount: 0,
-                backgroundGapCount: 0,
-                presence: .visible
-            )
-        }
-    }
-
     @MainActor
     private static func waitUntil(
         _ description: String,
@@ -164,25 +25,6 @@ final class RideHistoryModelTests: XCTestCase {
             await Task.yield()
         }
         XCTFail("timed out waiting for \(description)", file: file, line: line)
-    }
-
-    private static func settle(
-        _ state: MobileRideMapState,
-        _ decision: MobileRideMapDecisionDto,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) async -> MobileRideMapDecisionDto {
-        guard case .pending = decision else { return decision }
-        let deadline = ContinuousClock.now + .seconds(10)
-        while ContinuousClock.now < deadline {
-            if let terminal = state.pollLocationWrites().first {
-                return terminal
-            }
-            if Task.isCancelled { break }
-            try? await Task.sleep(for: .milliseconds(1))
-        }
-        XCTFail("timed out waiting for durable ride-map location outcome", file: file, line: line)
-        return decision
     }
 
     @MainActor
@@ -235,7 +77,7 @@ final class RideHistoryModelTests: XCTestCase {
     @MainActor
     func testRecentFilterUsesInjectedCurrentTime() async throws {
         let fixedNow = Date(timeIntervalSince1970: 1_790_942_400)
-        let query = GatedRideHistoryQuery(
+        let query = StubRideHistoryQuery(
             base: MobileRideMapState(),
             failAfterRelease: false
         )
@@ -268,7 +110,7 @@ final class RideHistoryModelTests: XCTestCase {
 
     @MainActor
     func testShortRideOverrideIsSessionScopedAndClearRestoresDefault() async throws {
-        let query = InMemoryHistoryQuery(count: 2)
+        let query = StubRideHistoryQuery(count: 2)
         let model = RideHistoryModel(stateProvider: { query })
 
         XCTAssertFalse(model.includeShortRides)
@@ -810,7 +652,7 @@ final class RideHistoryModelTests: XCTestCase {
 
         func saveRide(startingAt startMs: UInt64) async throws -> String {
             _ = try state.startGpsOnly(atMs: startMs)
-            _ = await Self.settle(
+            _ = await settleRideMapDecision(
                 state,
                 try state.ingestLocation(
                     monotonicMs: startMs,
@@ -819,7 +661,7 @@ final class RideHistoryModelTests: XCTestCase {
                     longitudeDegrees: -104.9000,
                     horizontalAccuracyMeters: 5
                 ))
-            _ = await Self.settle(
+            _ = await settleRideMapDecision(
                 state,
                 try state.ingestLocation(
                     monotonicMs: startMs + 1_000,
@@ -834,7 +676,7 @@ final class RideHistoryModelTests: XCTestCase {
 
         _ = try await saveRide(startingAt: 100)
         let selectedRideID = try await saveRide(startingAt: 10_000)
-        let query = GatedRideHistoryQuery(base: state, failAfterRelease: false)
+        let query = StubRideHistoryQuery(base: state, failAfterRelease: false)
         let model = RideHistoryModel(stateProvider: { query })
         model.setDateFilter(.allTime)
         model.reload(selecting: selectedRideID)
@@ -848,27 +690,7 @@ final class RideHistoryModelTests: XCTestCase {
     @MainActor
     func testDetailViewportProjectionDoesNotReplaceHistoryProjection() async throws {
         let state = MobileRideMapState()
-        _ = try state.startGpsOnly(atMs: 100)
-        _ = await Self.settle(
-            state,
-            try state.ingestLocation(
-                monotonicMs: 100,
-                wallClockUnixMs: 1_700_000_000_100,
-                latitudeDegrees: 39.7000,
-                longitudeDegrees: -104.9000,
-                horizontalAccuracyMeters: 5
-            ))
-        _ = await Self.settle(
-            state,
-            try state.ingestLocation(
-                monotonicMs: 1_100,
-                wallClockUnixMs: 1_700_000_001_100,
-                latitudeDegrees: 39.7001,
-                longitudeDegrees: -104.9000,
-                horizontalAccuracyMeters: 5
-            ))
-        _ = try state.stop(atMs: 1_100)
-        let rideID = try state.save().rideID
+        let rideID = try await Self.saveHistoryRide(in: state)
 
         let availability = RideHistoryAvailability()
         let model = RideHistoryModel(
@@ -984,27 +806,7 @@ final class RideHistoryModelTests: XCTestCase {
     @MainActor
     func testReloadFailureRetainsPreviouslySelectedRouteAndRetryRestoresIt() async throws {
         let state = MobileRideMapState()
-        _ = try state.startGpsOnly(atMs: 100)
-        _ = await Self.settle(
-            state,
-            try state.ingestLocation(
-                monotonicMs: 100,
-                wallClockUnixMs: 1_700_000_000_100,
-                latitudeDegrees: 39.7000,
-                longitudeDegrees: -104.9000,
-                horizontalAccuracyMeters: 5
-            ))
-        _ = await Self.settle(
-            state,
-            try state.ingestLocation(
-                monotonicMs: 1_100,
-                wallClockUnixMs: 1_700_000_001_100,
-                latitudeDegrees: 39.7001,
-                longitudeDegrees: -104.9000,
-                horizontalAccuracyMeters: 5
-            ))
-        _ = try state.stop(atMs: 1_100)
-        let rideID = try state.save().rideID
+        let rideID = try await Self.saveHistoryRide(in: state)
 
         let availability = RideHistoryAvailability()
         let model = RideHistoryModel(
@@ -1059,7 +861,7 @@ final class RideHistoryModelTests: XCTestCase {
         let matchingRideID = try await Self.saveHistoryRide(in: state, startingAt: 10_000)
         XCTAssertEqual(try state.storedHistoryRide(rideID: previouslySelectedRideID)?.state, .saved)
         XCTAssertEqual(try state.storedHistoryRide(rideID: matchingRideID)?.state, .saved)
-        let query = GatedRideHistoryQuery(base: state, failAfterRelease: false)
+        let query = StubRideHistoryQuery(base: state, failAfterRelease: false)
         let availability = RideHistoryAvailability()
         let model = RideHistoryModel(
             stateProvider: { availability.isAvailable ? query : nil },
@@ -1125,28 +927,8 @@ final class RideHistoryModelTests: XCTestCase {
     @MainActor
     func testSearchChangeRejectsLatePriorPageResult() async throws {
         let state = MobileRideMapState()
-        _ = try state.startGpsOnly(atMs: 100)
-        _ = await Self.settle(
-            state,
-            try state.ingestLocation(
-                monotonicMs: 100,
-                wallClockUnixMs: 1_700_000_000_100,
-                latitudeDegrees: 39.7000,
-                longitudeDegrees: -104.9000,
-                horizontalAccuracyMeters: 5
-            ))
-        _ = await Self.settle(
-            state,
-            try state.ingestLocation(
-                monotonicMs: 1_100,
-                wallClockUnixMs: 1_700_000_001_100,
-                latitudeDegrees: 39.7001,
-                longitudeDegrees: -104.9000,
-                horizontalAccuracyMeters: 5
-            ))
-        _ = try state.stop(atMs: 1_100)
-        let rideID = try state.save().rideID
-        let query = GatedRideHistoryQuery(base: state, failAfterRelease: false)
+        let rideID = try await Self.saveHistoryRide(in: state)
+        let query = StubRideHistoryQuery(base: state, failAfterRelease: false)
         let model = RideHistoryModel(stateProvider: { query })
         model.setIncludeShortRides(true)
         await Self.waitUntil("short ride is loaded before search race") {
@@ -1192,7 +974,7 @@ final class RideHistoryModelTests: XCTestCase {
             _ = try await Self.saveHistoryRide(in: state, startingAt: startMs)
         }
 
-        let query = GatedRideHistoryQuery(base: state, failAfterRelease: false)
+        let query = StubRideHistoryQuery(base: state, failAfterRelease: false)
         let model = RideHistoryModel(stateProvider: { query })
         model.setDateFilter(.allTime)
         await Self.waitUntil("all-time history load before short-ride override") {
@@ -1271,7 +1053,7 @@ final class RideHistoryModelTests: XCTestCase {
         )
         XCTAssertTrue(secondFilteredPage.summaries.contains { $0.rideID == selectedRideID })
 
-        let query = GatedRideHistoryQuery(base: state, failAfterRelease: false)
+        let query = StubRideHistoryQuery(base: state, failAfterRelease: false)
         let model = RideHistoryModel(stateProvider: { query })
         model.setIncludeShortRides(true)
         await Self.waitUntil("first history page before explicit saved-ride entry") {
@@ -1303,7 +1085,7 @@ final class RideHistoryModelTests: XCTestCase {
 
     @MainActor
     func testStorageUnavailableReloadRejectsLateInitialPage() async throws {
-        let query = InMemoryHistoryQuery(count: 1)
+        let query = StubRideHistoryQuery(count: 1)
         let rideID = try XCTUnwrap(query.summaries.first?.rideID)
         let availability = RideHistoryAvailability()
         let gate = query.gateNextPage()
@@ -1347,7 +1129,7 @@ final class RideHistoryModelTests: XCTestCase {
     @MainActor
     func testStorageUnavailableReloadRejectsLateCursorPage() async throws {
         let pageLimit = Int(MobileRideMapLimits.rustOwned.historyPageLimit)
-        let query = InMemoryHistoryQuery(count: pageLimit + 1)
+        let query = StubRideHistoryQuery(count: pageLimit + 1)
         let availability = RideHistoryAvailability()
         let model = RideHistoryModel(
             stateProvider: { query },
@@ -1396,7 +1178,7 @@ final class RideHistoryModelTests: XCTestCase {
     @MainActor
     func testHistoryReentryPreservesSelectedRideOutsideFirstPage() async throws {
         let pageLimit = Int(MobileRideMapLimits.rustOwned.historyPageLimit)
-        let query = InMemoryHistoryQuery(count: pageLimit + 1)
+        let query = StubRideHistoryQuery(count: pageLimit + 1)
         let model = RideHistoryModel(stateProvider: { query })
         model.setDateFilter(.allTime)
         await Self.waitUntil("first page before history reentry") {
@@ -1436,7 +1218,7 @@ final class RideHistoryModelTests: XCTestCase {
 
         func saveRide(startingAt startMs: UInt64, latitude: Double) async throws -> String {
             _ = try state.startGpsOnly(atMs: startMs)
-            _ = await Self.settle(
+            _ = await settleRideMapDecision(
                 state,
                 try state.ingestLocation(
                     monotonicMs: startMs,
@@ -1445,7 +1227,7 @@ final class RideHistoryModelTests: XCTestCase {
                     longitudeDegrees: -104.9000,
                     horizontalAccuracyMeters: 5
                 ))
-            _ = await Self.settle(
+            _ = await settleRideMapDecision(
                 state,
                 try state.ingestLocation(
                     monotonicMs: startMs + 1_000,
@@ -1460,7 +1242,7 @@ final class RideHistoryModelTests: XCTestCase {
 
         let firstRideID = try await saveRide(startingAt: 100, latitude: 39.7000)
         let secondRideID = try await saveRide(startingAt: 10_000, latitude: 39.7100)
-        let query = GatedRideHistoryQuery(base: state, failAfterRelease: false)
+        let query = StubRideHistoryQuery(base: state, failAfterRelease: false)
         let model = RideHistoryModel(stateProvider: { query })
         model.setDateFilter(.allTime)
         await Self.waitUntil("all-time history before selection race") {
@@ -1516,7 +1298,7 @@ final class RideHistoryModelTests: XCTestCase {
         let state = MobileRideMapState()
         let rideID = try await Self.saveHistoryRide(in: state)
 
-        let query = GatedRideHistoryQuery(base: state, failAfterRelease: true)
+        let query = StubRideHistoryQuery(base: state, failAfterRelease: true)
         let model = RideHistoryModel(stateProvider: { query })
         model.setDateFilter(.allTime)
         await Self.waitUntil("all-time history page before short-ride override") {
@@ -1578,7 +1360,7 @@ final class RideHistoryModelTests: XCTestCase {
         let state = MobileRideMapState()
         let rideID = try await Self.saveHistoryRide(in: state)
 
-        let query = GatedRideHistoryQuery(base: state, failAfterRelease: true)
+        let query = StubRideHistoryQuery(base: state, failAfterRelease: true)
         let model = RideHistoryModel(stateProvider: { query })
         model.setDateFilter(.allTime)
         await Self.waitUntil("all-time history page before short-ride override") {
@@ -1635,7 +1417,7 @@ final class RideHistoryModelTests: XCTestCase {
         let state = MobileRideMapState()
         let rideID = try await Self.saveHistoryRide(in: state)
 
-        let query = GatedRideHistoryQuery(base: state, failAfterRelease: true)
+        let query = StubRideHistoryQuery(base: state, failAfterRelease: true)
         let model = RideHistoryModel(stateProvider: { query })
         model.setDateFilter(.allTime)
         await Self.waitUntil("initial same-ride history load") {
@@ -1693,7 +1475,7 @@ final class RideHistoryModelTests: XCTestCase {
 
     @MainActor
     func testModelDeallocatesWhilePageQueryIsInFlight() async {
-        let query = GatedRideHistoryQuery(
+        let query = StubRideHistoryQuery(
             base: MobileRideMapState(),
             failAfterRelease: false
         )
@@ -1715,87 +1497,36 @@ final class RideHistoryModelTests: XCTestCase {
     }
 
     @MainActor
-    func testDetailViewportPreservesSourceBudgetOmission() {
+    private func assertViewportPreservesBudgetOmission(points: Bool, segments: Bool) {
         let owner = MobileRideHistoryOwner()
         let reload = owner.beginReload(
-            nowWallClockMs: 1_000,
-            requestedRideId: nil,
-            clearSelection: false,
-            retainCount: 0
-        )
+            nowWallClockMs: 1_000, requestedRideId: nil, clearSelection: false, retainCount: 0)
         _ = owner.commitReload(
             ticket: reload,
             items: [MobileHistoryListItemDto(rideId: "ride-a", createdAtMs: 10, pointCount: 5)],
-            nextCursor: nil,
-            thumbnailRideIds: [],
-            autoSelectFirst: false,
-            isCancelled: false
-        )
+            nextCursor: nil, thumbnailRideIds: [], autoSelectFirst: false, isCancelled: false)
         let detail = owner.beginSelection(
-            rideId: "ride-a",
-            routeBudget: 512,
-            timelineMaxPoints: 600,
-            requireKnown: true
+            rideId: "ride-a", routeBudget: 512, timelineMaxPoints: 600, requireKnown: true
         ).ticket!
         _ = owner.commitSelection(
-            ticket: detail,
-            resolvedRideId: "ride-a",
-            pointsOmittedByBudget: true,
-            segmentsOmittedByBudget: false,
-            explicitFit: false,
-            isCancelled: false
-        )
-        let vp1 = owner.beginViewport()!
-        XCTAssertTrue(
-            owner.commitViewport(
-                ticket: vp1,
-                pointsOmittedByBudget: false,
-                segmentsOmittedByBudget: false,
-                isCancelled: false
-            ).pointsTruncated
-        )
+            ticket: detail, resolvedRideId: "ride-a",
+            pointsOmittedByBudget: points, segmentsOmittedByBudget: segments,
+            explicitFit: false, isCancelled: false)
+        let result = owner.commitViewport(
+            ticket: owner.beginViewport()!,
+            pointsOmittedByBudget: false, segmentsOmittedByBudget: false, isCancelled: false)
+        if points { XCTAssertTrue(result.pointsTruncated) }
+        if segments { XCTAssertTrue(result.segmentsOmittedByBudget) }
+    }
+
+    @MainActor
+    func testDetailViewportPreservesSourceBudgetOmission() {
+        assertViewportPreservesBudgetOmission(points: true, segments: false)
     }
 
     @MainActor
     func testDetailViewportPreservesSourceSegmentBudgetOmission() {
-        let owner = MobileRideHistoryOwner()
-        let reload = owner.beginReload(
-            nowWallClockMs: 1_000,
-            requestedRideId: nil,
-            clearSelection: false,
-            retainCount: 0
-        )
-        _ = owner.commitReload(
-            ticket: reload,
-            items: [MobileHistoryListItemDto(rideId: "ride-a", createdAtMs: 10, pointCount: 5)],
-            nextCursor: nil,
-            thumbnailRideIds: [],
-            autoSelectFirst: false,
-            isCancelled: false
-        )
-        let detail = owner.beginSelection(
-            rideId: "ride-a",
-            routeBudget: 512,
-            timelineMaxPoints: 600,
-            requireKnown: true
-        ).ticket!
-        _ = owner.commitSelection(
-            ticket: detail,
-            resolvedRideId: "ride-a",
-            pointsOmittedByBudget: false,
-            segmentsOmittedByBudget: true,
-            explicitFit: false,
-            isCancelled: false
-        )
-        let vp1 = owner.beginViewport()!
-        XCTAssertTrue(
-            owner.commitViewport(
-                ticket: vp1,
-                pointsOmittedByBudget: false,
-                segmentsOmittedByBudget: false,
-                isCancelled: false
-            ).segmentsOmittedByBudget
-        )
+        assertViewportPreservesBudgetOmission(points: false, segments: true)
     }
 
     @MainActor
@@ -2034,124 +1765,6 @@ final class RideHistoryModelTests: XCTestCase {
         XCTAssertFalse(model.rides.contains(where: { $0.rideID == olderRideID }))
     }
 
-    private final class DetailBundleTestQuery: FixtureRideHistoryQuerying, @unchecked Sendable {
-        let summary: MobileRideMapHistorySummaryDto
-        var timelineError: MobileRideMapError?
-        var measurementsError: MobileRideMapError?
-        var musicError: MobileRideMapError?
-        var projectionGate: InMemoryHistoryQuery.PageGate?
-
-        init(rideID: String) {
-            summary = RideHistoryModelTests.historySummary(rideID, pointCount: 0)
-        }
-
-        func storedHistoryPage(
-            cursor: MobileRideCursorDto?,
-            limit: UInt32,
-            filter: MobileRideHistoryFilterDto?
-        ) throws -> MobileRideMapHistoryPageDto {
-            _ = (cursor, limit, filter)
-            return MobileRideMapHistoryPageDto(summaries: [summary], nextCursor: nil)
-        }
-
-        func storedHistoryRide(rideID: String) throws -> MobileRideMapHistorySummaryDto? {
-            summary.rideID == rideID ? summary : nil
-        }
-
-        func storedHistoryRide(
-            rideID: String,
-            filter: MobileRideHistoryFilterDto
-        ) throws -> MobileRideMapHistorySummaryDto? {
-            _ = filter
-            return summary.rideID == rideID ? summary : nil
-        }
-
-        func storedHistoryVehicleOptions() throws -> [MobileRideMapHistoryVehicleOptionDto] { [] }
-
-        func projectStoredPoints(
-            rideID: String,
-            budget: UInt32,
-            viewport: MobileGeoBoundsDto?,
-            privacy: MobileRideMapRoutePrivacyPolicy,
-            cancellation: MobileRideMapProjectionCancellation?
-        ) throws -> MobileRideMapRouteProjection {
-            _ = (budget, viewport, privacy)
-            projectionGate?.waitForRelease()
-            if Task.isCancelled || cancellation?.isCancelled == true {
-                throw MobileRideMapError.cancelled
-            }
-            guard summary.rideID == rideID else {
-                throw MobileRideMapError.rideNotFound
-            }
-            return MobileRideMapRouteProjection(
-                points: [],
-                segments: [],
-                sourcePointCount: 0,
-                sourceSegmentCount: 0,
-                candidatePointCount: 0,
-                candidateSegmentCount: 0,
-                displayedSegmentCount: 0,
-                backgroundGapCount: 0,
-                presence: .emptyRide
-            )
-        }
-
-        func storedMusicHistoryAsync(rideID: String) async throws -> MobileMusicHistoryDto {
-            _ = rideID
-            if let musicError {
-                throw musicError
-            }
-            return MobileMusicHistoryDto(status: .missing, events: [])
-        }
-
-        func projectRideDetailTimeline(
-            rideID: String,
-            maxPoints: UInt32
-        ) throws -> MobileProjectedRideDetailTimelineDto {
-            _ = (rideID, maxPoints)
-            if let timelineError {
-                throw timelineError
-            }
-            return MobileProjectedRideDetailTimelineDto(
-                timeline: MobileRideDetailTimelineDto(
-                    points: [],
-                    totalDurationMs: 0,
-                    gapCount: 0,
-                    gapThresholdMs: 5_000
-                ),
-                originWallClockMs: 0,
-                aggregates: MobileRideDetailTelemetryAggregatesDto(
-                    maxSpeedMmPerS: nil,
-                    averageSpeedMmPerS: nil,
-                    maxPwmPermille: nil,
-                    peakPwmHeldMs: nil,
-                    elevationGainMm: nil,
-                    elevationLossMm: nil,
-                    maxTemperatureMc: nil,
-                    batteryStartPercent: nil,
-                    batteryEndPercent: nil,
-                    batteryUsedPercent: nil,
-                    maxPitchMillidegrees: nil,
-                    maxAccelMilliG: nil,
-                    cruiseSharePermille: 0,
-                    fastSharePermille: 0,
-                    sendSharePermille: 0,
-                    unknownSharePermille: 0
-                )
-            )
-        }
-
-        func projectRideDetailMeasurements(
-            rideID: String
-        ) throws -> MobileRideMeasurementsDto? {
-            _ = rideID
-            if let measurementsError {
-                throw measurementsError
-            }
-            return mobileAnalyzeRideMeasurements(samples: [])
-        }
-    }
-
     @MainActor
     func testAtomicDetailBundleLoadingPropagatesErrorsAndHonorsCancellation() async throws {
         let state = MobileRideMapState()
@@ -2201,7 +1814,7 @@ final class RideHistoryModelTests: XCTestCase {
         XCTAssertNil(stateModel.detailRouteError)
         XCTAssertNil(stateModel.detailMusicError)
 
-        let mockQuery = DetailBundleTestQuery(rideID: "mock-empty-ride")
+        let mockQuery = StubRideHistoryQuery(rideID: "mock-empty-ride")
         let mockModel = RideHistoryModel(stateProvider: { mockQuery })
         mockModel.setDateFilter(.allTime)
         await Self.waitUntil("mock GPS-empty ride loads measurements and music state") {
@@ -2248,7 +1861,7 @@ final class RideHistoryModelTests: XCTestCase {
         XCTAssertNil(mockModel.detailMeasurements)
 
         mockQuery.measurementsError = nil
-        let gate = InMemoryHistoryQuery.PageGate()
+        let gate = StubRideHistoryQuery.PageGate()
         mockQuery.projectionGate = gate
         mockModel.selectFromHistoryList("mock-empty-ride")
         await fulfillment(of: [gate.started], timeout: 5)

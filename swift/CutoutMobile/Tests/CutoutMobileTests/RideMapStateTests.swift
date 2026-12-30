@@ -5,12 +5,61 @@ import XCTest
 
 @testable import CutoutMobile
 
-private let vescReply: [UInt8] = [
-    2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104,
-    0, 38, 208, 3,
-]
-
 final class RideMapStateTests: XCTestCase {
+    private static let sampleRoutePoints: [(UInt64, Double)] = [
+        (1_001, 40.0), (2_001, 40.0001), (3_001, 40.0002), (4_001, 40.0003),
+    ]
+
+    private func makeSample(
+        offsetMs: UInt64 = 1_000,
+        latitudeDegrees: Double = 39.7392,
+        longitudeDegrees: Double = -104.9903,
+        horizontalAccuracyMeters: Double = 4
+    ) -> MobilePhoneLocationSampleDto {
+        MobilePhoneLocationSampleDto(
+            wallClockUnixMs: 1_700_000_000_000 + offsetMs,
+            sourceTimestampUnixSeconds: nil,
+            latitudeDegrees: latitudeDegrees,
+            longitudeDegrees: longitudeDegrees,
+            altitudeMeters: 1_600,
+            horizontalAccuracyMeters: horizontalAccuracyMeters,
+            verticalAccuracyMeters: nil,
+            speedMetersPerSecond: nil,
+            speedAccuracyMetersPerSecond: nil,
+            courseDegrees: nil,
+            courseAccuracyDegrees: nil
+        )
+    }
+
+    private func ingest(
+        _ state: MobileRideMapState,
+        at monotonicMs: UInt64,
+        latitude: Double = 40.0,
+        longitude: Double = -105.0,
+        accuracy: Double = 3
+    ) throws -> MobileRideMapDecisionDto {
+        try state.ingestLocation(
+            monotonicMs: monotonicMs,
+            wallClockUnixMs: 1_700_000_000_000 + monotonicMs,
+            latitudeDegrees: latitude,
+            longitudeDegrees: longitude,
+            horizontalAccuracyMeters: accuracy
+        )
+    }
+
+    private func recordRoute(
+        _ state: MobileRideMapState,
+        points: [(UInt64, Double)] = sampleRoutePoints,
+        longitude: Double = -105.0,
+        accuracy: Double = 3
+    ) async throws {
+        for (monotonicMs, latitude) in points {
+            _ = await settle(
+                state,
+                try ingest(state, at: monotonicMs, latitude: latitude, longitude: longitude, accuracy: accuracy)
+            )
+        }
+    }
     func testAsyncHistoryWriteMapsTerminalStorageErrorAndPreservesPolicy() async throws {
         let state = MobileRideMapState()
         let started = try await state.startGpsOnlyCommand(atMs: 1_000, musicHistoryPolicy: .opaqueItem)
@@ -108,19 +157,7 @@ final class RideMapStateTests: XCTestCase {
             _ = try? state.stop(atMs: 2_000)
             _ = try? state.discard()
         }
-        let sample = MobilePhoneLocationSampleDto(
-            wallClockUnixMs: 1_700_000_001_000,
-            sourceTimestampUnixSeconds: nil,
-            latitudeDegrees: 39.7392,
-            longitudeDegrees: -104.9903,
-            altitudeMeters: 1_600,
-            horizontalAccuracyMeters: 4,
-            verticalAccuracyMeters: nil,
-            speedMetersPerSecond: nil,
-            speedAccuracyMetersPerSecond: nil,
-            courseDegrees: nil,
-            courseAccuracyDegrees: nil
-        )
+        let sample = makeSample()
 
         let outcomes = try state.ingestLocationBatchOutcomes(
             recordingToken: started.recordingToken,
@@ -150,18 +187,9 @@ final class RideMapStateTests: XCTestCase {
             _ = try? state.discard()
         }
         let samples = (0..<322).map { index in
-            MobilePhoneLocationSampleDto(
-                wallClockUnixMs: 1_700_000_001_000 + UInt64(index) * 1_000,
-                sourceTimestampUnixSeconds: nil,
-                latitudeDegrees: 39.7392 + Double(index) * 0.00001,
-                longitudeDegrees: -104.9903,
-                altitudeMeters: 1_600,
-                horizontalAccuracyMeters: 4,
-                verticalAccuracyMeters: nil,
-                speedMetersPerSecond: nil,
-                speedAccuracyMetersPerSecond: nil,
-                courseDegrees: nil,
-                courseAccuracyDegrees: nil
+            makeSample(
+                offsetMs: 1_000 + UInt64(index) * 1_000,
+                latitudeDegrees: 39.7392 + Double(index) * 0.00001
             )
         }
 
@@ -190,19 +218,7 @@ final class RideMapStateTests: XCTestCase {
             _ = try? state.stop(atMs: 2_000)
             _ = try? state.discard()
         }
-        let sample = MobilePhoneLocationSampleDto(
-            wallClockUnixMs: 1_700_000_001_000,
-            sourceTimestampUnixSeconds: nil,
-            latitudeDegrees: 39.7392,
-            longitudeDegrees: -104.9903,
-            altitudeMeters: 1_600,
-            horizontalAccuracyMeters: 4,
-            verticalAccuracyMeters: nil,
-            speedMetersPerSecond: nil,
-            speedAccuracyMetersPerSecond: nil,
-            courseDegrees: nil,
-            courseAccuracyDegrees: nil
-        )
+        let sample = makeSample()
 
         XCTAssertThrowsError(
             try state.ingestLocationBatchOutcomes(
@@ -627,41 +643,17 @@ final class RideMapStateTests: XCTestCase {
         }
 
         _ = try state.startGpsOnly(atMs: 100)
-        _ = try state.ingestLocation(
-            monotonicMs: 100,
-            wallClockUnixMs: 1_700_000_000_100,
-            latitudeDegrees: 39.7392,
-            longitudeDegrees: -104.9903,
-            horizontalAccuracyMeters: 4
-        )
+        _ = try ingest(state, at: 100, latitude: 39.7392, longitude: -104.9903, accuracy: 4)
         XCTAssertEqual(
-            try state.ingestLocation(
-                monotonicMs: 100,
-                wallClockUnixMs: 1_700_000_000_100,
-                latitudeDegrees: 39.7392,
-                longitudeDegrees: -104.9903,
-                horizontalAccuracyMeters: 4
-            ),
+            try ingest(state, at: 100, latitude: 39.7392, longitude: -104.9903, accuracy: 4),
             .ignored(reason: .duplicateLocation)
         )
         XCTAssertEqual(
-            try state.ingestLocation(
-                monotonicMs: 99,
-                wallClockUnixMs: 1_700_000_000_099,
-                latitudeDegrees: 39.7393,
-                longitudeDegrees: -104.9902,
-                horizontalAccuracyMeters: 4
-            ),
+            try ingest(state, at: 99, latitude: 39.7393, longitude: -104.9902, accuracy: 4),
             .rejected(reason: .timestampOutOfOrder)
         )
         XCTAssertEqual(
-            try state.ingestLocation(
-                monotonicMs: 102,
-                wallClockUnixMs: 1_700_000_000_102,
-                latitudeDegrees: 39.7393,
-                longitudeDegrees: -104.9902,
-                horizontalAccuracyMeters: 100_001
-            ),
+            try ingest(state, at: 102, latitude: 39.7393, longitude: -104.9902, accuracy: 100_001),
             .rejected(reason: .accuracyTooLow)
         )
     }
@@ -676,7 +668,7 @@ final class RideMapStateTests: XCTestCase {
                 connectionState.beginConnectionAttempt(platformIdentifier: identifier, nowMs: atMs).token
             )
             _ = connectionState.connectionLinkEstablished(token: token)
-            _ = connectionState.observeConnectionNotification(token: token, bytes: Data(vescReply))
+            _ = connectionState.observeConnectionNotification(token: token, bytes: Data(testVescReplyBytes))
             _ = connectionState.resolveDeviceSession(
                 token: token,
                 identificationComplete: false,
@@ -743,7 +735,7 @@ final class RideMapStateTests: XCTestCase {
             connectionState.beginConnectionAttempt(platformIdentifier: "pev-1", nowMs: 150).token
         )
         _ = connectionState.connectionLinkEstablished(token: token)
-        _ = connectionState.observeConnectionNotification(token: token, bytes: Data(vescReply))
+        _ = connectionState.observeConnectionNotification(token: token, bytes: Data(testVescReplyBytes))
         _ = connectionState.resolveDeviceSession(token: token, identificationComplete: true, nowMs: 200)
         let initialAdmission = try await settleAdmission(
             state,
@@ -830,22 +822,7 @@ final class RideMapStateTests: XCTestCase {
     func testMapStateProjectsBoundedLiveRouteAndRejectsInvalidBudget() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 1_000)
-        for (monotonicMs, latitudeDegrees) in [
-            (1_001, 40.0),
-            (2_001, 40.0001),
-            (3_001, 40.0002),
-            (4_001, 40.0003),
-        ] {
-            _ = await settle(
-                state,
-                try state.ingestLocation(
-                    monotonicMs: UInt64(monotonicMs),
-                    wallClockUnixMs: 1_700_000_000_000 + UInt64(monotonicMs),
-                    latitudeDegrees: latitudeDegrees,
-                    longitudeDegrees: -105.0,
-                    horizontalAccuracyMeters: 3
-                ))
-        }
+        try await recordRoute(state)
 
         let projection = try state.projectPoints(
             budget: 2,
@@ -877,21 +854,7 @@ final class RideMapStateTests: XCTestCase {
     func testMapStateProjectsCanonicalBackgroundGapCount() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 1_000)
-
-        for (monotonicMs, latitudeDegrees) in [
-            (1_001, 40.0),
-            (40_001, 40.0001),
-        ] {
-            _ = await settle(
-                state,
-                try state.ingestLocation(
-                    monotonicMs: UInt64(monotonicMs),
-                    wallClockUnixMs: 1_700_000_000_000 + UInt64(monotonicMs),
-                    latitudeDegrees: latitudeDegrees,
-                    longitudeDegrees: -105.0,
-                    horizontalAccuracyMeters: 3
-                ))
-        }
+        try await recordRoute(state, points: [(1_001, 40.0), (40_001, 40.0001)])
 
         let projection = try state.projectPoints(budget: 8)
         XCTAssertEqual(projection.backgroundGapCount, 1)
@@ -902,15 +865,7 @@ final class RideMapStateTests: XCTestCase {
     func testLiveProjectionCancellationIsTypedAndLeavesCompatibilityPathUsable() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 1_000)
-        _ = await settle(
-            state,
-            try state.ingestLocation(
-                monotonicMs: 1_001,
-                wallClockUnixMs: 1_700_000_001_001,
-                latitudeDegrees: 40,
-                longitudeDegrees: -105,
-                horizontalAccuracyMeters: 3
-            ))
+        try await recordRoute(state, points: [(1_001, 40)])
 
         let cancellation = MobileLiveRideMapProjectionCancellation()
         cancellation.cancel()
@@ -926,15 +881,7 @@ final class RideMapStateTests: XCTestCase {
     func testStoredProjectionHonorsRustCancellationToken() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 1_000)
-        _ = await settle(
-            state,
-            try state.ingestLocation(
-                monotonicMs: 1_001,
-                wallClockUnixMs: 1_700_000_001_001,
-                latitudeDegrees: 40,
-                longitudeDegrees: -105,
-                horizontalAccuracyMeters: 3
-            ))
+        try await recordRoute(state, points: [(1_001, 40)])
         let rideID = try state.stop(atMs: 2_000).rideID
         _ = try state.save()
 
@@ -957,23 +904,7 @@ final class RideMapStateTests: XCTestCase {
     func testStoredProjectionUsesRustBoundedRouteContract() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 1_000)
-
-        for (offset, latitudeDegrees) in [
-            (1_001, 40.0),
-            (2_001, 40.0001),
-            (3_001, 40.0002),
-            (4_001, 40.0003),
-        ] {
-            _ = await settle(
-                state,
-                try state.ingestLocation(
-                    monotonicMs: UInt64(offset),
-                    wallClockUnixMs: 1_700_000_000_000 + UInt64(offset),
-                    latitudeDegrees: latitudeDegrees,
-                    longitudeDegrees: -105.0,
-                    horizontalAccuracyMeters: 3
-                ))
-        }
+        try await recordRoute(state)
 
         let rideID = try state.stop(atMs: 4_001).rideID
         _ = try state.save()
@@ -992,23 +923,7 @@ final class RideMapStateTests: XCTestCase {
     func testCurrentRouteProjectionRetainsTheDurableRouteAfterLiveUpdates() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 1_000)
-
-        for (offset, latitudeDegrees) in [
-            (1_001, 40.0),
-            (2_001, 40.0001),
-            (3_001, 40.0002),
-            (4_001, 40.0003),
-        ] {
-            _ = await settle(
-                state,
-                try state.ingestLocation(
-                    monotonicMs: UInt64(offset),
-                    wallClockUnixMs: 1_700_000_000_000 + UInt64(offset),
-                    latitudeDegrees: latitudeDegrees,
-                    longitudeDegrees: -105.0,
-                    horizontalAccuracyMeters: 3
-                ))
-        }
+        try await recordRoute(state)
 
         let projection = try state.projectCurrentRoutePoints(budget: 2)
 
@@ -1029,13 +944,7 @@ final class RideMapStateTests: XCTestCase {
             for offset in offsets {
                 let monotonicMs = UInt64(1_001 + offset)
                 // One E7 coordinate unit per millisecond keeps distinct points at about 11 m/s.
-                let decision = try state.ingestLocation(
-                    monotonicMs: monotonicMs,
-                    wallClockUnixMs: 1_700_000_000_000 + monotonicMs,
-                    latitudeDegrees: 40.0 + Double(offset) * 0.0000001,
-                    longitudeDegrees: -105.0,
-                    horizontalAccuracyMeters: 3
-                )
+                let decision = try ingest(state, at: monotonicMs, latitude: 40.0 + Double(offset) * 0.0000001)
                 guard case .pending = decision else { return XCTFail("Point \(offset) returned \(decision)") }
             }
             let outcomes = try await state.checkpoint()
@@ -1071,26 +980,11 @@ final class RideMapStateTests: XCTestCase {
     func testStaticLocationsAdvanceObservationWithoutAddingPointsOrCreatingAGap() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 1_000)
-        _ = await settle(
-            state,
-            try state.ingestLocation(
-                monotonicMs: 1_000,
-                wallClockUnixMs: 1_700_000_001_000,
-                latitudeDegrees: 40.0,
-                longitudeDegrees: -105.0,
-                horizontalAccuracyMeters: 3
-            ))
+        try await recordRoute(state, points: [(1_000, 40.0)])
 
         for second in 2...41 {
-            let monotonicMs = UInt64(second) * 1_000
             XCTAssertEqual(
-                try state.ingestLocation(
-                    monotonicMs: monotonicMs,
-                    wallClockUnixMs: 1_700_000_000_000 + monotonicMs,
-                    latitudeDegrees: 40.0,
-                    longitudeDegrees: -105.0,
-                    horizontalAccuracyMeters: 3
-                ),
+                try ingest(state, at: UInt64(second) * 1_000),
                 .ignored(reason: .duplicateLocation)
             )
         }
@@ -1098,15 +992,7 @@ final class RideMapStateTests: XCTestCase {
         let stationary = try XCTUnwrap(state.currentSnapshot(atMs: 41_000))
         XCTAssertEqual(stationary.summary.pointCount, 1)
         XCTAssertEqual(stationary.summary.durationMilliseconds, 40_000)
-        _ = await settle(
-            state,
-            try state.ingestLocation(
-                monotonicMs: 42_000,
-                wallClockUnixMs: 1_700_000_042_000,
-                latitudeDegrees: 40.00001,
-                longitudeDegrees: -105.0,
-                horizontalAccuracyMeters: 3
-            ))
+        try await recordRoute(state, points: [(42_000, 40.00001)])
 
         let points = try state.pointsAfter(afterCursor: nil, limit: 10).points
         XCTAssertEqual(points.map(\.sequence), [0, 1])

@@ -5,6 +5,20 @@ import XCTest
 @testable import CutoutMobile
 
 final class DeviceControlsTests: XCTestCase {
+    private func connectAero(_ state: CutoutSessionStateHandle) throws -> ConnectionAttemptToken {
+        let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "A", nowMs: 0).token)
+        _ = state.connectionLinkEstablished(token: token)
+        _ = state.observeConnectionNotification(token: token, bytes: testAeroIdentityFrame)
+        _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
+        _ = state.ingestDeviceSession(
+            token: token,
+            input: MobileSessionInputDto(
+                kind: .linkUp, monotonicMs: .init(milliseconds: 1), maxWriteLen: nil,
+                channel: Data(), bytes: Data()
+            ))
+        return token
+    }
+
     func testUnknownConnectionHasNoInventedControls() {
         let state = CutoutSessionStateHandle()
         let attempt = state.beginConnectionAttempt(platformIdentifier: "unknown", nowMs: 0)
@@ -18,19 +32,7 @@ final class DeviceControlsTests: XCTestCase {
 
     func testHornDoesNotNeedTelemetryOrStationaryArming() throws {
         let state = CutoutSessionStateHandle()
-        let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "A", nowMs: 0).token)
-        _ = state.connectionLinkEstablished(token: token)
-        var frame = Data(repeating: 0, count: 42)
-        frame.replaceSubrange(0..<4, with: [0xdc, 0x5a, 0x5c, 38])
-        frame.replaceSubrange(28..<30, with: [0xa7, 0xf8])
-        _ = state.observeConnectionNotification(token: token, bytes: frame)
-        _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
-        _ = state.ingestDeviceSession(
-            token: token,
-            input: MobileSessionInputDto(
-                kind: .linkUp, monotonicMs: .init(milliseconds: 1), maxWriteLen: nil,
-                channel: Data(), bytes: Data()
-            ))
+        let token = try connectAero(state)
         let result = try state.submitAction(token: token, id: .horn, monotonicMs: 2)
         XCTAssertNil(result.telemetry.speed)
         XCTAssertNil(result.result.error)
@@ -41,24 +43,12 @@ final class DeviceControlsTests: XCTestCase {
 
     func testSemanticSubmissionKeepsRequestedValueAndOwningAttempt() throws {
         let state = CutoutSessionStateHandle()
-        let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "A", nowMs: 0).token)
-        _ = state.connectionLinkEstablished(token: token)
-        var frame = Data(repeating: 0, count: 42)
-        frame.replaceSubrange(0..<4, with: [0xdc, 0x5a, 0x5c, 38])
-        frame.replaceSubrange(28..<30, with: [0xa7, 0xf8])
-        _ = state.observeConnectionNotification(token: token, bytes: frame)
-        _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
-        _ = state.ingestDeviceSession(
-            token: token,
-            input: MobileSessionInputDto(
-                kind: .linkUp, monotonicMs: .init(milliseconds: 1), maxWriteLen: nil,
-                channel: Data(), bytes: Data()
-            ))
+        let token = try connectAero(state)
         _ = state.ingestDeviceSession(
             token: token,
             input: MobileSessionInputDto(
                 kind: .notification, monotonicMs: .init(milliseconds: 1), maxWriteLen: nil,
-                channel: BluetoothUuid.bluetooth16(0xffe1).bytes, bytes: frame
+                channel: BluetoothUuid.bluetooth16(0xffe1).bytes, bytes: testAeroIdentityFrame
             ))
         let requested = DeviceSettingValue.boolean(value: true)
         _ = try state.submitSetting(token: token, id: .highBeam, value: requested, monotonicMs: 2)

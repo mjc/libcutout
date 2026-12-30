@@ -1307,11 +1307,18 @@ final class MusicFeatureModelTests: XCTestCase {
     }
 
     #if canImport(MediaPlayer) && os(iOS)
-        func testActualMonitorTaskUsesPassiveAuthorizationAndCancelsOnBackground() async throws {
+        private func makeMonitorHarness(
+            monitoringEnabled: Bool = false
+        ) throws -> (
+            suite: (name: String, defaults: UserDefaults),
+            monitoring: MusicMonitoringPreferenceStore,
+            monitor: TestAppleMusicMonitor,
+            pollWaiter: TestMusicMonitorPollWaiter,
+            model: MusicFeatureModel
+        ) {
             let suite = try makeDefaults()
-            defer { suite.defaults.removePersistentDomain(forName: suite.name) }
             let monitoring = MusicMonitoringPreferenceStore(defaults: suite.defaults)
-            monitoring.setEnabled(true)
+            if monitoringEnabled { monitoring.setEnabled(true) }
             let monitor = TestAppleMusicMonitor()
             let pollWaiter = TestMusicMonitorPollWaiter()
             let model = makeModel(
@@ -1322,6 +1329,12 @@ final class MusicFeatureModelTests: XCTestCase {
                     await pollWaiter.wait(until: deadlineMs)
                 }
             )
+            return (suite, monitoring, monitor, pollWaiter, model)
+        }
+
+        func testActualMonitorTaskUsesPassiveAuthorizationAndCancelsOnBackground() async throws {
+            let (suite, _, monitor, pollWaiter, model) = try makeMonitorHarness(monitoringEnabled: true)
+            defer { suite.defaults.removePersistentDomain(forName: suite.name) }
 
             model.start(sceneIsActive: true)
             await waitUntil("first monitor poll") { pollWaiter.startedCount == 1 }
@@ -1358,20 +1371,8 @@ final class MusicFeatureModelTests: XCTestCase {
         }
 
         func testExplicitShutdownInvalidatesLateMonitorObservationBeforeAdapterTeardown() async throws {
-            let suite = try makeDefaults()
+            let (suite, _, monitor, pollWaiter, model) = try makeMonitorHarness(monitoringEnabled: true)
             defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-            let monitoring = MusicMonitoringPreferenceStore(defaults: suite.defaults)
-            monitoring.setEnabled(true)
-            let monitor = TestAppleMusicMonitor()
-            let pollWaiter = TestMusicMonitorPollWaiter()
-            let model = makeModel(
-                defaults: suite.defaults,
-                monitoringPreferenceStore: monitoring,
-                appleMonitor: monitor,
-                monitorPollWaiter: { deadlineMs, _ in
-                    await pollWaiter.wait(until: deadlineMs)
-                }
-            )
 
             model.start(sceneIsActive: true)
             await waitUntil("monitor poll before shutdown") { pollWaiter.startedCount == 1 }
@@ -1449,17 +1450,8 @@ final class MusicFeatureModelTests: XCTestCase {
         }
 
         func testExplicitConnectAllowsAuthorizationPrompt() async throws {
-            let suite = try makeDefaults()
+            let (suite, _, monitor, pollWaiter, model) = try makeMonitorHarness()
             defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-            let monitor = TestAppleMusicMonitor()
-            let pollWaiter = TestMusicMonitorPollWaiter()
-            let model = makeModel(
-                defaults: suite.defaults,
-                appleMonitor: monitor,
-                monitorPollWaiter: { deadlineMs, _ in
-                    await pollWaiter.wait(until: deadlineMs)
-                }
-            )
 
             model.connect()
             await waitUntil("explicit authorization monitor poll") { pollWaiter.startedCount == 1 }
@@ -1473,17 +1465,8 @@ final class MusicFeatureModelTests: XCTestCase {
         }
 
         func testConnectAllowsAuthorizationPromptForUnauthorizedSnapshot() async throws {
-            let suite = try makeDefaults()
+            let (suite, _, monitor, pollWaiter, model) = try makeMonitorHarness()
             defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-            let monitor = TestAppleMusicMonitor()
-            let pollWaiter = TestMusicMonitorPollWaiter()
-            let model = makeModel(
-                defaults: suite.defaults,
-                appleMonitor: monitor,
-                monitorPollWaiter: { deadlineMs, _ in
-                    await pollWaiter.wait(until: deadlineMs)
-                }
-            )
             let unauthorized = MusicProviderObservation(
                 snapshot: monitor.unauthorizedSnapshot(observedAtMs: 1_000)
             )
@@ -1509,17 +1492,8 @@ final class MusicFeatureModelTests: XCTestCase {
             ]
 
             for state in states {
-                let suite = try makeDefaults()
+                let (suite, _, monitor, pollWaiter, model) = try makeMonitorHarness()
                 defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-                let monitor = TestAppleMusicMonitor()
-                let pollWaiter = TestMusicMonitorPollWaiter()
-                let model = makeModel(
-                    defaults: suite.defaults,
-                    appleMonitor: monitor,
-                    monitorPollWaiter: { deadlineMs, _ in
-                        await pollWaiter.wait(until: deadlineMs)
-                    }
-                )
                 let ingested = await model.ingestObservationAsync(observation(atMs: 1_000, state: state))
                 XCTAssertTrue(ingested, "seed \(state)")
 
@@ -1536,25 +1510,14 @@ final class MusicFeatureModelTests: XCTestCase {
         }
 
         func testColdStartRestoreUsesPassiveAuthorizationAndShowsPlayer() async throws {
-            let suite = try makeDefaults()
-            defer { suite.defaults.removePersistentDomain(forName: suite.name) }
             let visibility = MusicPlayerVisibilityStore()
             let wasHidden = visibility.isHidden
             visibility.setHidden(true)
             defer { visibility.setHidden(wasHidden) }
+            let (suite, monitoring, monitor, pollWaiter, model) = try makeMonitorHarness()
+            defer { suite.defaults.removePersistentDomain(forName: suite.name) }
 
-            let monitoring = MusicMonitoringPreferenceStore(defaults: suite.defaults)
             XCTAssertFalse(monitoring.isEnabled)
-            let monitor = TestAppleMusicMonitor()
-            let pollWaiter = TestMusicMonitorPollWaiter()
-            let model = makeModel(
-                defaults: suite.defaults,
-                monitoringPreferenceStore: monitoring,
-                appleMonitor: monitor,
-                monitorPollWaiter: { deadlineMs, _ in
-                    await pollWaiter.wait(until: deadlineMs)
-                }
-            )
             XCTAssertNil(model.settingsNowPlaying)
             XCTAssertTrue(model.isPlayerHidden)
 
@@ -1576,25 +1539,12 @@ final class MusicFeatureModelTests: XCTestCase {
         }
 
         func testRestorePlayerPreservesCurrentFeedbackWhenMonitorIsAlreadyActive() async throws {
-            let suite = try makeDefaults()
-            defer { suite.defaults.removePersistentDomain(forName: suite.name) }
             let visibility = MusicPlayerVisibilityStore()
             let wasHidden = visibility.isHidden
             visibility.setHidden(true)
             defer { visibility.setHidden(wasHidden) }
-
-            let monitoring = MusicMonitoringPreferenceStore(defaults: suite.defaults)
-            monitoring.setEnabled(true)
-            let monitor = TestAppleMusicMonitor()
-            let pollWaiter = TestMusicMonitorPollWaiter()
-            let model = makeModel(
-                defaults: suite.defaults,
-                monitoringPreferenceStore: monitoring,
-                appleMonitor: monitor,
-                monitorPollWaiter: { deadlineMs, _ in
-                    await pollWaiter.wait(until: deadlineMs)
-                }
-            )
+            let (suite, _, monitor, pollWaiter, model) = try makeMonitorHarness(monitoringEnabled: true)
+            defer { suite.defaults.removePersistentDomain(forName: suite.name) }
 
             model.connect()
             await waitUntil("active music monitor poll") { pollWaiter.startedCount == 1 }
@@ -1992,83 +1942,14 @@ private struct HistoricalRideQuery: FixtureRideHistoryQuerying {
     @MainActor
     private final class MusicMonitorSessionDriver: CutoutSessionDriving {
         let rideSessionStateHandle = CutoutSessionStateHandle()
-        var onDisplayStateChange: ((RideDisplayState) -> Void)?
-        var onPhaseChange: ((SessionConnectionPresentation) -> Void)?
-        var onReconnectScheduled: ((SessionConnectionRetry) -> Void)?
-        var onCaptureEvent: ((CaptureEvent) -> Void)?
-        var onScanStateChange: ((DevicePickerScanState) -> Void)?
-        var onSettingsChange: ((DeviceSettings) -> Void)?
-        var onFaultHistoryReadbackChange: ((FaultHistoryReadback?) -> Void)?
-        var onBmsSnapshotChange: ((BmsSnapshot?) -> Void)?
-        var onPhoneLocationSnapshotChange: ((MobilePhoneLocationSnapshotDto, MonotonicMilliseconds) -> Void)?
-        var onRideMapDecisionChange: ((MobileRideMapSnapshotDto, MobileRideMapDecisionDto) -> Void)?
-        var onRideMapSnapshotChange: ((MobileRideMapSnapshotDto) -> Void)?
-        var onRideMapErrorChange: ((MobileRideMapErrorEvent) -> Void)?
-        var onRideMapAvailabilityChange: ((MobileRideMapAvailability) -> Void)?
-        var onProtocolIdentityCandidateChange: ((DevicePickerDiscoveryCandidate?) -> Void)?
-        var onBluetoothRestorationResolved: ((String?) -> Void)?
-        var protocolIdentityCandidate: DevicePickerDiscoveryCandidate? { nil }
-        var electricUnicycleModel: ElectricUnicycleModel? { nil }
-        var settings: DeviceSettings { rideSessionStateHandle.settings() }
 
-        func start() {}
-        func pair(platformIdentifier: String) -> Bool { false }
-        func pair(platformIdentifier: String, model: ElectricUnicycleModel) -> Bool { false }
-        func probe(platformIdentifier: String) -> Bool { false }
-        func recordOnly(platformIdentifier: String, note: String?, annotations: [String]) -> Bool { false }
         func changeCaptureLabel(
-            generation: CaptureGeneration,
-            action: MobileCaptureLabelActionDto
+            generation _: CaptureGeneration,
+            action _: MobileCaptureLabelActionDto
         ) throws -> [MobileCaptureLabelDto] { [] }
-        func recordCaptureSettingsObservation(
-            generation _: CaptureGeneration, draft _: MobileCaptureSettingsDraftDto
-        ) async throws -> MobileCaptureSettingsObservationDto {
-            throw MobileCaptureResearchError.NotRecording
-        }
-        func captureSettingsObservations(generation _: CaptureGeneration) throws
-            -> [MobileCaptureSettingsObservationDto]
-        {
-            throw MobileCaptureResearchError.NotRecording
-        }
-        func captureSettingsReadbackBatch(
-            generation _: CaptureGeneration, requests _: [MobileCaptureResearchReadbackRequestDto]
-        ) async throws -> [MobileCaptureResearchReadbackDto] {
-            throw MobileCaptureResearchError.NotRecording
-        }
-        func annotateCapture(key: String, value: String) -> Bool { false }
         func flushCapture() async -> Bool { true }
         func finishCapture() async -> Bool { true }
-        func disconnectAndScan() {}
-        func submitDeviceSetting(token: ConnectionAttemptToken, id: DeviceSettingID, value: DeviceSettingValue) throws {
-        }
-        func submitDeviceAction(token: ConnectionAttemptToken, id: DeviceActionID) throws {}
         func now() -> MonotonicMilliseconds { MonotonicMilliseconds(0) }
-        func startRideMapGpsOnly(atMs: UInt64, musicHistoryPolicy: MobileMusicHistoryPolicyDto) async throws
-            -> MobileRideMapSnapshotDto
-        {
-            throw MobileRideMapError.storageError("ride map unavailable")
-        }
-        func pauseRideMap(expected _: MobileRideMapCommandTokenDto, atMs _: UInt64) async throws
-            -> MobileRideMapSnapshotDto
-        {
-            throw MobileRideMapError.storageError("ride map unavailable")
-        }
-        func resumeRideMap(expected _: MobileRideMapCommandTokenDto, atMs _: UInt64) async throws
-            -> MobileRideMapSnapshotDto
-        {
-            throw MobileRideMapError.storageError("ride map unavailable")
-        }
-        func stopRideMap(expected _: MobileRideMapCommandTokenDto, atMs _: UInt64) async throws
-            -> MobileRideMapSnapshotDto
-        {
-            throw MobileRideMapError.storageError("ride map unavailable")
-        }
-        func saveRideMap(expected _: MobileRideMapCommandTokenDto) async throws -> MobileRideMapSnapshotDto {
-            throw MobileRideMapError.storageError("ride map unavailable")
-        }
-        func discardRideMap(expected _: MobileRideMapCommandTokenDto) async throws -> MobileRideMapSnapshotDto {
-            throw MobileRideMapError.storageError("ride map unavailable")
-        }
     }
 
     @MainActor

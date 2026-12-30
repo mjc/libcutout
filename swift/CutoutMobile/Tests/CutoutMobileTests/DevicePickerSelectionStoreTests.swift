@@ -7,9 +7,7 @@ import XCTest
 final class DevicePickerSelectionStoreTests: XCTestCase {
     func testVehicleKindUsesExistingDatabaseAndDoesNotChangeNamesOrSelection() throws {
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
-        let suiteName = "DevicePickerSelectionStoreTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (suiteName, defaults) = try makeIsolatedDefaultsSuite()
         let first = "controller-a-\(UUID().uuidString)"
         let second = "controller-b-\(UUID().uuidString)"
         let selected = try database.selectedDevice()
@@ -29,20 +27,16 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
         XCTAssertTrue((defaults.persistentDomain(forName: suiteName) ?? [:]).isEmpty)
     }
 
-    func testVehicleKindDoesNotInventPreferenceOnlyPersistence() {
-        let suiteName = "DevicePickerSelectionStoreTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+    func testVehicleKindDoesNotInventPreferenceOnlyPersistence() throws {
+        let defaults = try makeIsolatedDefaults()
         let store = DevicePickerSelectionStore(defaults: defaults)
         XCTAssertThrowsError(try store.userVehicleKind(for: "controller")) {
             XCTAssertEqual($0 as? DeviceVehicleSelectionError, .persistenceUnavailable)
         }
     }
 
-    func testSelectedDeviceStorePersistsAndClearsPlatformIdentifier() {
-        let suiteName = "DevicePickerSelectionStoreTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+    func testSelectedDeviceStorePersistsAndClearsPlatformIdentifier() throws {
+        let defaults = try makeIsolatedDefaults()
 
         let store = DevicePickerSelectionStore(defaults: defaults)
 
@@ -64,10 +58,8 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
         XCTAssertEqual(store.displayName(for: "ios-local-aero"), "NF2557")
     }
 
-    func testPlatformIdentifierIsNotSavedAsDeviceName() {
-        let suiteName = "DevicePickerSelectionStoreTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+    func testPlatformIdentifierIsNotSavedAsDeviceName() throws {
+        let defaults = try makeIsolatedDefaults()
 
         let store = DevicePickerSelectionStore(defaults: defaults)
         store.save(platformIdentifier: "ios-local-aero", displayName: "ios-local-aero")
@@ -76,9 +68,7 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
     }
 
     func testLegacyDeviceNameIsRemovedAfterDatabaseMigration() throws {
-        let suiteName = "DevicePickerSelectionStoreTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let platformIdentifier = "ios-local-aero-\(UUID().uuidString)"
         let key = "io.cutout.devicePicker.deviceName.\(platformIdentifier)"
@@ -91,10 +81,8 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
         XCTAssertEqual(store.displayName(for: platformIdentifier), "NF2557")
     }
 
-    func testInvalidLegacyDeviceNameIsRemovedDuringLookup() {
-        let suiteName = "DevicePickerSelectionStoreTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+    func testInvalidLegacyDeviceNameIsRemovedDuringLookup() throws {
+        let defaults = try makeIsolatedDefaults()
 
         let platformIdentifier = "ios-local-aero-\(UUID().uuidString)"
         let key = "io.cutout.devicePicker.deviceName.\(platformIdentifier)"
@@ -122,9 +110,7 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
             }
         }
 
-        let suiteName = "DevicePickerSelectionStoreTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let identifier = "ios-local-aero-\(UUID().uuidString)"
         let selectionKey = "io.cutout.devicePicker.selectedPlatformIdentifier"
@@ -155,9 +141,7 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
 
     func testDatabaseFailureDuringClearThrowsAndLoadFailsClosed() throws {
         let database = StubSelectionDatabase()
-        let suiteName = "DevicePickerSelectionStoreTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let store = DevicePickerSelectionStore(database: database, defaults: defaults)
         store.save(platformIdentifier: "ios-local-aero", displayName: "NF2557")
@@ -172,9 +156,7 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
     }
 
     func testAutoConnectEnabledDefaultsTrueAndPersistsChanges() throws {
-        let suiteName = "DevicePickerSelectionStoreTests.autoConnect.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let store = DevicePickerSelectionStore(defaults: defaults)
         XCTAssertTrue(store.autoConnectEnabled)
@@ -193,9 +175,7 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
         let databaseStore = DevicePickerSelectionStore(database: database)
         defer { databaseStore.setAutoConnectEnabled(true) }
 
-        let suiteName = "DevicePickerSelectionStoreTests.autoConnectDB.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let legacyKey = "io.cutout.devicePicker.autoConnectEnabled"
 
         databaseStore.setAutoConnectEnabled(true)
@@ -222,9 +202,7 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
     func testDatabaseAutoConnectFailureReturnsRustDefaultAndPreservesLegacyKey() throws {
         let database = StubSelectionDatabase()
         database.isClosed = true
-        let suiteName = "DevicePickerSelectionStoreTests.autoConnectFail.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let legacyKey = "io.cutout.devicePicker.autoConnectEnabled"
         defaults.set(false, forKey: legacyKey)
 
@@ -238,9 +216,7 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
 
     func testDatabaseAutoConnectWriteReportsSuccessAndFailure() throws {
         let database = StubSelectionDatabase()
-        let suiteName = "DevicePickerSelectionStoreTests.autoConnectWriteResult.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let store = DevicePickerSelectionStore(database: database, defaults: defaults)
 
         XCTAssertTrue(store.setAutoConnectEnabled(false))
@@ -255,34 +231,32 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
 }
 
 private final class StubSelectionDatabase: DevicePickerSelectionDatabase {
-    enum StubError: Error { case closed }
-
     var isClosed = false
     private var selected: String?
     private var names: [String: String] = [:]
     private var autoConnect: Bool?
 
     func userVehicleKind(platformIdentifier _: String) throws -> MobileVehicleKindDto? {
-        if isClosed { throw StubError.closed }
+        if isClosed { throw TestStubDatabaseError.closed }
         return nil
     }
 
     func saveDeviceName(
         platformIdentifier: String, displayName: String, updatedAtMilliseconds _: UInt64
     ) throws {
-        if isClosed { throw StubError.closed }
+        if isClosed { throw TestStubDatabaseError.closed }
         names[platformIdentifier] = displayName
     }
 
     func clearSelectedDevice() throws {
-        if isClosed { throw StubError.closed }
+        if isClosed { throw TestStubDatabaseError.closed }
         selected = nil
     }
 
     func rememberSelectedDevice(
         platformIdentifier: String, displayName: String?, updatedAtMilliseconds _: UInt64
     ) throws {
-        if isClosed { throw StubError.closed }
+        if isClosed { throw TestStubDatabaseError.closed }
         selected = platformIdentifier
         if let displayName { names[platformIdentifier] = displayName }
     }
@@ -291,7 +265,7 @@ private final class StubSelectionDatabase: DevicePickerSelectionDatabase {
         requestedPlatformIdentifier: String?, legacyPlatformIdentifier _: String?,
         legacyDisplayName _: String?, updatedAtMilliseconds _: UInt64
     ) throws -> MobileRememberedDeviceDto {
-        if isClosed { throw StubError.closed }
+        if isClosed { throw TestStubDatabaseError.closed }
         return MobileRememberedDeviceDto(
             platformIdentifier: selected,
             displayName: (requestedPlatformIdentifier ?? selected).flatMap { names[$0] },
@@ -299,7 +273,7 @@ private final class StubSelectionDatabase: DevicePickerSelectionDatabase {
     }
 
     func resolveAutoConnectEnabled(legacyEnabled: Bool?) throws -> MobileAutoConnectPreferenceDto {
-        if isClosed { throw StubError.closed }
+        if isClosed { throw TestStubDatabaseError.closed }
         if let legacyEnabled {
             if autoConnect == nil {
                 autoConnect = legacyEnabled
@@ -316,7 +290,7 @@ private final class StubSelectionDatabase: DevicePickerSelectionDatabase {
     }
 
     func saveAutoConnectEnabled(enabled: Bool) throws -> Bool {
-        if isClosed { throw StubError.closed }
+        if isClosed { throw TestStubDatabaseError.closed }
         autoConnect = enabled
         return enabled
     }

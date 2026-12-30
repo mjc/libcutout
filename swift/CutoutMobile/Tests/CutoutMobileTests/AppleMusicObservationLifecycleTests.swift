@@ -5,15 +5,35 @@ import XCTest
 
 @MainActor
 final class AppleMusicObservationBridgeTests: XCTestCase {
-    func testBackgroundTeardownRejectsQueuedCallbacksAndRestartsOneSubscription() async {
+    private func makeHarness(
+        playerStateTimeout: Duration? = nil
+    ) -> (
+        AppleMusicObservationServiceSpy, MobileMusicProviderLifecycle, MusicProviderEffectExecutor,
+        AppleMusicObservationBridge
+    ) {
         let service = AppleMusicObservationServiceSpy()
         let rustLifecycle = MobileMusicProviderLifecycle()
         let effects = MusicProviderEffectExecutor()
-        let lifecycle = AppleMusicObservationBridge(
-            service: service,
-            lifecycle: rustLifecycle,
-            effects: effects
-        )
+        let lifecycle =
+            if let playerStateTimeout {
+                AppleMusicObservationBridge(
+                    service: service,
+                    lifecycle: rustLifecycle,
+                    effects: effects,
+                    playerStateTimeout: playerStateTimeout
+                )
+            } else {
+                AppleMusicObservationBridge(
+                    service: service,
+                    lifecycle: rustLifecycle,
+                    effects: effects
+                )
+            }
+        return (service, rustLifecycle, effects, lifecycle)
+    }
+
+    func testBackgroundTeardownRejectsQueuedCallbacksAndRestartsOneSubscription() async {
+        let (service, rustLifecycle, effects, lifecycle) = makeHarness()
         var received = [MusicProviderObservation]()
 
         await lifecycle.startMonitoring(observedAtMs: { 10 }) { received.append($0) }
@@ -50,14 +70,7 @@ final class AppleMusicObservationBridgeTests: XCTestCase {
     }
 
     func testStalledOldServiceReadCannotReplaceRestartedMetadata() async {
-        let service = AppleMusicObservationServiceSpy()
-        let rustLifecycle = MobileMusicProviderLifecycle()
-        let effects = MusicProviderEffectExecutor()
-        let lifecycle = AppleMusicObservationBridge(
-            service: service,
-            lifecycle: rustLifecycle,
-            effects: effects
-        )
+        let (service, rustLifecycle, effects, lifecycle) = makeHarness()
         var received = [MusicProviderObservation]()
 
         await lifecycle.startMonitoring(observedAtMs: { 10 }) { received.append($0) }
@@ -85,15 +98,7 @@ final class AppleMusicObservationBridgeTests: XCTestCase {
     }
 
     func testTimedOutReadReleasesTheReadSlotForRecovery() async {
-        let service = AppleMusicObservationServiceSpy()
-        let rustLifecycle = MobileMusicProviderLifecycle()
-        let effects = MusicProviderEffectExecutor()
-        let lifecycle = AppleMusicObservationBridge(
-            service: service,
-            lifecycle: rustLifecycle,
-            effects: effects,
-            playerStateTimeout: .zero
-        )
+        let (service, rustLifecycle, effects, lifecycle) = makeHarness(playerStateTimeout: .zero)
         let clock = AppleMusicTestClock(nowMs: 10)
 
         await lifecycle.startMonitoring(observedAtMs: { clock.nowMs }) { _ in }
@@ -124,13 +129,7 @@ final class AppleMusicObservationBridgeTests: XCTestCase {
     }
 
     func testTimedOutReadPublishesAStaleObservationWithNewerTimestamp() async {
-        let service = AppleMusicObservationServiceSpy()
-        let rustLifecycle = MobileMusicProviderLifecycle()
-        let effects = MusicProviderEffectExecutor()
-        let lifecycle = AppleMusicObservationBridge(
-            service: service,
-            lifecycle: rustLifecycle,
-            effects: effects,
+        let (service, rustLifecycle, effects, lifecycle) = makeHarness(
             playerStateTimeout: .milliseconds(20)
         )
         var received = [MusicProviderObservation]()
@@ -161,14 +160,7 @@ final class AppleMusicObservationBridgeTests: XCTestCase {
     }
 
     func testRestartImmediatelyInvalidatesThePreviousLiveProjection() async {
-        let service = AppleMusicObservationServiceSpy()
-        let rustLifecycle = MobileMusicProviderLifecycle()
-        let effects = MusicProviderEffectExecutor()
-        let lifecycle = AppleMusicObservationBridge(
-            service: service,
-            lifecycle: rustLifecycle,
-            effects: effects
-        )
+        let (service, rustLifecycle, effects, lifecycle) = makeHarness()
         var received = [MusicProviderObservation]()
 
         await lifecycle.startMonitoring(observedAtMs: { 10 }) { received.append($0) }
@@ -190,14 +182,7 @@ final class AppleMusicObservationBridgeTests: XCTestCase {
     }
 
     func testNotificationDuringReadSchedulesOneCoalescedRefresh() async {
-        let service = AppleMusicObservationServiceSpy()
-        let rustLifecycle = MobileMusicProviderLifecycle()
-        let effects = MusicProviderEffectExecutor()
-        let lifecycle = AppleMusicObservationBridge(
-            service: service,
-            lifecycle: rustLifecycle,
-            effects: effects
-        )
+        let (service, rustLifecycle, effects, lifecycle) = makeHarness()
 
         await lifecycle.startMonitoring(observedAtMs: { 20 }) { _ in }
         lifecycle.refresh(observedAtMs: 10)
@@ -217,14 +202,7 @@ final class AppleMusicObservationBridgeTests: XCTestCase {
     }
 
     func testPassiveObservationReadsOnlyTheCache() async {
-        let service = AppleMusicObservationServiceSpy()
-        let rustLifecycle = MobileMusicProviderLifecycle()
-        let effects = MusicProviderEffectExecutor()
-        let lifecycle = AppleMusicObservationBridge(
-            service: service,
-            lifecycle: rustLifecycle,
-            effects: effects
-        )
+        let (service, rustLifecycle, effects, lifecycle) = makeHarness()
 
         XCTAssertNil(lifecycle.cachedObservation)
         var refreshCallCount = await service.refreshCallCount
@@ -238,14 +216,7 @@ final class AppleMusicObservationBridgeTests: XCTestCase {
     }
 
     func testSceneSuspensionEmitsOneRustOwnedObservationGap() async {
-        let service = AppleMusicObservationServiceSpy()
-        let rustLifecycle = MobileMusicProviderLifecycle()
-        let effects = MusicProviderEffectExecutor()
-        let lifecycle = AppleMusicObservationBridge(
-            service: service,
-            lifecycle: rustLifecycle,
-            effects: effects
-        )
+        let (service, rustLifecycle, effects, lifecycle) = makeHarness()
         await lifecycle.startMonitoring(observedAtMs: { 10 }) { _ in }
 
         XCTAssertTrue(rustLifecycle.suspend().observationGap)

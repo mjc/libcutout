@@ -9,9 +9,7 @@ final class VoltageSagModelStoreTests: XCTestCase {
 
     func testModelIsScopedToOneStableDeviceIdentity() throws {
         let database = StubVoltageSagDatabase()
-        let suiteName = "VoltageSagModelStoreTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let store = VoltageSagModelStore(database: database, defaults: defaults)
         let model = MobileVoltageSagModelDto(
             schemaVersion: 1,
@@ -33,9 +31,7 @@ final class VoltageSagModelStoreTests: XCTestCase {
 
     func testEmptyIdentityCannotRemovePrefixKey() throws {
         let database = StubVoltageSagDatabase()
-        let suiteName = "VoltageSagModelStoreTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let store = VoltageSagModelStore(database: database, defaults: defaults)
         defaults.set("sentinel", forKey: Self.keyPrefix)
 
@@ -108,9 +104,7 @@ final class VoltageSagModelStoreTests: XCTestCase {
         let identity = "wheel-a-\(UUID().uuidString)"
         defer { try? database.removeVoltageSagModel(deviceIdentity: identity) }
 
-        let suiteName = "VoltageSagModelStoreTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let model = MobileVoltageSagModelDto(
             schemaVersion: 1,
@@ -140,9 +134,7 @@ final class VoltageSagModelStoreTests: XCTestCase {
         let identity = "wheel-precedence-\(UUID().uuidString)"
         defer { try? database.removeVoltageSagModel(deviceIdentity: identity) }
 
-        let suiteName = "VoltageSagModelStoreTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let older = MobileVoltageSagModelDto(
             schemaVersion: 1,
@@ -196,9 +188,7 @@ final class VoltageSagModelStoreTests: XCTestCase {
         let identity = "wheel-tombstone-\(UUID().uuidString)"
         defer { try? database.removeVoltageSagModel(deviceIdentity: identity) }
 
-        let suiteName = "VoltageSagModelStoreTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let model = MobileVoltageSagModelDto(
             schemaVersion: 1,
@@ -247,9 +237,7 @@ final class VoltageSagModelStoreTests: XCTestCase {
 
     func testCorruptAndMismatchedLegacyRecordsDoNotHideDatabaseModel() throws {
         let database = StubVoltageSagDatabase()
-        let suiteName = "VoltageSagModelStoreTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let store = VoltageSagModelStore(database: database, defaults: defaults)
         let model = MobileVoltageSagModelDto(
             schemaVersion: 1,
@@ -282,9 +270,7 @@ final class VoltageSagModelStoreTests: XCTestCase {
 
     func testRustRejectsInvalidLegacyAndSavedModels() throws {
         let database = StubVoltageSagDatabase()
-        let suiteName = "VoltageSagModelStoreTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let store = VoltageSagModelStore(database: database, defaults: defaults)
         let identity = "wheel-invalid"
         let legacy = Data(
@@ -310,9 +296,7 @@ final class VoltageSagModelStoreTests: XCTestCase {
 
     func testFailedSaveAndRemoveNeverWriteUserDefaultsFallbacksOrTombstones() throws {
         let database = StubVoltageSagDatabase()
-        let suiteName = "VoltageSagModelStoreTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let store = VoltageSagModelStore(database: database, defaults: defaults)
         let model = MobileVoltageSagModelDto(
@@ -333,9 +317,7 @@ final class VoltageSagModelStoreTests: XCTestCase {
 
     func testInterruptedMigrationKeepsLegacyEntryUntilRetrySucceeds() throws {
         let database = StubVoltageSagDatabase()
-        let suiteName = "VoltageSagModelStoreTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let identity = "wheel-retry"
         let key = Self.keyPrefix + identity
@@ -365,9 +347,7 @@ final class VoltageSagModelStoreTests: XCTestCase {
 
     func testLegacyEmptyTombstoneClearsDatabaseOnRetryAfterFailure() throws {
         let database = StubVoltageSagDatabase()
-        let suiteName = "VoltageSagModelStoreTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let identity = "wheel-legacy-tombstone"
         let key = Self.keyPrefix + identity
@@ -393,8 +373,6 @@ final class VoltageSagModelStoreTests: XCTestCase {
 }
 
 private final class StubVoltageSagDatabase: VoltageSagModelDatabase {
-    enum StubError: Error { case closed }
-
     var isClosed = false
     private var models: [String: (model: MobileVoltageSagModelDto, timestamp: UInt64)] = [:]
     private var tombstones: [String: UInt64] = [:]
@@ -406,7 +384,7 @@ private final class StubVoltageSagDatabase: VoltageSagModelDatabase {
     func reconcileVoltageSagModel(
         deviceIdentity: String, legacyBytes: Data?, nowMilliseconds: UInt64
     ) throws -> MobileVoltageSagReconcileResultDto {
-        if isClosed { throw StubError.closed }
+        if isClosed { throw TestStubDatabaseError.closed }
         guard let legacyBytes else {
             return MobileVoltageSagReconcileResultDto(
                 model: models[deviceIdentity]?.model,
@@ -441,7 +419,7 @@ private final class StubVoltageSagDatabase: VoltageSagModelDatabase {
     func saveValidatedVoltageSagModel(
         deviceIdentity: String, model: MobileVoltageSagModelDto, learnedAtMilliseconds: UInt64
     ) throws -> Bool {
-        if isClosed { throw StubError.closed }
+        if isClosed { throw TestStubDatabaseError.closed }
         guard
             encodeVoltageSagLegacyRecord(
                 deviceIdentity: deviceIdentity,
@@ -465,7 +443,7 @@ private final class StubVoltageSagDatabase: VoltageSagModelDatabase {
     func removeVoltageSagModelAt(
         deviceIdentity: String, deletedAtMilliseconds: UInt64
     ) throws {
-        if isClosed { throw StubError.closed }
+        if isClosed { throw TestStubDatabaseError.closed }
         let existingTs = models[deviceIdentity]?.timestamp ?? 0
         let tombstoneTs = tombstones[deviceIdentity] ?? 0
         tombstones[deviceIdentity] = max(deletedAtMilliseconds, existingTs, tombstoneTs)

@@ -131,7 +131,7 @@ final class CaptureResearchDraftTests: XCTestCase {
     }
 
     func testLateSavedSnapshotDoesNotReplaceANewerCapture() async throws {
-        let gate = CaptureResearchSaveGate()
+        let gate = TestAsyncGate()
         let saved = MobileCaptureSettingsObservationDto(
             captureId: UUID().uuidString,
             profile: MobileCaptureResearchProfileDto(
@@ -153,7 +153,7 @@ final class CaptureResearchDraftTests: XCTestCase {
         model.researchDraft.values["display_brightness"] = "30"
         let draft = try model.researchDraft.observation()
         let task = Task { try await model.recordSettingsObservation(draft) }
-        await gate.waitUntilPending()
+        await gate.waitUntilStarted()
         model.deliverCaptureEvent(.finished(fileURL: URL(fileURLWithPath: "/tmp/research-old.jsonl")))
         model.deliverCaptureEvent(.started(fileURL: URL(fileURLWithPath: "/tmp/research-new.jsonl")), origin: .manual)
         await gate.release()
@@ -168,25 +168,5 @@ final class CaptureResearchDraftTests: XCTestCase {
         XCTAssertTrue(CaptureQuickLabel.actions.contains(.displayUnits))
         XCTAssertTrue(CaptureQuickLabel.actions.contains(.powerCycle))
         XCTAssertFalse(CaptureQuickLabel.allCases.contains(where: { $0.domainLabel == .bmsScreen }))
-    }
-}
-
-private actor CaptureResearchSaveGate {
-    private var pending: CheckedContinuation<Void, Never>?
-    private var observer: CheckedContinuation<Void, Never>?
-    func suspend() async {
-        await withCheckedContinuation { continuation in
-            pending = continuation
-            observer?.resume()
-            observer = nil
-        }
-    }
-    func waitUntilPending() async {
-        guard pending == nil else { return }
-        await withCheckedContinuation { observer = $0 }
-    }
-    func release() {
-        pending?.resume()
-        pending = nil
     }
 }

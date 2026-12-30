@@ -6,13 +6,19 @@ import XCTest
 @testable import CutoutMobile
 
 final class DeviceSessionTransportTests: XCTestCase {
+    private func makeVescAttempt() throws -> (CutoutSessionStateHandle, ConnectionAttemptToken) {
+        let state = CutoutSessionStateHandle()
+        let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "VESC", nowMs: 0).token)
+        _ = state.connectionLinkEstablished(token: token)
+        _ = state.observeConnectionNotification(token: token, bytes: vescReply)
+        return (state, token)
+    }
+
     private let queue = DispatchQueue(label: "cutout.generic-transport.test")
-    private let vescReply = Data([
-        2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104, 0, 38, 208, 3,
-    ])
+    private let vescReply = testVescReplyData
 
     func testLegacyWritesUseOrdinaryPriorityAndReleaseKeepsItsPriority() {
-        let sink = TransportSink()
+        let sink = RecordingCoreBluetoothOperationSink()
         let operationSink: any CoreBluetoothOperationSink = sink
         let channel = BluetoothUuid.bluetooth16(0xffe1)
         var receipts: [CoreBluetoothWriteDisposition] = []
@@ -85,7 +91,10 @@ final class DeviceSessionTransportTests: XCTestCase {
     }
 
     private func withReadyPhoneDriveTransport(
-        _ test: (CutoutSessionStateHandle, DeviceSessionTransport, TransportSink, borrowing Mutex<UInt64>) throws ->
+        _ test: (
+            CutoutSessionStateHandle, DeviceSessionTransport, RecordingCoreBluetoothOperationSink,
+            borrowing Mutex<UInt64>
+        ) throws ->
             Void
     ) throws {
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
@@ -97,7 +106,7 @@ final class DeviceSessionTransportTests: XCTestCase {
             _ = state.observeConnectionNotification(token: token, bytes: vescReply)
             _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
             let now = Mutex<UInt64>(1)
-            let sink = TransportSink()
+            let sink = RecordingCoreBluetoothOperationSink()
             let transport = makeTransport(
                 state, token: token, sink: sink, writeLimit: 64,
                 clock: MonotonicClock { MonotonicMilliseconds(now.withLock { $0 }) })
@@ -125,13 +134,10 @@ final class DeviceSessionTransportTests: XCTestCase {
     }
 
     func testTimerPublishesApplicationTimeoutWithoutTelemetryAndDoesNotRepeatUnchangedIdentity() throws {
-        let state = CutoutSessionStateHandle()
-        let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "VESC", nowMs: 0).token)
-        _ = state.connectionLinkEstablished(token: token)
-        _ = state.observeConnectionNotification(token: token, bytes: vescReply)
+        let (state, token) = try makeVescAttempt()
         _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
         let now = Mutex<UInt64>(1)
-        let sink = TransportSink()
+        let sink = RecordingCoreBluetoothOperationSink()
         let transport = makeTransport(
             state, token: token, sink: sink, writeLimit: 64,
             clock: MonotonicClock { MonotonicMilliseconds(now.withLock { $0 }) }
@@ -159,13 +165,10 @@ final class DeviceSessionTransportTests: XCTestCase {
 
     func testApplicationQueryQueuedBeyondTwoSecondsGetsFullResponseWindowAfterNativeFlush() throws {
         try queue.sync {
-            let state = CutoutSessionStateHandle()
-            let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "VESC", nowMs: 0).token)
-            _ = state.connectionLinkEstablished(token: token)
-            _ = state.observeConnectionNotification(token: token, bytes: vescReply)
+            let (state, token) = try makeVescAttempt()
             _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
             let now = Mutex<UInt64>(1)
-            let sink = TransportSink()
+            let sink = RecordingCoreBluetoothOperationSink()
             // Firmware request submits; the application query queues; values submit.
             sink.dispositions = [.submitted, .queued, .submitted]
             let transport = makeTransport(
@@ -206,13 +209,10 @@ final class DeviceSessionTransportTests: XCTestCase {
 
     func testApplicationQueryPartialSubmissionExpiresUncertainAndCannotFlushRetiredFragment() throws {
         try queue.sync {
-            let state = CutoutSessionStateHandle()
-            let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "VESC", nowMs: 0).token)
-            _ = state.connectionLinkEstablished(token: token)
-            _ = state.observeConnectionNotification(token: token, bytes: vescReply)
+            let (state, token) = try makeVescAttempt()
             _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
             let now = Mutex<UInt64>(1)
-            let sink = TransportSink()
+            let sink = RecordingCoreBluetoothOperationSink()
             // At six bytes per native write, the ten-byte query has two fragments.
             sink.dispositions = [.submitted, .submitted, .queued, .submitted]
             let transport = makeTransport(
@@ -244,13 +244,10 @@ final class DeviceSessionTransportTests: XCTestCase {
 
     func testApplicationQueryRejectedBeforeSubmissionRemainsKnownUnsent() throws {
         try queue.sync {
-            let state = CutoutSessionStateHandle()
-            let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "VESC", nowMs: 0).token)
-            _ = state.connectionLinkEstablished(token: token)
-            _ = state.observeConnectionNotification(token: token, bytes: vescReply)
+            let (state, token) = try makeVescAttempt()
             _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
             let now = Mutex<UInt64>(1)
-            let sink = TransportSink()
+            let sink = RecordingCoreBluetoothOperationSink()
             sink.dispositions = [.submitted, .rejected, .submitted]
             let transport = makeTransport(
                 state, token: token, sink: sink, writeLimit: 64,
@@ -278,24 +275,6 @@ final class DeviceSessionTransportTests: XCTestCase {
             )
             XCTAssertEqual(state.deviceSessionSnapshot().identity?.vescApplication, .pending)
         }
-    }
-
-    private func vescFrame(_ payload: [UInt8]) -> Data {
-        var crc: UInt16 = 0
-        for byte in payload {
-            crc ^= UInt16(byte) << 8
-            for _ in 0..<8 { crc = crc & 0x8000 == 0 ? crc << 1 : (crc << 1) ^ 0x1021 }
-        }
-        let header: [UInt8]
-        if let shortLength = UInt8(exactly: payload.count) {
-            header = [2, shortLength]
-        } else {
-            guard let longLength = UInt16(exactly: payload.count) else {
-                fatalError("VESC test fixture exceeds the 16-bit long-frame size limit")
-            }
-            header = [3, UInt8(longLength >> 8), UInt8(truncatingIfNeeded: longLength)]
-        }
-        return Data(header + payload + [UInt8(crc >> 8), UInt8(crc & 0xff), 3])
     }
 
     private func refloatInfoFrame() -> Data {
@@ -338,7 +317,8 @@ final class DeviceSessionTransportTests: XCTestCase {
     }
 
     private func makeTransport(
-        _ state: CutoutSessionStateHandle, token: ConnectionAttemptToken, sink: TransportSink, writeLimit: UInt16 = 20,
+        _ state: CutoutSessionStateHandle, token: ConnectionAttemptToken, sink: RecordingCoreBluetoothOperationSink,
+        writeLimit: UInt16 = 20,
         clock: MonotonicClock = MonotonicClock(now: { MonotonicMilliseconds(100) })
     ) -> DeviceSessionTransport {
         DeviceSessionTransport(
@@ -355,13 +335,11 @@ final class DeviceSessionTransportTests: XCTestCase {
     private func makeReadyTransport(
         writeLimit: UInt16 = 20, clock: MonotonicClock = MonotonicClock(now: { MonotonicMilliseconds(100) }),
         falcon: Bool = false
-    ) throws -> (CutoutSessionStateHandle, DeviceSessionTransport, TransportSink) {
+    ) throws -> (CutoutSessionStateHandle, DeviceSessionTransport, RecordingCoreBluetoothOperationSink) {
         let state = CutoutSessionStateHandle()
         let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "NF2557", nowMs: 0).token)
         _ = state.connectionLinkEstablished(token: token)
-        var frame = Data(repeating: 0, count: 42)
-        frame.replaceSubrange(0..<4, with: [0xdc, 0x5a, 0x5c, 38])
-        frame.replaceSubrange(28..<30, with: [0xa7, 0xf8])
+        var frame = testAeroIdentityFrame
         if falcon {
             frame = Data([
                 0x55, 0xaa, 0x17, 0x75, 0, 0, 0, 0x76, 0x02, 0xee, 0xfb, 0x64, 0xf4, 0x94, 0x14, 0x81, 0, 9, 0, 0x18,
@@ -374,7 +352,7 @@ final class DeviceSessionTransportTests: XCTestCase {
             _ = state.observeConnectionNotification(token: token, bytes: Data("NAME=Falcon".utf8))
         }
         _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
-        let sink = TransportSink()
+        let sink = RecordingCoreBluetoothOperationSink()
         let transport = makeTransport(state, token: token, sink: sink, writeLimit: writeLimit, clock: clock)
         _ = try transport.handleLinkUp(at: MonotonicMilliseconds(1))
         transport.handleNotificationStateUpdate(channel: .bluetooth16(0xffe1), isNotifying: true, error: nil)
@@ -385,13 +363,15 @@ final class DeviceSessionTransportTests: XCTestCase {
         return (state, transport, sink)
     }
 
-    private func makeReadyVescTransport() throws -> (CutoutSessionStateHandle, DeviceSessionTransport, TransportSink) {
+    private func makeReadyVescTransport() throws -> (
+        CutoutSessionStateHandle, DeviceSessionTransport, RecordingCoreBluetoothOperationSink
+    ) {
         let state = CutoutSessionStateHandle()
         let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "VESC", nowMs: 0).token)
         _ = state.connectionLinkEstablished(token: token)
         _ = state.observeConnectionNotification(token: token, bytes: vescFirmwareFrame())
         _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
-        let sink = TransportSink()
+        let sink = RecordingCoreBluetoothOperationSink()
         let transport = makeTransport(state, token: token, sink: sink, writeLimit: 64)
         let startup = try transport.handleLinkUp(at: MonotonicMilliseconds(1))
         XCTAssertFalse(
@@ -850,7 +830,7 @@ final class DeviceSessionTransportTests: XCTestCase {
             _ = state.connectionLinkEstablished(token: token)
             _ = state.observeConnectionNotification(token: token, bytes: vescReply)
             _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
-            let sink = TransportSink()
+            let sink = RecordingCoreBluetoothOperationSink()
             let transport = makeTransport(state, token: token, sink: sink)
             let step = try transport.handleLinkUp(at: MonotonicMilliseconds(1))
             XCTAssertEqual(step.connectionAttempt, token)
@@ -873,12 +853,10 @@ final class DeviceSessionTransportTests: XCTestCase {
             let state = CutoutSessionStateHandle()
             let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "A", nowMs: 0).token)
             _ = state.connectionLinkEstablished(token: token)
-            var frame = Data(repeating: 0, count: 42)
-            frame.replaceSubrange(0..<4, with: [0xdc, 0x5a, 0x5c, 38])
-            frame.replaceSubrange(28..<30, with: [0xa7, 0xf8])
+            let frame = testAeroIdentityFrame
             _ = state.observeConnectionNotification(token: token, bytes: frame)
             _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
-            let sink = TransportSink()
+            let sink = RecordingCoreBluetoothOperationSink()
             let transport = makeTransport(state, token: token, sink: sink)
             _ = try transport.handleLinkUp(at: MonotonicMilliseconds(1))
             transport.handleNotificationStateUpdate(channel: .bluetooth16(0xffe1), isNotifying: true, error: nil)
@@ -913,8 +891,8 @@ final class DeviceSessionTransportTests: XCTestCase {
         try queue.sync {
             let state = CutoutSessionStateHandle()
             let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "A", nowMs: 0).token)
-            var sink: TransportSink? = TransportSink()
-            weak var reference: TransportSink?
+            var sink: RecordingCoreBluetoothOperationSink? = RecordingCoreBluetoothOperationSink()
+            weak var reference: RecordingCoreBluetoothOperationSink?
             reference = sink
             let transport = makeTransport(state, token: token, sink: try XCTUnwrap(sink))
             sink = nil
@@ -929,12 +907,10 @@ final class DeviceSessionTransportTests: XCTestCase {
             let state = CutoutSessionStateHandle()
             let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "NF2557", nowMs: 0).token)
             _ = state.connectionLinkEstablished(token: token)
-            var frame = Data(repeating: 0, count: 42)
-            frame.replaceSubrange(0..<4, with: [0xdc, 0x5a, 0x5c, 38])
-            frame.replaceSubrange(28..<30, with: [0xa7, 0xf8])
+            let frame = testAeroIdentityFrame
             _ = state.observeConnectionNotification(token: token, bytes: frame)
             _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
-            let sink = TransportSink()
+            let sink = RecordingCoreBluetoothOperationSink()
             let transport = makeTransport(state, token: token, sink: sink)
             defer { transport.invalidate() }
             // Detection already enabled this characteristic. The native sink
@@ -962,12 +938,10 @@ final class DeviceSessionTransportTests: XCTestCase {
             let state = CutoutSessionStateHandle()
             let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "NF2557", nowMs: 0).token)
             _ = state.connectionLinkEstablished(token: token)
-            var frame = Data(repeating: 0, count: 42)
-            frame.replaceSubrange(0..<4, with: [0xdc, 0x5a, 0x5c, 38])
-            frame.replaceSubrange(28..<30, with: [0xa7, 0xf8])
+            let frame = testAeroIdentityFrame
             _ = state.observeConnectionNotification(token: token, bytes: frame)
             _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
-            let sink = TransportSink()
+            let sink = RecordingCoreBluetoothOperationSink()
             let transport = makeTransport(state, token: token, sink: sink)
             defer { transport.invalidate() }
             _ = try transport.handleLinkUp(at: MonotonicMilliseconds(1))
@@ -998,7 +972,7 @@ final class DeviceSessionTransportTests: XCTestCase {
             _ = state.connectionLinkEstablished(token: token)
             _ = state.observeConnectionNotification(token: token, bytes: vescReply)
             _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
-            let sink = TransportSink()
+            let sink = RecordingCoreBluetoothOperationSink()
             let transport = makeTransport(state, token: token, sink: sink)
             _ = try transport.handleLinkUp(at: MonotonicMilliseconds(1))
             var failedChannel: BluetoothUuid?
@@ -1070,13 +1044,13 @@ final class DeviceSessionTransportTests: XCTestCase {
         initialFrame: Data,
         nowMs: UInt64,
         clock: MonotonicClock
-    ) throws -> (ConnectionAttemptToken, DeviceSessionTransport, TransportSink) {
+    ) throws -> (ConnectionAttemptToken, DeviceSessionTransport, RecordingCoreBluetoothOperationSink) {
         let token = try XCTUnwrap(
             state.beginConnectionAttempt(platformIdentifier: platformIdentifier, nowMs: nowMs).token)
         _ = state.connectionLinkEstablished(token: token)
         _ = state.observeConnectionNotification(token: token, bytes: initialFrame)
         _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: nowMs + 1)
-        let sink = TransportSink()
+        let sink = RecordingCoreBluetoothOperationSink()
         let transport = makeTransport(state, token: token, sink: sink, writeLimit: 20, clock: clock)
         _ = try transport.handleLinkUp(at: MonotonicMilliseconds(nowMs + 1))
         transport.handleNotificationStateUpdate(channel: .bluetooth16(0xffe1), isNotifying: true, error: nil)
@@ -1246,73 +1220,6 @@ final class DeviceSessionTransportTests: XCTestCase {
             }
             XCTAssertEqual(state.deviceCockpitSessionPeaks(), emptyPeaks)
         }
-    }
-}
-
-private final class TransportSink: CoreBluetoothOperationSink {
-    var subscriptions: [BluetoothUuid] = []
-    var writes: [Data] = []
-    var clears = 0
-    var onSubscribe: ((BluetoothUuid) -> Void)?
-    var dispositions: [CoreBluetoothWriteDisposition] = []
-    var deliveredReceipts: [CoreBluetoothWriteDisposition] = []
-    var receipts: [(CoreBluetoothWriteDisposition) -> Void] = []
-    var submittedWrites: [Data] = []
-    var priorities: [CoreBluetoothWritePriority] = []
-    var canSend = true
-    private var pending: [(Data, () -> Bool, (CoreBluetoothWriteDisposition) -> Void)] = []
-    func canSubmitWithoutResponse() -> Bool { canSend }
-    func subscribe(channel: BluetoothUuid) {
-        subscriptions.append(channel)
-        onSubscribe?(channel)
-    }
-    func writeWithoutResponse(
-        channel: BluetoothUuid, bytes: Data, priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
-        onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
-    ) -> CoreBluetoothWriteDisposition {
-        let trackedReceipt: (CoreBluetoothWriteDisposition) -> Void = { [weak self] disposition in
-            self?.deliveredReceipts.append(disposition)
-            onReceipt(disposition)
-        }
-        guard isCurrent() else {
-            trackedReceipt(.cancelled)
-            return .cancelled
-        }
-        writes.append(bytes)
-        priorities.append(priority)
-        receipts.append(trackedReceipt)
-        let disposition = dispositions.isEmpty ? .submitted : dispositions.removeFirst()
-        if disposition == .queued { pending.append((bytes, isCurrent, trackedReceipt)) }
-        if disposition == .submitted { submittedWrites.append(bytes) }
-        trackedReceipt(disposition)
-        return disposition
-    }
-    func disconnect() {}
-    func peripheralIsReadyToSendWithoutResponse() {
-        let queued = pending
-        pending.removeAll()
-        receipts.removeAll()
-        for (bytes, isCurrent, receipt) in queued {
-            if isCurrent() {
-                submittedWrites.append(bytes)
-                receipt(.submitted)
-            } else {
-                receipt(.cancelled)
-            }
-        }
-    }
-    func cancelQueuedWrites() {
-        let queued = pending
-        pending.removeAll()
-        receipts.removeAll()
-        for (_, _, receipt) in queued { receipt(.cancelled) }
-    }
-    func clearPendingWithoutResponseWrites() {
-        clears += 1
-        let pending = receipts
-        self.pending.removeAll()
-        receipts.removeAll()
-        pending.forEach { $0(.cancelled) }
     }
 }
 

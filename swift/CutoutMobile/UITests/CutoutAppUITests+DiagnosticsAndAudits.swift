@@ -130,30 +130,17 @@ extension CutoutAppUITests {
     }
 
     private func assertReconnectWarningPrecedesSpeed(for family: ConnectedDeviceFamily) {
-        XCTAssertTrue(pairAvailableDevice(family))
-        guard let rideScreen = connectedScreen(timeout: 20) else {
-            XCTFail("The deterministic \(family.name) fixture did not open its Ride screen")
-            return
-        }
+        guard let rideScreen = requireConnectedRide(for: family) else { return }
         defer { disconnectIfConnected() }
 
-        let status = app.descendants(matching: .any)["ride.hero.status"]
-        let retrying = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", "Retrying connection"),
-            object: status
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [retrying], timeout: 5), .completed)
+        let status = app.any("ride.hero.status")
+        waitFor(NSPredicate(format: "label CONTAINS %@", "Retrying connection"), on: status)
 
         let orderedTransitionValues = rideScreen.descendants(matching: .any).matching(
-            NSPredicate(
-                format: "identifier == 'ride.hero.status' OR identifier == 'ride.hero.speed'"
-            )
+            NSPredicate(format: "identifier == 'ride.hero.status' OR identifier == 'ride.hero.speed'")
         )
         XCTAssertEqual(orderedTransitionValues.count, 2, rideScreen.debugDescription)
-        XCTAssertEqual(
-            orderedTransitionValues.element(boundBy: 0).identifier,
-            "ride.hero.status"
-        )
+        XCTAssertEqual(orderedTransitionValues.element(boundBy: 0).identifier, "ride.hero.status")
     }
 
     private func assertReconnectAccessibility(
@@ -164,35 +151,27 @@ extension CutoutAppUITests {
         ignoringUnavailableMetricPlaceholderContrastWarning: Bool = false,
         auditScrolls: Int = 0
     ) throws {
-        XCTAssertTrue(pairAvailableDevice(family))
-        guard let rideScreen = connectedScreen(timeout: 20) else {
-            XCTFail("The deterministic \(family.name) fixture did not open its Ride screen")
-            return
-        }
+        guard let rideScreen = requireConnectedRide(for: family) else { return }
         defer { disconnectIfConnected() }
 
         if usesLocalizedText {
-            let status = app.descendants(matching: .any)["ride.hero.status"]
-            XCTAssertTrue(status.waitForExistence(timeout: 5))
+            let status = requireElement(app.any("ride.hero.status"))
             let liveStatus = status.label
-            let retrying = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "label != %@ AND label != %@", liveStatus, ""),
-                object: status
-            )
-            XCTAssertEqual(XCTWaiter.wait(for: [retrying], timeout: 5), .completed)
+            waitFor(NSPredicate(format: "label != %@ AND label != %@", liveStatus, ""), on: status)
             XCTAssertTrue(status.isHittable, "Retrying status must be visible when the transition occurs")
             XCTAssertNotEqual(status.label, "Retrying connection…")
             XCTAssertFalse((status.value as? String)?.isEmpty ?? true)
         } else {
-            let retrying = app.descendants(matching: .any).matching(
-                NSPredicate(format: "label CONTAINS %@", "Retrying connection")
-            ).firstMatch
-            XCTAssertTrue(retrying.waitForExistence(timeout: 5))
-            XCTAssertTrue(retrying.isHittable, "Retrying warning must be visible when the transition occurs")
+            let retrying = requireHittable(
+                app.descendants(matching: .any).matching(
+                    NSPredicate(format: "label CONTAINS %@", "Retrying connection")
+                ).firstMatch,
+                "Retrying warning must be visible when the transition occurs"
+            )
             XCTAssertEqual(retrying.value as? String, "warning")
         }
         XCTAssertEqual(rideScreen.identifier, family.screenIdentifier)
-        XCTAssertTrue(app.descendants(matching: .any)["ride.hero.speed"].exists)
+        XCTAssertTrue(app.any("ride.hero.speed").exists)
         for _ in 0..<auditScrolls {
             rideScreen.swipeUp()
         }
@@ -214,61 +193,54 @@ extension CutoutAppUITests {
     ) throws {
         XCTAssertTrue(pairAvailableDevice(.vesc))
 
-        let connectionStatus = app.descendants(matching: .any)["device-picker.connection-status"]
-        let picker = app.descendants(matching: .any)["device-picker.screen"]
-        let connecting = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label BEGINSWITH %@", "Connecting"),
-            object: connectionStatus
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [connecting], timeout: 3), .completed)
+        let connectionStatus = app.any("device-picker.connection-status")
+        let picker = app.any("device-picker.screen")
+        waitFor(NSPredicate(format: "label BEGINSWITH %@", "Connecting"), on: connectionStatus, timeout: 3)
         XCTAssertTrue(connectionStatus.isHittable, "Connecting status must be visible when the transition occurs")
         let connectingLabel = connectionStatus.label
 
-        let failed = XCTNSPredicateExpectation(
-            predicate: usesLocalizedText
+        waitFor(
+            usesLocalizedText
                 ? NSPredicate(format: "label != %@", connectingLabel)
                 : NSPredicate(format: "label == %@", "Connect failed: deterministic fixture"),
-            object: connectionStatus
+            on: connectionStatus
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [failed], timeout: 5), .completed)
         XCTAssertTrue(picker.exists)
         XCTAssertTrue(
             connectionStatus.isHittable, "Connection failure must be visible without test-controlled scrolling")
-        XCTAssertFalse(app.descendants(matching: .any)["dashboard.screen.vescRide"].exists)
+        XCTAssertFalse(app.any("dashboard.screen.vescRide").exists)
         XCTAssertFalse(connectionStatus.label.isEmpty)
         restorePickerViewport(picker)
         try performVisibleLayoutAccessibilityAudit()
 
-        let lateRide = app.descendants(matching: .any)["dashboard.screen.vescRide"]
-        let resurrected = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == true"),
-            object: lateRide
+        waitFor(
+            NSPredicate(format: "exists == true"),
+            on: app.any("dashboard.screen.vescRide"),
+            timeout: 1,
+            expecting: .timedOut
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [resurrected], timeout: 1), .timedOut)
         XCTAssertFalse(connectionStatus.label.isEmpty)
 
         let retryLabel = connectionStatus.label
         XCTAssertTrue(pairAvailableDevice(.vesc))
-        let retrying = XCTNSPredicateExpectation(
-            predicate: usesLocalizedText
+        waitFor(
+            usesLocalizedText
                 ? NSPredicate(format: "label != %@", retryLabel)
                 : NSPredicate(format: "label BEGINSWITH %@", "Connecting"),
-            object: connectionStatus
+            on: connectionStatus,
+            timeout: 3
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [retrying], timeout: 3), .completed)
         let retryingLabel = connectionStatus.label
 
-        let failedAgain = XCTNSPredicateExpectation(
-            predicate: usesLocalizedText
+        waitFor(
+            usesLocalizedText
                 ? NSPredicate(format: "label != %@", retryingLabel)
                 : NSPredicate(format: "label == %@", "Connect failed: deterministic fixture"),
-            object: connectionStatus
+            on: connectionStatus
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [failedAgain], timeout: 5), .completed)
         XCTAssertTrue(picker.exists)
         restorePickerViewport(picker)
         try performVisibleLayoutAccessibilityAudit()
-
     }
 
     func testEucRideAndBmsPassAccessibilityAuditAtAccessibilityDynamicType() throws {
@@ -552,15 +524,14 @@ extension CutoutAppUITests {
         let group = reachableBmsGroup(7, in: bmsScreen)
         group.tap()
 
-        let detailScreen = app.descendants(matching: .any)["dashboard.screen.bmsCellDetail"]
-        XCTAssertTrue(detailScreen.waitForExistence(timeout: 5))
+        let detailScreen = requireElement(app.any("dashboard.screen.bmsCellDetail"))
         assertSelectedBmsGroupDetailIsReachable(in: detailScreen)
 
         let backToMap = app.buttons["bms.detail.back"]
         XCTAssertTrue(backToMap.exists)
         XCTAssertTrue(backToMap.isHittable)
         backToMap.tap()
-        XCTAssertTrue(bmsScreen.waitForExistence(timeout: 5))
+        requireElement(bmsScreen)
         XCTAssertFalse(detailScreen.waitForExistence(timeout: 2))
     }
 
@@ -635,35 +606,28 @@ extension CutoutAppUITests {
     }
 
     private func assertMountedTelemetryAges(for family: ConnectedDeviceFamily) {
-        XCTAssertTrue(pairAvailableDevice(family))
-        guard let screen = connectedScreen(timeout: 20) else {
-            XCTFail("The deterministic fixture did not open its Ride screen")
-            return
-        }
+        guard let screen = requireConnectedRide(for: family) else { return }
         defer { disconnectIfConnected() }
-        let status = screen.descendants(matching: .any)["ride.hero.status"]
-        let speed = screen.descendants(matching: .any)["ride.hero.speed"]
-        XCTAssertTrue(status.waitForExistence(timeout: 5))
-        XCTAssertTrue(speed.waitForExistence(timeout: 5))
+        let status = requireElement(screen.any("ride.hero.status"))
+        let speed = requireElement(screen.any("ride.hero.speed"))
         let statusFrame = status.frame
         let speedFrame = speed.frame
-        let aged = XCTNSPredicateExpectation(
-            predicate: NSPredicate { object, _ in
+        waitFor(
+            NSPredicate { object, _ in
                 guard let speed = object as? XCUIElement else { return false }
                 return (speed.value as? String ?? "").contains("stale")
-            }, object: speed
+            },
+            on: speed
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [aged], timeout: 5), .completed)
         XCTAssertFalse(status.label.contains("Telemetry stale"))
         XCTAssertEqual(status.frame, statusFrame)
         XCTAssertEqual(speed.frame, speedFrame)
         XCTAssertEqual(screen.scrollViews.count, 0)
         if family == .euc && rideTextSizeCategory == "UICTContentSizeCategoryL" {
-            let gauge = app.descendants(matching: .any)["euc.ride.headroom"]
+            let gauge = app.any("euc.ride.headroom")
             XCTAssertTrue(gauge.exists)
             XCTAssertEqual(gauge.value as? String, "unavailable")
         }
-
     }
 
     func testVescStaleTelemetryKeepsRideLayoutFixedAtAccessibilityDynamicType() throws {
@@ -751,36 +715,24 @@ extension CutoutAppUITests {
     }
 
     private func assertVescOperatingMode(label: String) {
-        XCTAssertTrue(pairAvailableDevice(.vesc))
-        guard connectedScreen(timeout: 20) != nil else {
-            XCTFail("The deterministic Refloat mode fixture did not open its Ride screen")
-            return
-        }
+        guard requireConnectedRide(for: .vesc) != nil else { return }
         defer { disconnectIfConnected() }
 
-        let status = app.descendants(matching: .any)["ride.hero.status"]
-        XCTAssertTrue(status.waitForExistence(timeout: 5), app.debugDescription)
+        let status = requireElement(app.any("ride.hero.status"), app.debugDescription)
         XCTAssertTrue(status.label.contains(label), status.debugDescription)
         XCTAssertTrue(status.isHittable)
     }
 
     private func assertVescTypedWarning(label: String) {
-        XCTAssertTrue(pairAvailableDevice(.vesc))
-        guard let screen = connectedScreen(timeout: 20) else {
-            XCTFail("The deterministic Refloat fixture did not open its Ride screen")
-            return
-        }
+        guard let screen = requireConnectedRide(for: .vesc) else { return }
         defer { disconnectIfConnected() }
-        let status = screen.descendants(matching: .any)["ride.hero.status"]
-        let speed = screen.descendants(matching: .any)["ride.hero.speed"]
-        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        let status = requireElement(screen.any("ride.hero.status"))
+        let speed = requireElement(screen.any("ride.hero.speed"))
         XCTAssertTrue(status.label.contains(label), status.debugDescription)
         XCTAssertTrue(status.isHittable)
-        XCTAssertTrue(speed.waitForExistence(timeout: 5))
         XCTAssertLessThan(status.frame.minY, speed.frame.minY)
-        XCTAssertFalse(screen.descendants(matching: .any)["vesc.warning.active"].exists)
+        XCTAssertFalse(screen.any("vesc.warning.active").exists)
         XCTAssertEqual(screen.scrollViews.count, 0)
-
     }
 
     func testVescStaleTelemetryUsesStatusPillAtAccessibilityDynamicType() {
@@ -806,16 +758,12 @@ extension CutoutAppUITests {
         warningIdentifier: String
     ) {
         XCTAssertTrue(pairAvailableDevice(family))
-        let screen = app.descendants(matching: .any)[family.screenIdentifier]
-        XCTAssertTrue(screen.waitForExistence(timeout: 20), app.debugDescription)
-        let status = screen.descendants(matching: .any)["ride.hero.status"]
-        let speed = screen.descendants(matching: .any)["ride.hero.speed"]
-        XCTAssertTrue(status.waitForExistence(timeout: 5))
-        XCTAssertTrue(speed.waitForExistence(timeout: 5))
-        XCTAssertFalse(screen.descendants(matching: .any)[warningIdentifier].exists)
+        let screen = requireElement(app.any(family.screenIdentifier), timeout: 20, app.debugDescription)
+        let status = requireElement(screen.any("ride.hero.status"))
+        let speed = requireElement(screen.any("ride.hero.speed"))
+        XCTAssertFalse(screen.any(warningIdentifier).exists)
         XCTAssertLessThan(status.frame.minY, speed.frame.minY)
         XCTAssertEqual(screen.scrollViews.count, 0)
-
     }
 
     func testVescStaleTelemetryKeepsRideLayoutFixedInLightAppearanceAtAccessibilityDynamicType() throws {
@@ -832,21 +780,11 @@ extension CutoutAppUITests {
 
     func testVescStaleTelemetryShowsMetricsWithoutScrollingInLandscapeAtAccessibilityDynamicType() {
         XCTAssertEqual(fixture, .vescStale)
-        XCTAssertTrue(pairAvailableDevice(.vesc))
-        guard let screen = connectedScreen(timeout: 20) else {
-            XCTFail("The deterministic VESC fixture did not open its Ride screen")
-            return
-        }
-        let status = screen.descendants(matching: .any)["ride.hero.status"]
-        let voltage = screen.descendants(matching: .any).matching(
-            NSPredicate(format: "label == %@", "voltage")
-        ).firstMatch
-        XCTAssertTrue(status.waitForExistence(timeout: 5))
-        XCTAssertTrue(voltage.waitForExistence(timeout: 5))
-        XCTAssertTrue(voltage.isHittable)
+        guard let screen = requireConnectedRide(for: .vesc) else { return }
+        requireElement(screen.any("ride.hero.status"))
+        requireHittable(screen.byLabel("voltage"))
         XCTAssertEqual(screen.scrollViews.count, 0)
-        XCTAssertFalse(screen.descendants(matching: .any)["vesc.warning.telemetry-stale"].exists)
-
+        XCTAssertFalse(screen.any("vesc.warning.telemetry-stale").exists)
     }
 
     func testVescStaleTelemetryKeepsRideLayoutFixedWithPseudolocalizedTextAtAccessibilityDynamicType() throws {
@@ -891,17 +829,8 @@ extension CutoutAppUITests {
         try assertEucStaleTelemetryAccessibility()
     }
 
-    private func assertEucStaleTelemetryAccessibility(
-        usesLocalizedText: Bool = false
-    ) throws {
-        XCTAssertTrue(pairAvailableDevice(.euc))
-        guard let screen = connectedScreen(timeout: 20) else {
-            XCTFail("The deterministic EUC fixture did not open its Ride screen")
-            return
-        }
-        XCTAssertFalse(screen.descendants(matching: .any)["euc.warning"].exists)
-        try assertFixedRideStatus(in: screen)
-
+    private func assertEucStaleTelemetryAccessibility(usesLocalizedText: Bool = false) throws {
+        try assertTelemetryWarningReplacedByFixedStatus(for: .euc, warningIdentifier: "euc.warning")
     }
 
     func testVescPendingTelemetryKeepsRideLayoutFixedAtAccessibilityDynamicType() throws {
@@ -934,33 +863,22 @@ extension CutoutAppUITests {
         usesLocalizedText: Bool = false,
         ignoringVisibleRideStatusContrastWarning: Bool = false
     ) throws {
-        XCTAssertTrue(pairAvailableDevice(.vesc))
-        guard let screen = connectedScreen(timeout: 20) else {
-            XCTFail("The deterministic VESC fixture did not open its Ride screen")
-            return
-        }
-        XCTAssertFalse(screen.descendants(matching: .any)["vesc.warning.telemetry-pending"].exists)
-        try assertFixedRideStatus(in: screen)
-
+        try assertTelemetryWarningReplacedByFixedStatus(
+            for: .vesc, warningIdentifier: "vesc.warning.telemetry-pending"
+        )
     }
 
-    private func assertVescStaleTelemetryAccessibility(
-        usesLocalizedText: Bool = false
+    private func assertVescStaleTelemetryAccessibility(usesLocalizedText: Bool = false) throws {
+        try assertTelemetryWarningReplacedByFixedStatus(for: .vesc, warningIdentifier: "vesc.warning.telemetry-stale")
+    }
+
+    private func assertTelemetryWarningReplacedByFixedStatus(
+        for family: ConnectedDeviceFamily,
+        warningIdentifier: String
     ) throws {
-        XCTAssertTrue(pairAvailableDevice(.vesc))
-        guard let screen = connectedScreen(timeout: 20) else {
-            XCTFail("The deterministic VESC fixture did not open its Ride screen")
-            return
-        }
-        XCTAssertFalse(screen.descendants(matching: .any)["vesc.warning.telemetry-stale"].exists)
-        try assertFixedRideStatus(in: screen)
-
-    }
-
-    private func assertFixedRideStatus(in screen: XCUIElement) throws {
-        let status = screen.descendants(matching: .any)["ride.hero.status"]
-        XCTAssertTrue(status.waitForExistence(timeout: 5))
-        XCTAssertTrue(status.isHittable)
+        guard let screen = requireConnectedRide(for: family) else { return }
+        XCTAssertFalse(screen.any(warningIdentifier).exists)
+        let status = requireHittable(screen.any("ride.hero.status"))
         XCTAssertFalse(status.label.isEmpty)
         XCTAssertFalse(status.label.contains("Telemetry stale"))
         XCTAssertFalse(status.label.contains("Telemetry pending"))
@@ -969,11 +887,7 @@ extension CutoutAppUITests {
     }
 
     func testVescRidePassesAccessibilityAuditWithPseudolocalizedTextAtAccessibilityDynamicType() throws {
-        XCTAssertTrue(pairAvailableDevice(.vesc))
-        guard let screen = connectedScreen(timeout: 20) else {
-            XCTFail("The deterministic VESC fixture did not open its Ride screen")
-            return
-        }
+        guard let screen = requireConnectedRide(for: .vesc) else { return }
         defer { disconnectIfConnected() }
 
         XCTAssertTrue(screen.exists)
@@ -981,8 +895,7 @@ extension CutoutAppUITests {
         XCTAssertTrue(app.tabBars.buttons["dashboard.nav.tune"].exists)
         XCTAssertFalse(app.tabBars.buttons["dashboard.nav.debug"].exists)
 
-        let speed = app.descendants(matching: .any)["ride.hero.speed"]
-        XCTAssertTrue(speed.waitForExistence(timeout: 5))
+        let speed = requireElement(app.any("ride.hero.speed"))
         XCTAssertFalse((speed.value as? String)?.isEmpty ?? true)
         try performVisibleLayoutAccessibilityAudit()
     }
@@ -1018,17 +931,10 @@ extension CutoutAppUITests {
     }
 
     private func assertVescDutyHeadroomAccessibility() {
-        XCTAssertTrue(pairAvailableDevice(.vesc))
-        guard let screen = connectedScreen(timeout: 20) else {
-            XCTFail("The deterministic VESC fixture did not open its Ride screen")
-            return
-        }
+        guard let screen = requireConnectedRide(for: .vesc) else { return }
         defer { disconnectIfConnected() }
 
-        let headroom = screen.descendants(matching: .any).matching(
-            NSPredicate(format: "label == %@", "Duty headroom")
-        ).firstMatch
-        XCTAssertTrue(headroom.waitForExistence(timeout: 5))
+        let headroom = requireElement(screen.byLabel("Duty headroom"))
         scrollElementFrameIntoViewport(
             headroom,
             in: screen,

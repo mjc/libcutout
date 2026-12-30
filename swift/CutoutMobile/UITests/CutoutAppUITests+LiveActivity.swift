@@ -72,10 +72,7 @@ extension CutoutAppUITests {
         XCUIDevice.shared.press(.home)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         openLockScreen(in: springboard)
-        let activity = springboard.descendants(matching: .any)["CutOut ride"]
-        let dismissed = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in !activity.exists }, object: activity)
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed, springboard.debugDescription)
+        requireDisappears(springboard.any("CutOut ride"), timeout: 10, springboard.debugDescription)
         app.activate()
     }
 
@@ -89,10 +86,7 @@ extension CutoutAppUITests {
         // XCTest's descendants query is breadth-first: a shallower Speed node
         // can precede Headroom even when the native speech tree orders Headroom first.
         let hierarchy = owner.debugDescription
-        let attachment = XCTAttachment(string: hierarchy)
-        attachment.name = "\(stateName)-\(surfaceName)-safety-speech-order"
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        attachText(hierarchy, named: "\(stateName)-\(surfaceName)-safety-speech-order")
         guard let headroom = hierarchy.range(of: "label: 'Headroom'"),
             let speed = hierarchy.range(of: "label: 'Speed'")
         else {
@@ -238,44 +232,52 @@ extension CutoutAppUITests {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let canvas = springboard.frame
         let screenshot = springboard.screenshot()
-        let attachment = XCTAttachment(screenshot: screenshot)
-        attachment.name = "Critical-\(surfaceName)-visible-warning-OCR"
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        attachScreenshot(of: springboard, named: "Critical-\(surfaceName)-visible-warning-OCR", screenshot: screenshot)
         guard canvas.width > 0, canvas.height > 0, let image = screenshot.image.cgImage else {
             XCTFail("Missing native screenshot/canvas for warning recognition")
             return
         }
-        let region = CGRect(
-            x: (viewport.minX - canvas.minX) / canvas.width,
-            y: 1 - (viewport.maxY - canvas.minY) / canvas.height,
-            width: viewport.width / canvas.width, height: viewport.height / canvas.height
-        ).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-        guard !region.isNull, !region.isEmpty else {
+        guard let region = normalizedVisionRegion(for: viewport, in: canvas) else {
             XCTFail("Missing visible native widget region: \(viewport), canvas=\(canvas)")
             return
         }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["en-US"]
-        request.usesLanguageCorrection = false
-        request.minimumTextHeight = 0
-        request.regionOfInterest = region
+        let request = makeTextRecognitionRequest(regionOfInterest: region)
         do {
             try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
             let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
             let recognized = lines.joined(separator: " ").lowercased().filter { $0.isLetter || $0.isNumber }
-            let diagnostic = XCTAttachment(
-                string: "viewport=\(viewport); canvas=\(canvas); region=\(region)\n" + lines.joined(separator: "\n"))
-            diagnostic.name = "Critical-\(surfaceName)-visible-warning-recognition"
-            diagnostic.lifetime = .keepAlways
-            add(diagnostic)
+            attachText(
+                "viewport=\(viewport); canvas=\(canvas); region=\(region)\n" + lines.joined(separator: "\n"),
+                named: "Critical-\(surfaceName)-visible-warning-recognition"
+            )
             XCTAssertTrue(
                 recognized.contains("reduceacceleration"),
                 "Visible warning must retain its full words, including when wrapped: \(lines)")
         } catch {
             XCTFail("Native visible warning recognition failed: \(error)")
         }
+    }
+
+    func normalizedVisionRegion(for frame: CGRect, in canvas: CGRect) -> CGRect? {
+        let visible = frame.intersection(canvas)
+        guard canvas.width > 0, canvas.height > 0, !visible.isNull, !visible.isEmpty else { return nil }
+        let region = CGRect(
+            x: (visible.minX - canvas.minX) / canvas.width,
+            y: 1 - (visible.maxY - canvas.minY) / canvas.height,
+            width: visible.width / canvas.width,
+            height: visible.height / canvas.height
+        ).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        return (region.isNull || region.isEmpty) ? nil : region
+    }
+
+    func makeTextRecognitionRequest(regionOfInterest: CGRect) -> VNRecognizeTextRequest {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["en-US"]
+        request.usesLanguageCorrection = false
+        request.minimumTextHeight = 0
+        request.regionOfInterest = regionOfInterest
+        return request
     }
 
     @discardableResult
@@ -295,32 +297,13 @@ extension CutoutAppUITests {
             return nil
         }
         let canvas = app.frame
-        guard canvas.width > 0, canvas.height > 0 else {
-            XCTFail("Missing simulator canvas for route-marker caption recognition: \(canvas)")
-            return nil
-        }
         let recognitionFrame = mapFrame.intersection(canvas)
-        guard !recognitionFrame.isNull, !recognitionFrame.isEmpty else {
-            XCTFail("Missing visible map frame for route-marker caption recognition: map=\(mapFrame), canvas=\(canvas)")
-            return nil
-        }
-        let mapRegion = CGRect(
-            x: (recognitionFrame.minX - canvas.minX) / canvas.width,
-            y: 1 - (recognitionFrame.maxY - canvas.minY) / canvas.height,
-            width: recognitionFrame.width / canvas.width,
-            height: recognitionFrame.height / canvas.height
-        ).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-        guard !mapRegion.isNull, !mapRegion.isEmpty else {
+        guard let mapRegion = normalizedVisionRegion(for: mapFrame, in: canvas) else {
             XCTFail("Missing rendered map region for route-marker caption: map=\(mapFrame), canvas=\(canvas)")
             return nil
         }
 
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["en-US"]
-        request.usesLanguageCorrection = false
-        request.minimumTextHeight = 0
-        request.regionOfInterest = mapRegion
+        let request = makeTextRecognitionRequest(regionOfInterest: mapRegion)
         let expectedWords = Set(expectedCaption.lowercased().split(whereSeparator: \.isWhitespace).map(String.init))
         do {
             try VNImageRequestHandler(cgImage: image, orientation: orientation, options: [:]).perform([request])
@@ -350,10 +333,7 @@ extension CutoutAppUITests {
                 + "mapFrame=\(mapFrame); recognitionFrame=\(recognitionFrame); mapRegion=\(mapRegion); canvas=\(canvas); "
                 + "imageOrientation=\(screenshotImage.imageOrientation); imageSize=\(screenshotImage.size); "
                 + "imageScale=\(screenshotImage.scale); pixelSize=\(image.width)x\(image.height)"
-            let attachment = XCTAttachment(string: diagnostic)
-            attachment.name = attachmentName + "-recognition"
-            attachment.lifetime = .keepAlways
-            add(attachment)
+            attachText(diagnostic, named: attachmentName + "-recognition")
 
             for word in expectedWords {
                 XCTAssertTrue(recognizedWords.contains(word), "Caption text must be visibly rendered: \(diagnostic)")
@@ -417,10 +397,8 @@ extension CutoutAppUITests {
     }
 
     func testVescLiveActivityContinuesUpdatingWhileBackgrounded() {
-        let screen = app.descendants(matching: .any)["dashboard.screen.vescRide"]
-        XCTAssertTrue(screen.waitForExistence(timeout: 20), app.debugDescription)
-        let foregroundSpeed = app.descendants(matching: .any)["ride.hero.speed"]
-        XCTAssertTrue(foregroundSpeed.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(app.any("dashboard.screen.vescRide"), timeout: 20, app.debugDescription)
+        let foregroundSpeed = requireElement(app.any("ride.hero.speed"), app.debugDescription)
         XCTAssertTrue(
             (foregroundSpeed.value as? String)?.contains("17.9") == true,
             foregroundSpeed.debugDescription
@@ -440,32 +418,16 @@ extension CutoutAppUITests {
                 thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.8))
             )
 
-        let speed = springboard.descendants(matching: .any)["Speed"]
-        XCTAssertTrue(speed.waitForExistence(timeout: 5), springboard.debugDescription)
-        let updated = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value CONTAINS %@", "35.8"),
-            object: speed
-        )
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [updated], timeout: 12),
-            .completed,
-            speed.debugDescription
-        )
+        let speed = requireElement(springboard.any("Speed"), springboard.debugDescription)
+        waitFor(NSPredicate(format: "value CONTAINS %@", "35.8"), on: speed, timeout: 12, speed.debugDescription)
     }
 
     func testVescLiveActivityAutoFixtureRemainsInspectableAfterAppProcessTerminates() {
-        let screen = app.descendants(matching: .any)["dashboard.screen.vescRide"]
-        XCTAssertTrue(screen.waitForExistence(timeout: 20), app.debugDescription)
-        let foregroundSpeed = app.descendants(matching: .any)["ride.hero.speed"]
-        XCTAssertTrue(foregroundSpeed.waitForExistence(timeout: 5), app.debugDescription)
-        let connected = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value CONTAINS %@", "17.9"),
-            object: foregroundSpeed
-        )
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [connected], timeout: 12),
-            .completed,
-            foregroundSpeed.debugDescription
+        requireElement(app.any("dashboard.screen.vescRide"), timeout: 20, app.debugDescription)
+        let foregroundSpeed = requireElement(app.any("ride.hero.speed"), app.debugDescription)
+        waitFor(
+            NSPredicate(format: "value CONTAINS %@", "17.9"),
+            on: foregroundSpeed, timeout: 12, foregroundSpeed.debugDescription
         )
         defer {
             app.launch()
@@ -480,17 +442,10 @@ extension CutoutAppUITests {
         XCUIDevice.shared.press(.home)
         springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04))
             .press(forDuration: 1)
-        let device = springboard.descendants(matching: .any)["Device"]
-        XCTAssertTrue(device.waitForExistence(timeout: 5), springboard.debugDescription)
+        let device = requireElement(springboard.any("Device"), springboard.debugDescription)
         let deviceValue = device.value as? String
-        XCTAssertTrue(
-            deviceValue?.localizedCaseInsensitiveContains("stale") == true,
-            device.debugDescription
-        )
-        XCTAssertFalse(
-            deviceValue?.localizedCaseInsensitiveContains("disconnected") == true,
-            device.debugDescription
-        )
+        XCTAssertTrue(deviceValue?.localizedCaseInsensitiveContains("stale") == true, device.debugDescription)
+        XCTAssertFalse(deviceValue?.localizedCaseInsensitiveContains("disconnected") == true, device.debugDescription)
         attachScreenshot(of: springboard, named: "Terminated process Expanded Dynamic Island")
 
         XCUIDevice.shared.press(.home)
@@ -506,10 +461,10 @@ extension CutoutAppUITests {
 
     func testVescLiveActivityAutoFixtureCleanupLaunchEndsRetainedActivity() {
         assertLiveActivityForegroundAcknowledged()
-        let readback = app.staticTexts["dashboard.lifecycle-readback"]
-        let nativeActivity = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value CONTAINS 'nativeActivityCount=1;'"), object: readback)
-        XCTAssertEqual(XCTWaiter.wait(for: [nativeActivity], timeout: 15), .completed, app.debugDescription)
+        waitFor(
+            NSPredicate(format: "value CONTAINS 'nativeActivityCount=1;'"),
+            on: app.staticTexts["dashboard.lifecycle-readback"], timeout: 15, app.debugDescription
+        )
 
         app.terminate()
         XCTAssertEqual(app.state, .notRunning)
@@ -518,7 +473,7 @@ extension CutoutAppUITests {
         let cleanupReadback = app.staticTexts["dashboard.lifecycle-readback"].value as? String ?? ""
         XCTAssertTrue(cleanupReadback.contains("cleanupEndedActivityCount=1;"), cleanupReadback)
         XCTAssertFalse(app.buttons["dashboard.disconnect"].exists, app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["dashboard.screen.vescRide"].exists, app.debugDescription)
+        XCTAssertFalse(app.any("dashboard.screen.vescRide").exists, app.debugDescription)
     }
 
     func testVescCriticalLiveActivityAutoFixtureStartsAnAccessibleRide() throws {
@@ -626,17 +581,17 @@ extension CutoutAppUITests {
     }
 
     private func assertLiveActivityForegroundAcknowledged() {
-        let readback = app.staticTexts["dashboard.lifecycle-readback"]
-        XCTAssertTrue(readback.waitForExistence(timeout: 5), app.debugDescription)
-        let acknowledged = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value CONTAINS 'activityAcknowledged=true'"), object: readback)
-        let result = XCTWaiter.wait(for: [acknowledged], timeout: 15)
-        let value = readback.value as? String ?? "No lifecycle readback value"
-        let attachment = XCTAttachment(string: value)
-        attachment.name = "Actual foreground Live Activity lifecycle receipt"
-        attachment.lifetime = .keepAlways
-        add(attachment)
-        XCTAssertEqual(result, .completed, value)
+        let readback = requireElement(app.staticTexts["dashboard.lifecycle-readback"], app.debugDescription)
+        waitFor(
+            NSPredicate(format: "value CONTAINS 'activityAcknowledged=true'"),
+            on: readback,
+            timeout: 15,
+            readback.value as? String ?? "No lifecycle readback value"
+        )
+        attachText(
+            readback.value as? String ?? "No lifecycle readback value",
+            named: "Actual foreground Live Activity lifecycle receipt"
+        )
     }
 
     private func assertVescLiveActivityLockScreen(
@@ -644,28 +599,27 @@ extension CutoutAppUITests {
         headroom expectedHeadroom: String,
         stateName: String
     ) {
-        let screen = app.descendants(matching: .any)["dashboard.screen.vescRide"]
-        XCTAssertTrue(screen.waitForExistence(timeout: 20), app.debugDescription)
+        requireElement(app.any("dashboard.screen.vescRide"), timeout: 20, app.debugDescription)
         defer {
             app.activate()
             disconnectIfConnected()
         }
 
-        let foregroundSpeed = app.descendants(matching: .any)["ride.hero.speed"]
-        XCTAssertTrue(foregroundSpeed.waitForExistence(timeout: 5), app.debugDescription)
-        let telemetryReceived = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value CONTAINS[c] %@", expectedSpeed), object: foregroundSpeed)
-        XCTAssertEqual(XCTWaiter.wait(for: [telemetryReceived], timeout: 12), .completed, app.debugDescription)
+        let foregroundSpeed = requireElement(app.any("ride.hero.speed"), app.debugDescription)
+        waitFor(
+            NSPredicate(format: "value CONTAINS[c] %@", expectedSpeed),
+            on: foregroundSpeed, timeout: 12, app.debugDescription
+        )
         if name.contains("AcrossAccessibilityCategories") { assertLiveActivityForegroundAcknowledged() }
         XCUIDevice.shared.press(.home)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         dismissLocationPromptIfNeeded(in: springboard)
         XCUIDevice.shared.press(.home)
-        let compactSpeed = springboard.descendants(matching: .any)["Speed"]
-        XCTAssertTrue(compactSpeed.waitForExistence(timeout: 5), springboard.debugDescription)
-        let activityReceived = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value CONTAINS[c] %@", expectedSpeed), object: compactSpeed)
-        XCTAssertEqual(XCTWaiter.wait(for: [activityReceived], timeout: 12), .completed, springboard.debugDescription)
+        let compactSpeed = requireElement(springboard.any("Speed"), springboard.debugDescription)
+        waitFor(
+            NSPredicate(format: "value CONTAINS[c] %@", expectedSpeed),
+            on: compactSpeed, timeout: 12, springboard.debugDescription
+        )
         openLockScreen(in: springboard)
         assertVescLiveActivityLockScreenSemantics(
             in: springboard,
@@ -711,20 +665,14 @@ extension CutoutAppUITests {
         connectionState expectedConnectionState: String? = nil,
         stateName: String
     ) {
-        let hierarchy = XCTAttachment(string: springboard.debugDescription)
-        hierarchy.name = "\(stateName)-lock-screen-accessibility-hierarchy"
-        hierarchy.lifetime = .keepAlways
-        add(hierarchy)
-        let activity = springboard.descendants(matching: .any)["CutOut ride"]
-        XCTAssertTrue(activity.waitForExistence(timeout: 5), springboard.debugDescription)
-        let speed = springboard.descendants(matching: .any)["Speed"]
-        XCTAssertTrue(speed.waitForExistence(timeout: 5), springboard.debugDescription)
+        attachText(springboard.debugDescription, named: "\(stateName)-lock-screen-accessibility-hierarchy")
+        requireElement(springboard.any("CutOut ride"), springboard.debugDescription)
+        let speed = requireElement(springboard.any("Speed"), springboard.debugDescription)
         XCTAssertTrue(
             (speed.value as? String)?.localizedCaseInsensitiveContains(expectedSpeed) == true,
             speed.debugDescription
         )
-        let headroom = springboard.descendants(matching: .any)["Headroom"]
-        XCTAssertTrue(headroom.waitForExistence(timeout: 5), springboard.debugDescription)
+        let headroom = requireElement(springboard.any("Headroom"), springboard.debugDescription)
         XCTAssertTrue(
             (headroom.value as? String)?.localizedCaseInsensitiveContains(expectedHeadroom) == true,
             headroom.debugDescription
@@ -736,8 +684,7 @@ extension CutoutAppUITests {
             assertLiveActivitySafetySpeechOrder(in: owner, stateName: stateName, surfaceName: "LockScreen")
         }
         if let expectedConnectionState {
-            let device = springboard.descendants(matching: .any)["Device"]
-            XCTAssertTrue(device.waitForExistence(timeout: 5), springboard.debugDescription)
+            let device = requireElement(springboard.any("Device"), springboard.debugDescription)
             XCTAssertTrue(
                 (device.value as? String)?.localizedCaseInsensitiveContains(expectedConnectionState) == true,
                 device.debugDescription
@@ -798,21 +745,18 @@ extension CutoutAppUITests {
         assertsLockScreen: Bool = false,
         assertsSecondarySpeech: Bool = false
     ) throws {
-        let screen = app.descendants(matching: .any)["dashboard.screen.vescRide"]
-        XCTAssertTrue(screen.waitForExistence(timeout: 20), app.debugDescription)
+        requireElement(app.any("dashboard.screen.vescRide"), timeout: 20, app.debugDescription)
         defer {
             app.activate()
             disconnectIfConnected()
         }
-        let speed = app.descendants(matching: .any)["ride.hero.speed"]
-        XCTAssertTrue(speed.waitForExistence(timeout: 5))
-        let liveSpeed = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
+        let speed = requireElement(app.any("ride.hero.speed"))
+        waitFor(
+            NSPredicate { _, _ in
                 (speed.value as? String)?.localizedCaseInsensitiveContains(expectation.speed) == true
             },
-            object: speed
+            on: speed, timeout: 10
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [liveSpeed], timeout: 10), .completed)
 
         if name.contains("AcrossAccessibilityCategories") { assertLiveActivityForegroundAcknowledged() }
         XCUIDevice.shared.press(.home)
@@ -820,16 +764,10 @@ extension CutoutAppUITests {
         dismissLocationPromptIfNeeded(in: springboard)
         XCUIDevice.shared.press(.home)
         let stateName = expectation.stateName
-        let compactSpeed = springboard.descendants(matching: .any)["Speed"]
-        XCTAssertTrue(compactSpeed.waitForExistence(timeout: 5), springboard.debugDescription)
-        let compactUpdate = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value CONTAINS[c] %@", expectation.speed),
-            object: compactSpeed
-        )
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [compactUpdate], timeout: 12),
-            .completed,
-            compactSpeed.debugDescription
+        let compactSpeed = requireElement(springboard.any("Speed"), springboard.debugDescription)
+        waitFor(
+            NSPredicate(format: "value CONTAINS[c] %@", expectation.speed),
+            on: compactSpeed, timeout: 12, compactSpeed.debugDescription
         )
         if let compactPwm = expectation.compactPwm {
             XCTAssertTrue(
@@ -842,8 +780,9 @@ extension CutoutAppUITests {
                 compactSpeed.debugDescription
             )
         }
-        let compactTrailingValue = springboard.descendants(matching: .any)[expectation.compactTrailingLabel]
-        XCTAssertTrue(compactTrailingValue.waitForExistence(timeout: 5), springboard.debugDescription)
+        let compactTrailingValue = requireElement(
+            springboard.any(expectation.compactTrailingLabel), springboard.debugDescription
+        )
         XCTAssertTrue(
             (compactTrailingValue.value as? String)?.localizedCaseInsensitiveContains(expectation.compactTrailingValue)
                 == true,
@@ -852,14 +791,12 @@ extension CutoutAppUITests {
         attachScreenshot(of: springboard, named: "\(stateName) Compact Dynamic Island")
         springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04))
             .press(forDuration: 1)
-        let islandSpeed = springboard.descendants(matching: .any)["Speed"]
-        XCTAssertTrue(islandSpeed.waitForExistence(timeout: 5), springboard.debugDescription)
+        let islandSpeed = requireElement(springboard.any("Speed"), springboard.debugDescription)
         XCTAssertTrue(
             (islandSpeed.value as? String)?.localizedCaseInsensitiveContains(expectation.speed) == true,
             islandSpeed.debugDescription
         )
-        let islandDevice = springboard.descendants(matching: .any)["Device"]
-        XCTAssertTrue(islandDevice.waitForExistence(timeout: 5), springboard.debugDescription)
+        let islandDevice = requireElement(springboard.any("Device"), springboard.debugDescription)
         XCTAssertTrue(
             (islandDevice.value as? String)?.localizedCaseInsensitiveContains("Refloat VESC") == true,
             islandDevice.debugDescription
@@ -871,11 +808,9 @@ extension CutoutAppUITests {
             },
             islandDevice.debugDescription
         )
-        let islandHeadroom = springboard.descendants(matching: .any)["Headroom"]
-        XCTAssertTrue(islandHeadroom.waitForExistence(timeout: 5), springboard.debugDescription)
+        let islandHeadroom = requireElement(springboard.any("Headroom"), springboard.debugDescription)
         if stateName == "Nominal" {
-            let islandBeeps = springboard.descendants(matching: .any)["Beeps"]
-            XCTAssertTrue(islandBeeps.waitForExistence(timeout: 5), springboard.debugDescription)
+            let islandBeeps = requireElement(springboard.any("Beeps"), springboard.debugDescription)
             XCTAssertGreaterThanOrEqual(
                 islandHeadroom.frame.width,
                 islandBeeps.frame.width + 4,

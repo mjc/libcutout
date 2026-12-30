@@ -69,15 +69,16 @@ final class CutoutWebsiteScreenshotTests: XCTestCase {
     }
 
     private func waitForRideViewport(landscape: Bool) {
-        let settled = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
+        waitFor(
+            NSPredicate { _, _ in
                 let frame = self.app.windows.firstMatch.frame
                 let imageSize = XCUIScreen.main.screenshot().image.size
                 return (frame.width > frame.height) == landscape
                     && (imageSize.width > imageSize.height) == landscape
                     && XCUIDevice.shared.orientation == (landscape ? .landscapeLeft : .portrait)
-            }, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 10), .completed, app.debugDescription)
+            },
+            on: app, timeout: 10, app.debugDescription
+        )
     }
 
     func testRgbControls() throws {
@@ -97,12 +98,10 @@ final class CutoutWebsiteScreenshotTests: XCTestCase {
         XCTAssertTrue(element("lighting.color-wheel").waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(element("lighting.brightness").waitForExistence(timeout: 5), app.debugDescription)
 
-        let power = app.switches.matching(identifier: "lighting.power").firstMatch
-        XCTAssertTrue(power.waitForExistence(timeout: 5), app.debugDescription)
+        let power = requireElement(app.switches.matching(identifier: "lighting.power").firstMatch, app.debugDescription)
         XCTAssertTrue(power.isEnabled, app.debugDescription)
         if (power.value as? String) != "1" { power.tap() }
-        let poweredOn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: power)
-        XCTAssertEqual(XCTWaiter.wait(for: [poweredOn], timeout: 5), .completed, app.debugDescription)
+        waitFor(NSPredicate(format: "value == '1'"), on: power, app.debugDescription)
 
         let hue = app.sliders.matching(NSPredicate(format: "label == %@", "Hue")).firstMatch
         let saturation = app.sliders.matching(NSPredicate(format: "label == %@", "Saturation")).firstMatch
@@ -169,12 +168,8 @@ final class CutoutWebsiteScreenshotTests: XCTestCase {
         XCTAssertTrue(chargingMode.waitForExistence(timeout: 5), app.debugDescription)
         chargingMode.tap()
 
-        let demoPins = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH %@", "charging.pin.")
-        )
-        let seededSpotsLoaded = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in demoPins.count >= 3 }, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [seededSpotsLoaded], timeout: 25), .completed, app.debugDescription)
+        let demoPins = app.identifierPrefix("charging.pin.")
+        waitFor(NSPredicate { _, _ in demoPins.count >= 3 }, on: app, timeout: 25, app.debugDescription)
         for prefix in ["Juniper Corner Library", "Bluebird Coffee Room", "Riverglass Charge Stop"] {
             XCTAssertTrue(
                 app.buttons.matching(
@@ -207,11 +202,8 @@ final class CutoutWebsiteScreenshotTests: XCTestCase {
 
     private func connect(fixture: String) {
         let picker = element("device-picker.screen")
-        let use = app.buttons["device-picker.use.ui-test-\(fixture)"]
-        XCTAssertTrue(use.waitForExistence(timeout: 10), app.debugDescription)
-        for _ in 0..<12 where !use.isHittable {
-            picker.swipeUp()
-        }
+        let use = requireElement(app.buttons["device-picker.use.ui-test-\(fixture)"], timeout: 10, app.debugDescription)
+        swipeUntilHittable(use, in: picker, maxSwipes: 12)
         XCTAssertTrue(use.isHittable, app.debugDescription)
         use.tap()
     }
@@ -223,29 +215,25 @@ final class CutoutWebsiteScreenshotTests: XCTestCase {
             tab.tap()
             return
         }
-
-        let more = navigationTab(in: app, id: "more", title: "More")
-        XCTAssertTrue(more.waitForExistence(timeout: 5), app.debugDescription)
-        more.tap()
-        let item = element("dashboard.nav.\(id)")
-        XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
+        tapWhenExists(navigationTab(in: app, id: "more", title: "More"), app.debugDescription)
+        let item = requireElement(element("dashboard.nav.\(id)"), app.debugDescription)
         XCTAssertEqual(item.label, title, app.debugDescription)
         item.tap()
     }
 
     private func element(_ identifier: String) -> XCUIElement {
-        app.descendants(matching: .any)[identifier]
+        app.any(identifier)
     }
 
     private func assertRideSummaryHasCompleteReadback(_ summary: XCUIElement) {
-        let predicate = NSPredicate { object, _ in
-            guard let element = object as? XCUIElement else { return false }
-            let value = element.value as? String ?? ""
-            let text = "\(element.label) \(value)"
-            return Self.hasCompleteRideReadback(text)
-        }
-        let completeReadback = XCTNSPredicateExpectation(predicate: predicate, object: summary)
-        XCTAssertEqual(XCTWaiter.wait(for: [completeReadback], timeout: 10), .completed, summary.debugDescription)
+        waitFor(
+            NSPredicate { object, _ in
+                guard let element = object as? XCUIElement else { return false }
+                let value = element.value as? String ?? ""
+                return Self.hasCompleteRideReadback("\(element.label) \(value)")
+            },
+            on: summary, timeout: 10, summary.debugDescription
+        )
         let value = summary.value as? String ?? ""
         XCTAssertTrue(Self.hasCompleteRideReadback("\(summary.label) \(value)"), summary.debugDescription)
     }

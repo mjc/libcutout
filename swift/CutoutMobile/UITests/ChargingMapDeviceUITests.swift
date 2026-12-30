@@ -142,22 +142,16 @@ final class ChargingMapDeviceUITests: XCTestCase {
     }
 
     private func servicePin(in app: XCUIApplication) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "charging.pin.")).firstMatch
+        app.buttonsWithPrefix("charging.pin.").firstMatch
     }
 
     private func openServiceDetails(in app: XCUIApplication, actionID: String) {
-        let detailsButton = app.buttons["charging.details.open"]
-        XCTAssertTrue(detailsButton.waitForExistence(timeout: 10), app.debugDescription)
-        detailsButton.tap()
-
-        let detailsScreen = app.descendants(matching: .any)["charging.spot.details-screen"]
-        XCTAssertTrue(detailsScreen.waitForExistence(timeout: 10), app.debugDescription)
-
-        let action = app.buttons[actionID]
-        let actionReady = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in action.exists && action.isHittable },
-            object: action)
-        XCTAssertEqual(XCTWaiter.wait(for: [actionReady], timeout: 10), .completed, app.debugDescription)
+        tapWhenExists(app.buttons["charging.details.open"], timeout: 10, app.debugDescription)
+        requireElement(app.any("charging.spot.details-screen"), timeout: 10, app.debugDescription)
+        waitFor(
+            NSPredicate { _, _ in app.buttons[actionID].exists && app.buttons[actionID].isHittable },
+            on: app.buttons[actionID], timeout: 10, app.debugDescription
+        )
     }
 
     private func waitForServiceState(
@@ -198,17 +192,15 @@ final class ChargingMapDeviceUITests: XCTestCase {
         app.buttons["charging.filters"].tap()
         app.buttons["Voltage"].firstMatch.tap()
         app.buttons["230 V"].firstMatch.tap()
-        let empty = app.buttons["charging.empty.add"]
-        XCTAssertTrue(empty.waitForExistence(timeout: 15), app.debugDescription)
+        let empty = requireElement(app.buttons["charging.empty.add"], timeout: 15, app.debugDescription)
         XCTAssertEqual(map.frame.height, initialFrame.height, accuracy: 1)
         XCTAssertEqual(map.frame.minY, initialFrame.minY, accuracy: 1)
-
-        let reload = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == true"),
-            object: app.staticTexts["Loading charging spots…"]
+        waitFor(
+            NSPredicate(format: "exists == true"),
+            on: app.staticTexts["Loading charging spots…"],
+            timeout: 3,
+            inverted: true
         )
-        reload.isInverted = true
-        XCTAssertEqual(XCTWaiter.wait(for: [reload], timeout: 3), .completed)
         XCTAssertTrue(empty.exists)
         attachScreenshot(of: app, named: "Charging empty results with a stable map")
     }
@@ -222,17 +214,14 @@ final class ChargingMapDeviceUITests: XCTestCase {
         let pin = libraryPin(in: app)
         XCTAssertTrue(pin.waitForExistence(timeout: 20), app.debugDescription)
         pin.tap()
-        let up = app.buttons["charging.vote.up"]
+        let up = requireElement(app.buttons["charging.vote.up"], app.debugDescription)
         let down = app.buttons["charging.vote.down"]
-        XCTAssertTrue(up.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["charging.spot.details-screen"].exists)
+        XCTAssertFalse(app.any("charging.spot.details-screen").exists)
         XCTAssertTrue(
             app.staticTexts["charging.selected.access-note"].label.contains("Outlet beside the entrance"),
             app.debugDescription)
         attachScreenshot(of: app, named: "Charging selected-pin access note and votes")
-        // Screen-coordinate conversion can round an exact 44-point target down slightly.
-        XCTAssertGreaterThanOrEqual(up.frame.width, 44 - 0.000001)
-        XCTAssertGreaterThanOrEqual(up.frame.height, 44 - 0.000001)
+        assertMinimumTouchTarget(up)
         up.tap()
         waitForSelection(up, selected: true)
         XCTAssertTrue(app.staticTexts["charging.pending-vote"].exists, app.debugDescription)
@@ -343,8 +332,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         app.buttons["Cost"].firstMatch.tap()
         app.buttons["Free"].firstMatch.tap()
         let coffee = app.staticTexts["Coffee shop"].firstMatch
-        let noCoffee = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: coffee)
-        XCTAssertEqual(XCTWaiter.wait(for: [noCoffee], timeout: 5), .completed, app.debugDescription)
+        waitFor(NSPredicate(format: "exists == false"), on: coffee, app.debugDescription)
         XCTAssertTrue(app.staticTexts["Library"].firstMatch.exists)
         attachScreenshot(of: app, named: "Charging filtered list")
         app.buttons.containing(.staticText, identifier: "Library").firstMatch.tap()
@@ -404,17 +392,16 @@ final class ChargingMapDeviceUITests: XCTestCase {
             thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: 0.56))
         )
         let recenter = app.buttons["Center on my location"]
-        let locationReady = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == true AND enabled == true"), object: recenter)
-        XCTAssertEqual(XCTWaiter.wait(for: [locationReady], timeout: 20), .completed, recenter.debugDescription)
+        waitFor(
+            NSPredicate(format: "exists == true AND enabled == true"),
+            on: recenter, timeout: 20, recenter.debugDescription
+        )
 
-        let add = app.buttons["charging.add"]
-        XCTAssertTrue(add.waitForExistence(timeout: 5), app.debugDescription)
+        let add = requireElement(app.buttons["charging.add"], app.debugDescription)
         XCTAssertTrue(add.isEnabled, app.debugDescription)
         add.tap()
-        XCTAssertTrue(app.buttons["charging.placement.confirm"].waitForExistence(timeout: 5), app.debugDescription)
-        app.buttons["charging.placement.confirm"].tap()
-        XCTAssertTrue(app.buttons["charging.editor.save"].waitForExistence(timeout: 5), app.debugDescription)
+        tapWhenExists(app.buttons["charging.placement.confirm"], app.debugDescription)
+        requireElement(app.buttons["charging.editor.save"], app.debugDescription)
         XCTAssertFalse(app.buttons["charging.placement.confirm"].exists, app.debugDescription)
         attachScreenshot(of: app, named: "Charging Add opens placement before the unselected form")
 
@@ -580,12 +567,13 @@ final class ChargingMapDeviceUITests: XCTestCase {
         let placementPoint = map.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.65))
         for duration in [0.1, 1.2] {
             placementPoint.press(forDuration: duration)
-            let placement = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "exists == true"),
-                object: app.buttons["charging.placement.confirm"]
+            waitFor(
+                NSPredicate(format: "exists == true"),
+                on: app.buttons["charging.placement.confirm"],
+                timeout: 1,
+                inverted: true,
+                app.debugDescription
             )
-            placement.isInverted = true
-            XCTAssertEqual(XCTWaiter.wait(for: [placement], timeout: 1), .completed, app.debugDescription)
         }
         XCTAssertTrue(app.buttons["charging.add"].exists, app.debugDescription)
         app.buttons["charging.add"].tap()
@@ -921,21 +909,21 @@ final class ChargingMapDeviceUITests: XCTestCase {
             XCTAssertFalse(app.buttons["charging.editor.kind.\(kind)"].isSelected)
         }
         XCTAssertFalse(app.textFields["charging.editor.latitude"].exists)
-        let editor = app.descendants(matching: .any)["charging.editor.screen"].firstMatch
-        let compactEditor = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in editor.frame.minY > app.frame.height * 0.25 }, object: editor)
-        XCTAssertEqual(XCTWaiter.wait(for: [compactEditor], timeout: 5), .completed, app.debugDescription)
+        let editor = app.any("charging.editor.screen").firstMatch
+        waitFor(
+            NSPredicate { _, _ in editor.frame.minY > app.frame.height * 0.25 },
+            on: editor, app.debugDescription
+        )
         attachScreenshot(of: app, named: "Charging spot required fields")
 
         fillRequiredFieldsAndSave(in: app, note: note)
     }
 
     private func beginChargingPlacement(in app: XCUIApplication) {
-        let add = app.buttons["charging.add"]
-        XCTAssertTrue(add.waitForExistence(timeout: 5), app.debugDescription)
+        let add = requireElement(app.buttons["charging.add"], app.debugDescription)
         XCTAssertTrue(add.isEnabled, app.debugDescription)
         add.tap()
-        XCTAssertTrue(app.buttons["charging.placement.confirm"].waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(app.buttons["charging.placement.confirm"], app.debugDescription)
     }
 
     private func fillRequiredFieldsAndSave(in app: XCUIApplication, note: String) {
@@ -948,15 +936,11 @@ final class ChargingMapDeviceUITests: XCTestCase {
         note: String,
         keyboardScreenshot: String? = nil
     ) {
-        let accessNote = app.descendants(matching: .any)["charging.editor.access-note"]
+        let accessNote = app.any("charging.editor.access-note")
         revealChargingControl(accessNote, in: app, direction: .down)
-        XCTAssertTrue(accessNote.waitForExistence(timeout: 5), app.debugDescription)
-        accessNote.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-        let noteHasFocus = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: accessNote
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [noteHasFocus], timeout: 5), .completed, app.debugDescription)
+        requireElement(accessNote, app.debugDescription).tap()
+        requireElement(app.keyboards.firstMatch, app.debugDescription)
+        waitFor(NSPredicate(format: "hasKeyboardFocus == true"), on: accessNote, app.debugDescription)
         accessNote.typeText(note)
         if let keyboardScreenshot {
             attachScreenshot(of: app, named: keyboardScreenshot)
@@ -964,8 +948,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         dismissChargingKeyboard(in: app)
         let freeCost = app.buttons["charging.editor.kind.charging"]
         revealChargingControl(freeCost, in: app)
-        XCTAssertTrue(freeCost.waitForExistence(timeout: 5), app.debugDescription)
-        freeCost.tap()
+        tapWhenExists(freeCost, app.debugDescription)
     }
 
     private func dismissChargingEditor(in app: XCUIApplication, title: String) {
@@ -981,21 +964,16 @@ final class ChargingMapDeviceUITests: XCTestCase {
     }
 
     private func dismissChargingKeyboard(in app: XCUIApplication) {
-        let keyboard = app.keyboards.firstMatch
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), app.debugDescription)
-        let done = app.buttons["charging.editor.keyboard.done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(done.isHittable, done.debugDescription)
-        XCTAssertGreaterThanOrEqual(done.frame.height, 44, done.debugDescription)
+        let keyboard = requireElement(app.keyboards.firstMatch, app.debugDescription)
+        let done = requireHittable(app.buttons["charging.editor.keyboard.done"], app.debugDescription)
+        assertMinimumControlDimension(done.frame.height)
         XCTAssertLessThanOrEqual(
             done.frame.maxY,
             keyboard.frame.minY,
             "The Done button should remain visible above the keyboard.\n\(app.debugDescription)"
         )
         done.tap()
-        let dismissed = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == false"), object: keyboard)
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, app.debugDescription)
+        waitFor(NSPredicate(format: "exists == false"), on: keyboard, app.debugDescription)
     }
 
     private enum ChargingEditorScrollDirection {
@@ -1046,10 +1024,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
     }
 
     private func pinIdentifiers(in app: XCUIApplication) -> Set<String> {
-        Set(
-            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "charging.pin."))
-                .allElementsBoundByIndex.map(\.identifier)
-        )
+        Set(app.buttonsWithPrefix("charging.pin.").allElementsBoundByIndex.map(\.identifier))
     }
 
     private func waitForNewPin(in app: XCUIApplication, excluding oldIdentifiers: Set<String>) -> String? {
@@ -1080,19 +1055,16 @@ final class ChargingMapDeviceUITests: XCTestCase {
 
     private func openCharging(_ app: XCUIApplication) {
         app.launch()
-        let map = app.tabBars.buttons["Map"].firstMatch
-        XCTAssertTrue(map.waitForExistence(timeout: 20), app.debugDescription)
-        map.tap()
+        tapWhenExists(app.tabBars.buttons["Map"].firstMatch, timeout: 20, app.debugDescription)
     }
 
     private func waitForSelection(_ button: XCUIElement, selected: Bool) {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate { object, _ in
+        waitFor(
+            NSPredicate { object, _ in
                 guard let button = object as? XCUIElement else { return false }
                 return button.isSelected == selected && button.isEnabled
             },
-            object: button
+            on: button, timeout: 10, button.debugDescription
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed, button.debugDescription)
     }
 }

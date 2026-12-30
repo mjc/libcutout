@@ -1230,17 +1230,38 @@ final class CutoutAppRouteTests: XCTestCase {
     }
 
     @MainActor
-    func testLightingRouteModelUsesInjectedSessionLifecycle() throws {
-        let suiteName = "CutoutAppRouteTests.lightingSession"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
+    private func makeLightingHarness(
+        _ label: String = #function,
+        vehicle: String? = nil,
+        ensureIdentifier: String? = nil,
+        restoreEnabled: Bool = false,
+        powerResult: Bool = true,
+        stateResult: Bool = true,
+        confirmationResult: Bool = true
+    ) throws -> (
+        defaults: UserDefaults,
+        persistence: LightingAccessoryPersistence,
+        fake: TestLightingSession,
+        model: LightingRouteModel
+    ) {
+        let defaults = try makeIsolatedDefaults(label, clearBeforeUse: true)
+        let persistence = LightingAccessoryPersistence(defaults: defaults)
+        if let vehicle { persistence.selectVehicle(vehicle) }
+        if let ensureIdentifier {
+            XCTAssertTrue(persistence.ensureRecord(platformIdentifier: ensureIdentifier))
+        }
+        if restoreEnabled { persistence.setRestoreEnabled(true) }
         let fake = TestLightingSession()
-        let model = LightingRouteModel(
-            session: fake,
-            persistence: LightingAccessoryPersistence(defaults: defaults)
-        )
+        fake.powerResult = powerResult
+        fake.stateResult = stateResult
+        fake.confirmationResult = confirmationResult
+        let model = LightingRouteModel(session: fake, persistence: persistence)
+        return (defaults, persistence, fake, model)
+    }
+
+    @MainActor
+    func testLightingRouteModelUsesInjectedSessionLifecycle() throws {
+        let (_, _, fake, model) = try makeLightingHarness()
 
         model.start()
         XCTAssertEqual(fake.startCalls, [nil])
@@ -1250,12 +1271,7 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testOpeningLightingForwardsResumeToAnAlreadyRunningSession() async throws {
-        let suiteName = "CutoutAppRouteTests.lightingResume"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(session: fake, persistence: LightingAccessoryPersistence(defaults: defaults))
+        let (_, _, fake, model) = try makeLightingHarness()
         model.start()
         fake.onStateChange?(.failed("Accessory reconnect exhausted"))
         for _ in 0..<10 { await Task.yield() }
@@ -1271,15 +1287,8 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testRememberedLightingForwardsResumeWithTheSameControllerIdentity() async throws {
-        let suiteName = "CutoutAppRouteTests.lightingRememberedResume"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
         let identifier = "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"
-        XCTAssertTrue(persistence.ensureRecord(platformIdentifier: identifier))
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(session: fake, persistence: persistence)
+        let (_, _, fake, model) = try makeLightingHarness(ensureIdentifier: identifier)
         model.startIfRemembered()
         fake.onStateChange?(.disconnected)
         for _ in 0..<10 { await Task.yield() }
@@ -1290,16 +1299,7 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingForgetClearsStoppedAccessoryPresentation() async throws {
-        let suiteName = "CutoutAppRouteTests.lightingForget"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(
-            session: fake,
-            persistence: LightingAccessoryPersistence(defaults: defaults)
-        )
+        let (_, _, fake, model) = try makeLightingHarness()
         model.start()
         fake.emitIdentity(
             MelkLightingPeripheralIdentity(
@@ -1323,16 +1323,7 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingEffectSelectionAppliesImmediately() throws {
-        let suiteName = "CutoutAppRouteTests.lightingEffectImmediate"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(
-            session: fake,
-            persistence: LightingAccessoryPersistence(defaults: defaults)
-        )
+        let (_, _, fake, model) = try makeLightingHarness()
         model.start()
         fake.emitState(.ready)
         LightingPlaybackControls(model: model, page: .effects).selectPattern(16, speed: 128)
@@ -1344,31 +1335,8 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingRouteModelsKeepSimultaneousControllersIsolated() throws {
-        let suiteNames = [
-            "CutoutAppRouteTests.lightingSessionA",
-            "CutoutAppRouteTests.lightingSessionB",
-        ]
-        let defaults = try suiteNames.map { name in
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-            defaults.removePersistentDomain(forName: name)
-            return defaults
-        }
-        defer {
-            for (name, defaults) in zip(suiteNames, defaults) {
-                defaults.removePersistentDomain(forName: name)
-            }
-        }
-
-        let sessionA = TestLightingSession()
-        let sessionB = TestLightingSession()
-        let modelA = LightingRouteModel(
-            session: sessionA,
-            persistence: LightingAccessoryPersistence(defaults: defaults[0])
-        )
-        let modelB = LightingRouteModel(
-            session: sessionB,
-            persistence: LightingAccessoryPersistence(defaults: defaults[1])
-        )
+        let (_, _, sessionA, modelA) = try makeLightingHarness("lightingSessionA")
+        let (_, _, sessionB, modelB) = try makeLightingHarness("lightingSessionB")
 
         modelA.start()
         modelB.start()
@@ -1391,20 +1359,8 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingRouteModelPublishesPresetChanges() throws {
-        let suiteName = "CutoutAppRouteTests.lightingPresets"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        XCTAssertTrue(
-            persistence.ensureRecord(
-                platformIdentifier: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"
-            )
-        )
-        let model = LightingRouteModel(
-            session: TestLightingSession(),
-            persistence: persistence
+        let (_, _, _, model) = try makeLightingHarness(
+            ensureIdentifier: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"
         )
         model.setPower(true)
         model.markConfirmed()
@@ -1424,13 +1380,7 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingRouteModelMarksPendingCommandUnconfirmedAfterLinkLoss() async throws {
-        let suiteName = "CutoutAppRouteTests.lightingPendingCommand"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(session: fake, persistence: persistence)
+        let (_, _, fake, model) = try makeLightingHarness()
         model.start()
 
         fake.emitState(.ready)
@@ -1446,14 +1396,7 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingRouteModelReportsCommandRefusalWhenDisconnected() throws {
-        let suiteName = "CutoutAppRouteTests.lightingRefusal"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let fake = TestLightingSession()
-        fake.powerResult = false
-        let model = LightingRouteModel(session: fake, persistence: LightingAccessoryPersistence(defaults: defaults))
+        let (_, _, _, model) = try makeLightingHarness(powerResult: false)
 
         model.setPower(true)
 
@@ -1463,13 +1406,7 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingRouteModelClearsCommandErrorAfterRecovery() throws {
-        let suiteName = "CutoutAppRouteTests.lightingRefusalRecovery-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let fake = TestLightingSession()
-        fake.powerResult = false
-        let model = LightingRouteModel(session: fake, persistence: LightingAccessoryPersistence(defaults: defaults))
+        let (_, _, fake, model) = try makeLightingHarness(powerResult: false)
         model.setPower(true)
         XCTAssertNotNil(model.controlError)
 
@@ -1482,13 +1419,7 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingRouteModelCountsOneNotificationOnce() async throws {
-        let suiteName = "CutoutAppRouteTests.lightingNotification"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(session: fake, persistence: LightingAccessoryPersistence(defaults: defaults))
+        let (_, _, fake, model) = try makeLightingHarness()
         model.start()
 
         fake.emitNotification(Data([0x59, 0x42]))
@@ -1500,15 +1431,9 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingRouteModelPersistsOnlyStableConnectionStates() async throws {
-        let suiteName = "CutoutAppRouteTests.lightingConnectionState"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        XCTAssertTrue(persistence.ensureRecord(platformIdentifier: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"))
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(session: fake, persistence: persistence)
+        let (defaults, _, fake, model) = try makeLightingHarness(
+            ensureIdentifier: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"
+        )
         model.start()
         func persistedRecord() throws -> MobileRgbLightingAccessoryRecord {
             let data = try XCTUnwrap(defaults.data(forKey: "lighting.accessories.store"))
@@ -1543,14 +1468,10 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingRouteModelRestoresConfirmedStateForRememberedIdentity() async throws {
-        let suiteName = "CutoutAppRouteTests.lightingRestore"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
         let platformIdentifier = "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        XCTAssertTrue(persistence.ensureRecord(platformIdentifier: platformIdentifier))
+        let (defaults, persistence, _, _) = try makeLightingHarness(
+            ensureIdentifier: platformIdentifier, restoreEnabled: true
+        )
         let requested = MobileMelkLightingRestoreStateDto(
             powerOn: true,
             red: 12,
@@ -1559,7 +1480,6 @@ final class CutoutAppRouteTests: XCTestCase {
             brightness: 78
         )
         try persistence.confirm(requested)
-        persistence.setRestoreEnabled(true)
 
         let fake = TestLightingSession()
         let model = LightingRouteModel(
@@ -1588,18 +1508,13 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingRouteModelUsesConfirmedPowerForInitialToggle() throws {
-        let suiteName = "CutoutAppRouteTests.lightingPowerState"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        XCTAssertTrue(persistence.ensureRecord(platformIdentifier: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"))
+        let (defaults, persistence, _, _) = try makeLightingHarness(
+            ensureIdentifier: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB", restoreEnabled: true
+        )
         let confirmedOn = MobileMelkLightingRestoreStateDto(
             powerOn: true, red: 1, green: 2, blue: 3, brightness: 50
         )
         try persistence.confirm(confirmedOn)
-        persistence.setRestoreEnabled(true)
 
         let model = LightingRouteModel(
             session: TestLightingSession(),
@@ -1611,13 +1526,7 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingRouteModelStopsMusicThroughTheValidatedStatePath() throws {
-        let suiteName = "CutoutAppRouteTests.lightingMusic"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(session: fake, persistence: persistence)
+        let (_, _, fake, model) = try makeLightingHarness()
 
         model.setPlayback(.music(effect: 1, sensitivity: 50))
         model.stopMusic()
@@ -1628,14 +1537,10 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingRouteModelRejectsRestoreBatchWithoutChangingState() async throws {
-        let suiteName = "CutoutAppRouteTests.lightingRestoreFailure"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
         let platformIdentifier = "B1C2D3E4-F5A6-4789-ABCD-0123456789AB"
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        XCTAssertTrue(persistence.ensureRecord(platformIdentifier: platformIdentifier))
+        let (defaults, persistence, _, _) = try makeLightingHarness(
+            ensureIdentifier: platformIdentifier, restoreEnabled: true
+        )
         let requested = MobileMelkLightingRestoreStateDto(
             powerOn: true,
             red: 90,
@@ -1644,7 +1549,6 @@ final class CutoutAppRouteTests: XCTestCase {
             brightness: 60
         )
         try persistence.confirm(requested)
-        persistence.setRestoreEnabled(true)
 
         let fake = TestLightingSession()
         fake.stateResult = false
@@ -1675,13 +1579,9 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingPlaybackPresetDoesNotRequireManualConfirmation() throws {
-        let suiteName = "CutoutAppRouteTests.playbackPreset"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        XCTAssertTrue(persistence.ensureRecord(platformIdentifier: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"))
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(session: fake, persistence: persistence)
+        let (_, _, fake, model) = try makeLightingHarness(
+            ensureIdentifier: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"
+        )
         model.setPlayback(.effect(pattern: 16, speed: 75))
         XCTAssertEqual(model.requestedPlayback, .effect(pattern: 16, speed: 75))
         XCTAssertEqual(model.commandStatus, .requested)
@@ -1741,13 +1641,9 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingSpeedChangesDoNotRestartOrPowerOnAnEffect() throws {
-        let suiteName = "CutoutAppRouteTests.effectSpeed"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        XCTAssertTrue(persistence.ensureRecord(platformIdentifier: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"))
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(session: fake, persistence: persistence)
+        let (_, persistence, fake, model) = try makeLightingHarness(
+            ensureIdentifier: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"
+        )
         model.setEffectSpeed(0)
         XCTAssertTrue(fake.speedRequests.isEmpty)
         model.setPlayback(.effect(pattern: 16, speed: 128))
@@ -1774,13 +1670,7 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingScheduleDoesNotChangePlaybackOrSaveOnOpening() throws {
-        let suiteName = "CutoutAppRouteTests.lightingSchedule"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(session: fake, persistence: persistence)
+        let (_, _, fake, model) = try makeLightingHarness()
         XCTAssertTrue(fake.scheduleRequests.isEmpty)
         let schedule = MobileMelkScheduleDto(powerOn: false, hour: 23, minute: 15, days: 31, enabled: true)
         XCTAssertTrue(model.setSchedule(schedule))
@@ -1792,16 +1682,9 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testPartialCommandConfirmationMergesOnlyConfirmedField() throws {
-        let suiteName = "CutoutAppRouteTests.partialConfirmation"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        let identifier = "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"
-        XCTAssertTrue(persistence.ensureRecord(platformIdentifier: identifier))
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(session: fake, persistence: persistence)
+        let (_, persistence, fake, model) = try makeLightingHarness(
+            ensureIdentifier: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"
+        )
         model.setPlayback(.effect(pattern: 16, speed: 128))
         model.markConfirmed()
         let confirmedState = try XCTUnwrap(persistence.confirmedState)
@@ -1838,17 +1721,9 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testFirstSolidColorConfirmationRemainsUnconfirmedWithoutCompleteBaseline() throws {
-        let suiteName = "CutoutAppRouteTests.firstSolidBaseline"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        let identifier = "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"
-        XCTAssertTrue(persistence.ensureRecord(platformIdentifier: identifier))
-        persistence.setRestoreEnabled(true)
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(session: fake, persistence: persistence)
+        let (_, persistence, fake, model) = try makeLightingHarness(
+            ensureIdentifier: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB", restoreEnabled: true
+        )
 
         model.setSolidColor(red: 12, green: 34, blue: 56)
 
@@ -1861,14 +1736,9 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingModelPreservesUnconfirmedRequestedStateAcrossRestart() throws {
-        let suiteName = "CutoutAppRouteTests.restartConfirmation"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        let identifier = "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"
-        XCTAssertTrue(persistence.ensureRecord(platformIdentifier: identifier))
+        let (defaults, persistence, _, _) = try makeLightingHarness(
+            ensureIdentifier: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB", restoreEnabled: true
+        )
         let baseline = MobileMelkLightingRestoreStateDto(
             powerOn: true,
             red: 10,
@@ -1877,7 +1747,6 @@ final class CutoutAppRouteTests: XCTestCase {
             brightness: 50
         )
         try persistence.confirm(baseline)
-        persistence.setRestoreEnabled(true)
 
         var requested = baseline
         requested.brightness = 80
@@ -1897,15 +1766,7 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingRouteModelPublishesCandidatesUntilExplicitSelection() async throws {
-        let suiteName = "CutoutAppRouteTests.lightingCandidates"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(
-            session: fake,
-            persistence: LightingAccessoryPersistence(defaults: defaults)
-        )
+        let (_, _, fake, model) = try makeLightingHarness()
         model.start()
 
         let farther = MelkLightingPeripheralCandidate(
@@ -1934,14 +1795,7 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testRestoreToggleCannotBeEnabledBeforeAnAccessoryExists() throws {
-        let suiteName = "CutoutAppRouteTests.restoreBeforePairing"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let model = LightingRouteModel(
-            session: TestLightingSession(),
-            persistence: LightingAccessoryPersistence(defaults: defaults)
-        )
+        let (_, _, _, model) = try makeLightingHarness()
 
         XCTAssertFalse(model.canEditMetadata)
         model.setRestoreEnabled(true)
@@ -1951,15 +1805,10 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testRouteDoesNotPersistConfirmationWhenRustRejectsAnUndrainedBatch() throws {
-        let suiteName = "CutoutAppRouteTests.earlyConfirmation"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        XCTAssertTrue(persistence.ensureRecord(platformIdentifier: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"))
-        let fake = TestLightingSession()
-        fake.confirmationResult = false
-        let model = LightingRouteModel(session: fake, persistence: persistence)
+        let (_, persistence, _, model) = try makeLightingHarness(
+            ensureIdentifier: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB",
+            confirmationResult: false
+        )
 
         model.setPlayback(.effect(pattern: 16, speed: 50))
         model.markConfirmed()
@@ -1971,13 +1820,7 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingRouteModelConsumesTypedIdentityEvents() async throws {
-        let suiteName = "CutoutAppRouteTests.lightingIdentity"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(session: fake, persistence: persistence)
+        let (_, _, fake, model) = try makeLightingHarness()
         model.start()
 
         fake.emitIdentity(
@@ -1995,12 +1838,7 @@ final class CutoutAppRouteTests: XCTestCase {
     }
     @MainActor
     func testLightingPairsWithCurrentVehicleAndRecallsItAfterSwitching() async throws {
-        let suiteName = "CutoutAppRouteTests.lightingVehicle.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(session: fake, persistence: persistence)
+        let (_, _, fake, model) = try makeLightingHarness()
         model.selectVehicle("aero")
         model.start()
         fake.emitIdentity(
@@ -2022,18 +1860,14 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingRestoresSavedRequestOncePerConnectionAfterRestart() async throws {
-        let suiteName = "CutoutAppRouteTests.restoreRequest.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
         let identifier = "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"
+        let (defaults, original, _, _) = try makeLightingHarness(
+            vehicle: "aero", ensureIdentifier: identifier, restoreEnabled: true
+        )
         let state = MobileMelkLightingRestoreStateDto(
             powerOn: true, red: 12, green: 34, blue: 56, brightness: 42,
             playback: .effect(pattern: 16, speed: 80))
-        let original = LightingAccessoryPersistence(defaults: defaults)
-        original.selectVehicle("aero")
-        XCTAssertTrue(original.ensureRecord(platformIdentifier: identifier))
         try original.updateRequestedState(state)
-        original.setRestoreEnabled(true)
 
         let reopened = LightingAccessoryPersistence(defaults: defaults)
         let fake = TestLightingSession()
@@ -2061,15 +1895,9 @@ final class CutoutAppRouteTests: XCTestCase {
 
     @MainActor
     func testLightingPreviewLeavesEffectModeAndVehicleSwitchResetsRouteState() throws {
-        let suiteName = "CutoutAppRouteTests.previewAndSwitch.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let identifier = "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"
-        let persistence = LightingAccessoryPersistence(defaults: defaults)
-        persistence.selectVehicle("aero")
-        XCTAssertTrue(persistence.ensureRecord(platformIdentifier: identifier))
-        let fake = TestLightingSession()
-        let model = LightingRouteModel(session: fake, persistence: persistence)
+        let (_, persistence, fake, model) = try makeLightingHarness(
+            vehicle: "aero", ensureIdentifier: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"
+        )
         model.selectVehicle("aero")
         model.setPlayback(.effect(pattern: 16, speed: 80))
         model.previewSolidColor(red: 12, green: 34, blue: 56)

@@ -24,9 +24,7 @@ final class CutoutSessionRideMapRecorderTests: XCTestCase {
         _ = connection.connectionLinkEstablished(token: token)
         _ = connection.observeConnectionNotification(
             token: token,
-            bytes: Data([
-                2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104, 0, 38, 208, 3,
-            ])
+            bytes: testVescReplyData
         )
         let resolved = connection.resolveDeviceSession(token: token, identificationComplete: true, nowMs: 1_001)
         XCTAssertEqual(resolved.connection.readiness, .verified)

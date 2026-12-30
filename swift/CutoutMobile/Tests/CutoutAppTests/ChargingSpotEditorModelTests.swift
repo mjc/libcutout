@@ -27,14 +27,22 @@ final class ChargingSpotEditorModelTests: XCTestCase {
         XCTAssertTrue(model.canSave)
     }
 
-    func testFoodChoiceSetsPaidWithoutChoosingAPlaceType() async {
+    private func makeRecordingEditor(
+        countryCode: String? = nil,
+        receiptID: String
+    ) -> (ChargingEditorSaveRecorder, ChargingSpotEditorModel) {
         let recorder = ChargingEditorSaveRecorder()
         let model = ChargingSpotEditorModel(
-            coordinate: coordinate(),
+            coordinate: coordinate(), countryCode: countryCode,
             save: { fields, _ in
                 recorder.record(fields)
-                return Self.receipt("food")
+                return Self.receipt(receiptID)
             })
+        return (recorder, model)
+    }
+
+    func testFoodChoiceSetsPaidWithoutChoosingAPlaceType() async {
+        let (recorder, model) = makeRecordingEditor(receiptID: "food")
         model.confirmLocation()
         model.chooseKind(.food)
         XCTAssertEqual(model.cost, .paid)
@@ -50,13 +58,7 @@ final class ChargingSpotEditorModelTests: XCTestCase {
 
     func testEVChoiceKeepsPaidAsAnIndependentBooleanAndAddsNoHouseholdSupply() async {
         for cost in [MobileChargingCostDto.free, .paid] {
-            let recorder = ChargingEditorSaveRecorder()
-            let model = ChargingSpotEditorModel(
-                coordinate: coordinate(), countryCode: "US",
-                save: { fields, _ in
-                    recorder.record(fields)
-                    return Self.receipt("ev")
-                })
+            let (recorder, model) = makeRecordingEditor(countryCode: "US", receiptID: "ev")
             model.confirmLocation()
             model.chooseKind(.ev)
             XCTAssertEqual(model.cost, .free)
@@ -72,13 +74,7 @@ final class ChargingSpotEditorModelTests: XCTestCase {
     }
 
     func testSuggestedCountAndPlugAreNotSubmittedUntilEdited() async {
-        let recorder = ChargingEditorSaveRecorder()
-        let model = ChargingSpotEditorModel(
-            coordinate: coordinate(), countryCode: "US",
-            save: { fields, _ in
-                recorder.record(fields)
-                return Self.receipt("suggestion-not-confirmed")
-            })
+        let (recorder, model) = makeRecordingEditor(countryCode: "US", receiptID: "suggestion-not-confirmed")
         model.confirmLocation()
         model.chooseKind(.charging)
         model.accessNote = "Outlet beside the shelter"
@@ -92,13 +88,7 @@ final class ChargingSpotEditorModelTests: XCTestCase {
     }
 
     func testExplicitOutletCountAndPlugAreSubmittedWithoutSuggestedVoltage() async {
-        let recorder = ChargingEditorSaveRecorder()
-        let model = ChargingSpotEditorModel(
-            coordinate: coordinate(), countryCode: "US",
-            save: { fields, _ in
-                recorder.record(fields)
-                return Self.receipt("explicit-outlet-details")
-            })
+        let (recorder, model) = makeRecordingEditor(countryCode: "US", receiptID: "explicit-outlet-details")
         model.confirmLocation()
         model.chooseKind(.charging)
         model.accessNote = "Outlet beside the shelter"

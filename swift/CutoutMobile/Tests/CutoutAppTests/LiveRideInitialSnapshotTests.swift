@@ -137,12 +137,14 @@ final class LiveRideInitialSnapshotTests: XCTestCase {
         let state = MobileRideMapState()
         let queryStarted = expectation(description: "initial snapshot query started")
         let queryFinished = expectation(description: "initial snapshot query released")
-        let query = HeldNilInitialSnapshotQuery(
+        let query = StubLiveRideQuery(
             state: state,
-            queryStarted: queryStarted,
-            queryFinished: queryFinished
+            heldSnapshot: nil,
+            holdSnapshot: true,
+            started: queryStarted,
+            finished: queryFinished
         )
-        defer { query.releaseQuery.signal() }
+        defer { query.release.signal() }
 
         let model = LiveRideModel(
             state: query,
@@ -157,7 +159,7 @@ final class LiveRideInitialSnapshotTests: XCTestCase {
         XCTAssertEqual(model.initialSnapshotPhase, .pending)
         XCTAssertTrue(model.isInitialSnapshotPending)
 
-        query.releaseQuery.signal()
+        query.release.signal()
         await fulfillment(of: [queryFinished], timeout: 3)
         await restoration?.value
 
@@ -208,12 +210,14 @@ final class LiveRideInitialSnapshotTests: XCTestCase {
         let state = MobileRideMapState()
         let queryStarted = expectation(description: "initial snapshot query started")
         let queryFinished = expectation(description: "initial snapshot query released")
-        let query = HeldNilInitialSnapshotQuery(
+        let query = StubLiveRideQuery(
             state: state,
-            queryStarted: queryStarted,
-            queryFinished: queryFinished
+            heldSnapshot: nil,
+            holdSnapshot: true,
+            started: queryStarted,
+            finished: queryFinished
         )
-        defer { query.releaseQuery.signal() }
+        defer { query.release.signal() }
 
         let model = LiveRideModel(
             state: query,
@@ -231,57 +235,11 @@ final class LiveRideInitialSnapshotTests: XCTestCase {
         XCTAssertFalse(model.isInitialSnapshotPending)
         XCTAssertEqual(model.snapshot?.rideID, commandSnapshot.rideID)
 
-        query.releaseQuery.signal()
+        query.release.signal()
         await fulfillment(of: [queryFinished], timeout: 3)
         await restoration?.value
 
         XCTAssertEqual(model.initialSnapshotPhase, .settled)
         XCTAssertEqual(model.snapshot?.rideID, commandSnapshot.rideID)
-    }
-}
-
-private final class HeldNilInitialSnapshotQuery: LiveRideQuerying {
-    let releaseQuery = DispatchSemaphore(value: 0)
-    private let state: MobileRideMapState
-    private let queryStarted: XCTestExpectation
-    private let queryFinished: XCTestExpectation
-
-    init(
-        state: MobileRideMapState,
-        queryStarted: XCTestExpectation,
-        queryFinished: XCTestExpectation
-    ) {
-        self.state = state
-        self.queryStarted = queryStarted
-        self.queryFinished = queryFinished
-    }
-
-    func currentSnapshot() -> MobileRideMapSnapshotDto? {
-        queryStarted.fulfill()
-        releaseQuery.wait()
-        queryFinished.fulfill()
-        return nil
-    }
-
-    func currentSnapshot(atMs: UInt64) -> MobileRideMapSnapshotDto? {
-        state.currentSnapshot(atMs: atMs)
-    }
-
-    func projectCurrentRoutePoints(
-        budget: UInt32,
-        rideID: String?,
-        viewport: MobileGeoBoundsDto?,
-        privacy: MobileRideMapRoutePrivacyPolicy,
-        durableCancellation: MobileRideMapProjectionCancellation?,
-        liveCancellation: MobileLiveRideMapProjectionCancellation?
-    ) throws -> MobileRideMapRouteProjection {
-        try state.projectCurrentRoutePoints(
-            budget: budget,
-            rideID: rideID,
-            viewport: viewport,
-            privacy: privacy,
-            durableCancellation: durableCancellation,
-            liveCancellation: liveCancellation
-        )
     }
 }

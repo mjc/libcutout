@@ -5,13 +5,9 @@ extension CutoutAppUITests {
     func testDisconnectKeepsSavedDeviceUntilExplicitForget() throws {
         let remove = try disconnectAndRequireSavedDevice()
         remove.tap()
-        let confirm = app.buttons["garage.remove.confirm"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
-        confirm.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["garage.screen"].waitForExistence(timeout: 5))
-        XCTAssertFalse(
-            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "garage.edit.")).firstMatch.exists
-        )
+        tapWhenExists(app.buttons["garage.remove.confirm"])
+        requireElement(app.any("garage.screen"))
+        XCTAssertFalse(app.buttonsWithPrefix("garage.edit.").firstMatch.exists)
     }
 
     func
@@ -21,19 +17,15 @@ extension CutoutAppUITests {
         let remove = try disconnectAndRequireSavedDevice()
         try performVisibleLayoutAccessibilityAudit()
         remove.tap()
-        let confirm = app.buttons["garage.remove.confirm"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
-        confirm.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["garage.screen"].waitForExistence(timeout: 5))
+        tapWhenExists(app.buttons["garage.remove.confirm"])
+        requireElement(app.any("garage.screen"))
     }
 
     private func disconnectAndRequireSavedDevice() throws -> XCUIElement {
         XCTAssertTrue(pairAvailableDevice(.vesc))
 
-        let disconnect = app.buttons["dashboard.disconnect"]
-        XCTAssertTrue(disconnect.waitForExistence(timeout: 5))
+        let disconnect = requireHittable(app.buttons["dashboard.disconnect"])
         XCTAssertEqual(disconnect.elementType, .button)
-        XCTAssertTrue(disconnect.isHittable)
         if name.contains("Pseudolocalized") {
             XCTAssertFalse(disconnect.label.isEmpty)
             XCTAssertNotEqual(disconnect.label, "Disconnect")
@@ -42,37 +34,27 @@ extension CutoutAppUITests {
         }
         disconnect.tap()
 
-        let picker = app.descendants(matching: .any)["device-picker.screen"]
-        XCTAssertTrue(
-            picker.waitForExistence(timeout: 5),
+        let picker = requireElement(
+            app.any("device-picker.screen"),
             "Disconnect did not return to the picker:\n\(app.debugDescription)"
         )
         XCTAssertFalse(app.buttons["device-picker.forget-saved-device"].exists)
         let garageButton = app.buttons["picker.garage"]
         scrollElementFrameIntoViewport(garageButton, in: picker, maxScrolls: 8)
-        XCTAssertTrue(garageButton.waitForExistence(timeout: 5))
-        garageButton.tap()
-        let garage = app.descendants(matching: .any)["garage.screen"]
-        XCTAssertTrue(garage.waitForExistence(timeout: 5))
-        let edit = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "garage.edit.")).firstMatch
-        XCTAssertTrue(edit.waitForExistence(timeout: 5))
-        edit.tap()
-        let detail = app.descendants(matching: .any)["garage.detail.screen"]
-        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        tapWhenExists(garageButton)
+        requireElement(app.any("garage.screen"))
+        tapWhenExists(app.buttonsWithPrefix("garage.edit.").firstMatch)
+        let detail = requireElement(app.any("garage.detail.screen"))
         let remove = app.buttons["garage.detail.remove"]
         scrollElementFrameIntoViewport(remove, in: detail, maxScrolls: 8)
-        XCTAssertTrue(remove.waitForExistence(timeout: 5))
-        XCTAssertTrue(remove.isHittable)
+        requireHittable(remove)
 
-        let dashboard = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH %@", "dashboard.screen.")
-        ).firstMatch
-        let reconnect = expectation(
-            for: NSPredicate(format: "exists == 1"),
-            evaluatedWith: dashboard
+        waitFor(
+            NSPredicate(format: "exists == 1"),
+            on: app.identifierPrefix("dashboard.screen.").firstMatch,
+            timeout: 2,
+            inverted: true
         )
-        reconnect.isInverted = true
-        wait(for: [reconnect], timeout: 2)
 
         return remove
     }
@@ -102,33 +84,28 @@ extension CutoutAppUITests {
     }
 
     private func assertUseShowsConnectingBeforeRide(for family: ConnectedDeviceFamily) throws {
-        let picker = app.descendants(matching: .any)["device-picker.screen"]
-        let connectionStatus = app.descendants(matching: .any)["device-picker.connection-status"]
+        let picker = app.any("device-picker.screen")
+        let connectionStatus = app.any("device-picker.connection-status")
 
         XCTAssertTrue(pairAvailableDevice(family))
-
-        let connecting = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label BEGINSWITH %@", "Connecting"),
-            object: connectionStatus
-        )
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [connecting], timeout: 3),
-            .completed,
+        waitFor(
+            NSPredicate(format: "label BEGINSWITH %@", "Connecting"),
+            on: connectionStatus,
+            timeout: 3,
             "Use for \(family.name) did not expose the Connecting state"
         )
 
-        let ride = app.descendants(matching: .any)[family.screenIdentifier]
-        XCTAssertFalse(ride.exists, "\(family.name) opened Ride before showing Connecting")
+        XCTAssertFalse(app.any(family.screenIdentifier).exists, "\(family.name) opened Ride before showing Connecting")
         try performVisibleLayoutAccessibilityAudit()
         assertFirstRideRouteMatches(family, timeout: 20)
 
         app.buttons["dashboard.disconnect"].tap()
-        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        requireElement(picker)
     }
 
     private func assertUseDisconnectCycles(for family: ConnectedDeviceFamily) {
-        let picker = app.descendants(matching: .any)["device-picker.screen"]
-        let ride = app.descendants(matching: .any)[family.screenIdentifier]
+        let picker = app.any("device-picker.screen")
+        let ride = app.any(family.screenIdentifier)
         let disconnect = app.buttons["dashboard.disconnect"]
 
         for cycle in 1...3 {
@@ -136,11 +113,11 @@ extension CutoutAppUITests {
                 pairAvailableDevice(family), "Cycle \(cycle) did not start from the native \(family.name) Use button")
             assertFirstRideRouteMatches(family, timeout: 20)
             XCTAssertTrue(ride.exists, "Cycle \(cycle) did not open the \(family.name) Ride screen")
-            XCTAssertTrue(disconnect.waitForExistence(timeout: 5))
+            requireElement(disconnect)
             XCTAssertEqual(disconnect.elementType, .button)
 
             disconnect.tap()
-            XCTAssertTrue(picker.waitForExistence(timeout: 5), "Cycle \(cycle) did not return to the picker")
+            requireElement(picker, "Cycle \(cycle) did not return to the picker")
             XCTAssertFalse(ride.exists, "Cycle \(cycle) left the previous Ride screen visible")
         }
     }
@@ -149,11 +126,9 @@ extension CutoutAppUITests {
         _ family: ConnectedDeviceFamily,
         timeout: TimeInterval
     ) {
-        let firstRide = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH %@", "dashboard.screen.")
-        ).firstMatch
-        XCTAssertTrue(
-            firstRide.waitForExistence(timeout: timeout),
+        let firstRide = requireElement(
+            app.identifierPrefix("dashboard.screen.").firstMatch,
+            timeout: timeout,
             "Use for \(family.name) did not open a Ride screen"
         )
         XCTAssertEqual(
@@ -172,47 +147,36 @@ extension CutoutAppUITests {
     }
 
     func testEucTuneAlarmSettingsHasAReachableBackAction() throws {
-        XCTAssertTrue(pairAvailableDevice(.euc))
-        XCTAssertNotNil(connectedScreen(timeout: 20))
+        guard requireConnectedRide(for: .euc) != nil else { return }
         defer { disconnectIfConnected() }
-        tapNavigationTab("tune", title: "Tune")
-        let tune = app.descendants(matching: .any)["settings.screen.tune"]
-        XCTAssertTrue(tune.waitForExistence(timeout: 5))
-        let alarms = app.buttons["settings.open-alarms"]
-        for _ in 0..<8 where !alarms.isHittable { tune.swipeUp() }
+        let tune = openAndRequireScreen(tab: "tune", title: "Tune", screenIdentifier: "settings.screen.tune")
+        let alarms = swipeUntilHittable(app.buttons["settings.open-alarms"], in: tune)
         XCTAssertTrue(alarms.isHittable)
         alarms.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["settings.screen.alarms"].waitForExistence(timeout: 5))
-        let back = app.navigationBars.buttons.firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(back.isHittable)
+        requireElement(app.any("settings.screen.alarms"))
+        let back = requireHittable(app.navigationBars.buttons.firstMatch, app.debugDescription)
         assertMinimumControlDimension(back.frame.height)
         back.tap()
-        XCTAssertTrue(tune.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.descendants(matching: .any)["settings.screen.alarms"].exists)
+        requireElement(tune)
+        XCTAssertFalse(app.any("settings.screen.alarms").exists)
         XCTAssertTrue(navigationTab("ride", title: "Ride").isHittable)
     }
 
     func testEucLightingPresetNameKeepsKeyboardFocusUntilSubmission() throws {
-        XCTAssertTrue(pairAvailableDevice(.euc))
-        XCTAssertNotNil(connectedScreen(timeout: 20))
+        guard requireConnectedRide(for: .euc) != nil else { return }
         defer { disconnectIfConnected() }
-        tapNavigationTab("lighting", title: "Lighting")
-        let lighting = app.descendants(matching: .any)["dashboard.screen.lighting"]
-        XCTAssertTrue(lighting.waitForExistence(timeout: 5))
-        let field = lighting.textFields.firstMatch
-        for _ in 0..<8 where !field.isHittable { lighting.swipeUp() }
+        let lighting = openAndRequireScreen(
+            tab: "lighting", title: "Lighting", screenIdentifier: "dashboard.screen.lighting"
+        )
+        let field = swipeUntilHittable(lighting.textFields.firstMatch, in: lighting)
         XCTAssertTrue(field.isHittable)
         field.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(app.keyboards.firstMatch, app.debugDescription)
         field.typeText("Evening ride")
         XCTAssertEqual(field.value as? String, "Evening ride")
         XCTAssertTrue(app.keyboards.firstMatch.exists)
         field.typeText("\n")
-        let dismissed = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in !self.app.keyboards.firstMatch.exists }, object: nil
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
+        requireDisappears(app.keyboards.firstMatch)
         XCTAssertEqual(field.value as? String, "Evening ride")
     }
 
@@ -225,30 +189,22 @@ extension CutoutAppUITests {
     }
 
     private func assertEucTuneSettings() throws {
-        XCTAssertTrue(pairAvailableDevice(.euc))
-        guard connectedScreen(timeout: 20) != nil else {
-            XCTFail("The deterministic EUC fixture did not open its Ride screen")
-            return
-        }
+        guard requireConnectedRide(for: .euc) != nil else { return }
         defer { disconnectIfConnected() }
-        tapNavigationTab("tune", title: "Tune")
-        let screen = app.descendants(matching: .any)["settings.screen.tune"]
-        XCTAssertTrue(screen.waitForExistence(timeout: 5))
+        let screen = openAndRequireScreen(tab: "tune", title: "Tune", screenIdentifier: "settings.screen.tune")
 
-        let turnOn = app.buttons["settings.on.highBeam"]
+        let turnOn = requireElement(app.buttons["settings.on.highBeam"])
         let turnOff = app.buttons["settings.off.highBeam"]
-        XCTAssertTrue(turnOn.waitForExistence(timeout: 5))
         XCTAssertTrue(turnOff.exists)
         XCTAssertTrue(app.staticTexts["Headlight"].exists)
         assertMinimumControlDimension(turnOn.frame.height)
         assertMinimumControlDimension(turnOff.frame.height)
         XCTAssertFalse(app.buttons["settings.apply.highBeam"].exists)
-        let currentHighBeam = app.descendants(matching: .any)["settings.current.highBeam"]
+        let currentHighBeam = app.any("settings.current.highBeam")
         XCTAssertFalse(currentHighBeam.exists)
         for button in [turnOn, turnOff] {
             button.tap()
-            let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: button)
-            XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
+            waitFor(NSPredicate(format: "selected == true"), on: button)
             XCTAssertEqual(button.value as? String, "Requested")
             XCTAssertFalse(app.staticTexts["settings.requested.highBeam"].exists)
             XCTAssertFalse(app.staticTexts["settings.status.highBeam"].exists)
@@ -256,10 +212,9 @@ extension CutoutAppUITests {
             XCTAssertFalse(app.staticTexts["settings.error.highBeam"].exists)
         }
 
-        let brightness = app.steppers["settings.stepper.displayBrightness"]
-        XCTAssertTrue(brightness.waitForExistence(timeout: 5))
+        let brightness = requireElement(app.steppers["settings.stepper.displayBrightness"])
         if brightness.isEnabled {
-            for _ in 0..<8 where !brightness.isHittable { screen.swipeUp() }
+            swipeUntilHittable(brightness, in: screen)
             XCTAssertTrue(brightness.isHittable)
             XCTAssertFalse(app.buttons["settings.apply.displayBrightness"].exists)
             brightness.buttons.element(boundBy: 1).tap()
@@ -267,7 +222,7 @@ extension CutoutAppUITests {
             let draftValue = app.staticTexts["settings.draft.displayBrightness"].label
             let apply = app.buttons["settings.apply.displayBrightness"]
             XCTAssertTrue(apply.exists)
-            for _ in 0..<4 where !apply.isHittable { screen.swipeUp() }
+            swipeUntilHittable(apply, in: screen, maxSwipes: 4)
             apply.tap()
             XCTAssertFalse(apply.exists, "Apply should disappear after submitting the local draft")
             XCTAssertEqual(
@@ -285,10 +240,9 @@ extension CutoutAppUITests {
         ]
         let booleans: Set<String> = ["highBeam"]
         let choices: Set<String> = ["displayUnits"]
-        for _ in 0..<8 where !turnOn.isHittable { screen.swipeDown() }
+        swipeUntilHittable(turnOn, in: screen, down: true)
         for id in controls {
-            let label = app.staticTexts["settings.control.\(id)"]
-            for _ in 0..<12 where !label.isHittable { screen.swipeUp() }
+            let label = swipeUntilHittable(app.staticTexts["settings.control.\(id)"], in: screen, maxSwipes: 12)
             XCTAssertTrue(label.isHittable, "Missing ordinary setting \(id)")
             XCTAssertEqual(app.staticTexts.matching(identifier: "settings.control.\(id)").count, 1)
             if booleans.contains(id) {
@@ -309,8 +263,8 @@ extension CutoutAppUITests {
             XCTAssertFalse(app.staticTexts["settings.control.\(id)"].exists)
         }
         XCTAssertFalse(app.staticTexts["settings.control.chargeLimitDiagnostic"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["settings.validationDisclosure"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["settings.validationAuthorization"].exists)
+        XCTAssertFalse(app.any("settings.validationDisclosure").exists)
+        XCTAssertFalse(app.any("settings.validationAuthorization").exists)
         for text in [
             "Details", "New value", "Choose a value", "Reported diagnostics",
             "Advanced · needs validation", "Advanced · validation enabled",
@@ -323,59 +277,45 @@ extension CutoutAppUITests {
     }
 
     private func assertRidePublishesDynamicTelemetryAfterRouteMounts(_ family: ConnectedDeviceFamily) throws {
-        XCTAssertTrue(pairAvailableDevice(family))
-        guard connectedScreen(timeout: 20) != nil else {
-            XCTFail("The dynamic \(family.name) fixture did not open its Ride screen")
-            return
-        }
+        guard requireConnectedRide(for: family) != nil else { return }
         defer { disconnectIfConnected() }
 
-        let speed = app.descendants(matching: .any)["ride.hero.speed"]
-        XCTAssertTrue(speed.waitForExistence(timeout: 5))
+        let speed = requireElement(app.any("ride.hero.speed"))
         let initialValue = try XCTUnwrap(speed.value as? String)
         let waitStarted = ContinuousClock.now
-        let changed = XCTNSPredicateExpectation(
-            predicate: NSPredicate { object, _ in
+        waitFor(
+            NSPredicate { object, _ in
                 guard let element = object as? XCUIElement,
                     let value = element.value as? String
                 else { return false }
                 return element.exists && value != initialValue
             },
-            object: speed
+            on: speed,
+            timeout: 3
         )
-
-        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 3), .completed)
         let latency = waitStarted.duration(to: .now)
         XCTAssertLessThanOrEqual(latency, .seconds(3))
         XCTContext.runActivity(named: "Mounted Ride telemetry latency: \(latency)") { _ in }
-        XCTAssertFalse(app.descendants(matching: .any)["device-picker.screen"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["device-picker.capture"].exists)
+        XCTAssertFalse(app.any("device-picker.screen").exists)
+        XCTAssertFalse(app.any("device-picker.capture").exists)
     }
 
     func testFakeRustDeviceDemoDrivesProductionTabsAndDropout() throws {
-        let picker = app.descendants(matching: .any)["device-picker.screen"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 10), app.debugDescription)
-        let demoSection = app.descendants(matching: .any)["demo.picker.section"]
+        let picker = requireElement(app.any("device-picker.screen"), timeout: 10, app.debugDescription)
+        let demoSection = app.any("demo.picker.section")
         scrollElementFrameIntoViewport(demoSection, in: picker, maxScrolls: 12)
-        XCTAssertTrue(demoSection.waitForExistence(timeout: 5), app.debugDescription)
-        let openDemo = demoSection.buttons["Try a demo"]
-        XCTAssertTrue(openDemo.waitForExistence(timeout: 5), app.debugDescription)
-        openDemo.tap()
+        tapWhenExists(requireElement(demoSection, app.debugDescription).buttons["Try a demo"], app.debugDescription)
 
-        let demoProfiles = app.descendants(matching: .any)["demo.picker.profiles"]
-        XCTAssertTrue(demoProfiles.waitForExistence(timeout: 5), app.debugDescription)
+        let demoProfiles = requireElement(app.any("demo.picker.profiles"), app.debugDescription)
         let eucDemo = app.buttons["demo.picker.profile.euc"]
         scrollElementFrameIntoViewport(eucDemo, in: demoProfiles, maxScrolls: 12)
-        XCTAssertTrue(eucDemo.waitForExistence(timeout: 5), app.debugDescription)
-        eucDemo.tap()
+        tapWhenExists(eucDemo, app.debugDescription)
 
-        let rideScreen = app.descendants(matching: .any)["dashboard.screen.eucRide"]
-        XCTAssertTrue(rideScreen.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(app.descendants(matching: .any)["demo.strip"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.descendants(matching: .any)["demo.badge"].exists, app.debugDescription)
+        let rideScreen = requireElement(app.any("dashboard.screen.eucRide"), timeout: 10, app.debugDescription)
+        let demoStrip = requireElement(app.any("demo.strip"), app.debugDescription)
+        XCTAssertTrue(app.any("demo.badge").exists, app.debugDescription)
 
-        let demoStrip = app.descendants(matching: .any)["demo.strip"]
-        let topNavigation = app.descendants(matching: .any)["dashboard.top.navigation"]
+        let topNavigation = app.any("dashboard.top.navigation")
         XCTAssertTrue(topNavigation.exists, app.debugDescription)
         let topNavigationGap = topNavigation.frame.minY - demoStrip.frame.maxY
         XCTAssertGreaterThanOrEqual(topNavigationGap, -1, app.debugDescription)
@@ -387,11 +327,9 @@ extension CutoutAppUITests {
 
         // The Horizon summary row must remain visible above the fixed Ride
         // navigation button before dropout changes the telemetry state.
-        let rideTab = navigationTab("ride", title: "Ride")
-        XCTAssertTrue(rideTab.waitForExistence(timeout: 5), app.debugDescription)
+        let rideTab = requireElement(navigationTab("ride", title: "Ride"), app.debugDescription)
         for label in ["Trip", "Power", "Efficiency", "Est. range"] {
-            let metric = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "label == %@", label)).firstMatch
+            let metric = app.byLabel(label)
             XCTAssertTrue(metric.exists, "Missing Horizon summary metric: \(label)\n\(app.debugDescription)")
             XCTAssertGreaterThan(metric.frame.width, 0, "Metric has no usable frame: \(label)")
             XCTAssertGreaterThan(metric.frame.height, 0, "Metric has no usable frame: \(label)")
@@ -401,16 +339,14 @@ extension CutoutAppUITests {
             )
         }
 
-        let dropout = app.buttons["demo.dropout"]
-        XCTAssertTrue(dropout.waitForExistence(timeout: 5), app.debugDescription)
+        let dropout = requireElement(app.buttons["demo.dropout"], app.debugDescription)
         let parked = app.buttons["demo.parked"]
         let exitDemo = app.buttons["demo.exit"]
         func assertDemoControlsShareCompactRow() {
             guard app.frame.width >= 393 else { return }
             let controls = [parked, dropout, exitDemo]
             XCTAssertTrue(controls.allSatisfy(\.isHittable), app.debugDescription)
-            let strip = app.descendants(matching: .any)["demo.strip"]
-            let stripFrame = strip.frame
+            let stripFrame = app.any("demo.strip").frame
             let frames = controls.map(\.frame)
             for frame in frames {
                 XCTAssertGreaterThan(frame.width, 0, app.debugDescription)
@@ -437,13 +373,10 @@ extension CutoutAppUITests {
         dropout.tap()
         XCTAssertTrue(rideScreen.exists, app.debugDescription)
 
-        tapNavigationTab("tune", title: "Tune")
-        XCTAssertTrue(app.descendants(matching: .any)["settings.screen.tune"].waitForExistence(timeout: 5))
-
-        XCTAssertTrue(exitDemo.waitForExistence(timeout: 5), app.debugDescription)
-        exitDemo.tap()
-        XCTAssertTrue(picker.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["demo.strip"].exists)
+        openAndRequireScreen(tab: "tune", title: "Tune", screenIdentifier: "settings.screen.tune")
+        tapWhenExists(exitDemo, app.debugDescription)
+        requireElement(picker, timeout: 10, app.debugDescription)
+        XCTAssertFalse(app.any("demo.strip").exists)
     }
 
     func testVescUseOpensAnAccessibleLiveRide() throws {
@@ -476,10 +409,7 @@ extension CutoutAppUITests {
             do {
                 let restored = try openReduceMotionSetting(in: settings)
                 if restored.value as? String != original { tapReduceMotionToggle(in: restored, settings: settings) }
-                let restoration = XCTNSPredicateExpectation(
-                    predicate: NSPredicate(format: "value == %@", original), object: restored
-                )
-                XCTAssertEqual(XCTWaiter.wait(for: [restoration], timeout: 5), .completed, settings.debugDescription)
+                waitFor(NSPredicate(format: "value == %@", original), on: restored, settings.debugDescription)
             } catch {
                 XCTFail("Could not restore the original Simulator Reduce Motion setting: \(error)")
             }
@@ -487,37 +417,28 @@ extension CutoutAppUITests {
             app.activate()
         }
         if original == "0" { tapReduceMotionToggle(in: reduceMotion, settings: settings) }
-        let enabled = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", "1"), object: reduceMotion
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed, settings.debugDescription)
+        waitFor(NSPredicate(format: "value == %@", "1"), on: reduceMotion, settings.debugDescription)
         app.activate()
 
         try assertEssentialRideControlsRemainVisibleWithoutScrolling(for: .euc) { screen in
-            let preferences = XCTNSPredicateExpectation(
-                predicate: NSPredicate(
+            self.waitFor(
+                NSPredicate(
                     format: "value CONTAINS %@ AND value CONTAINS %@ AND value CONTAINS %@ AND value CONTAINS %@",
                     "reduceMotion=true", "systemReduceMotion=true", "contrast=increased", "systemContrast=true"
-                ), object: screen
+                ),
+                on: screen,
+                self.app.debugDescription
             )
-            XCTAssertEqual(XCTWaiter.wait(for: [preferences], timeout: 5), .completed, self.app.debugDescription)
-            self.tapNavigationTab("map", title: "Map")
-            XCTAssertTrue(self.app.descendants(matching: .any)["ride-map.screen"].waitForExistence(timeout: 5))
-            self.tapNavigationTab("tune", title: "Tune")
-            XCTAssertTrue(self.app.descendants(matching: .any)["settings.screen.tune"].waitForExistence(timeout: 5))
-            self.tapNavigationTab("more", title: "More")
-            XCTAssertTrue(self.app.descendants(matching: .any)["more.screen"].waitForExistence(timeout: 5))
-            self.tapNavigationTab("camera", title: "Camera")
-            XCTAssertTrue(self.app.descendants(matching: .any)["camera.screen"].waitForExistence(timeout: 5))
-            let back = self.app.buttons["dashboard.back"]
-            XCTAssertTrue(back.waitForExistence(timeout: 5), self.app.debugDescription)
-            XCTAssertTrue(back.isHittable, self.app.debugDescription)
-            self.assertMinimumControlDimension(back.frame.width)
-            self.assertMinimumControlDimension(back.frame.height)
+            self.openAndRequireScreen(tab: "map", title: "Map", screenIdentifier: "ride-map.screen")
+            self.openAndRequireScreen(tab: "tune", title: "Tune", screenIdentifier: "settings.screen.tune")
+            self.openAndRequireScreen(tab: "more", title: "More", screenIdentifier: "more.screen")
+            self.openAndRequireScreen(tab: "camera", title: "Camera", screenIdentifier: "camera.screen")
+            let back = self.requireHittable(self.app.buttons["dashboard.back"], self.app.debugDescription)
+            self.assertMinimumTouchTarget(back)
             back.tap()
-            XCTAssertTrue(self.app.descendants(matching: .any)["more.screen"].waitForExistence(timeout: 5))
+            self.requireElement(self.app.any("more.screen"))
             self.tapNavigationTab("ride", title: "Ride")
-            XCTAssertTrue(screen.waitForExistence(timeout: 5), self.app.debugDescription)
+            self.requireElement(screen, self.app.debugDescription)
             XCTAssertEqual(screen.scrollViews.count, 0)
             self.attachScreenshot(of: self.app, named: "Ride after reduced-motion primary navigation")
         }
@@ -597,15 +518,10 @@ extension CutoutAppUITests {
             let screen = try XCTUnwrap(connectedScreen(timeout: 20))
             assertRideWindowHasSettled(screen, landscape: false)
             assertRideTextSizeReadback(screen, systemCategory: category)
-            let pwm = screen.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
-            XCTAssertTrue(pwm.waitForExistence(timeout: 5), app.debugDescription)
-            XCTAssertTrue(pwm.isHittable)
+            let pwm = requireHittable(screen.byLabel(label), app.debugDescription)
             XCTAssertEqual(screen.scrollViews.count, 0)
             let height = pwm.frame.height
-            let attachment = XCTAttachment(screenshot: app.screenshot())
-            attachment.name = "\(family.name)-pwm-\(category)"
-            attachment.lifetime = .keepAlways
-            add(attachment)
+            attachScreenshot(of: app, named: "\(family.name)-pwm-\(category)")
             disconnectIfConnected()
             return height
         }
@@ -635,33 +551,29 @@ extension CutoutAppUITests {
 
     func assertRideWindowHasSettled(_ screen: XCUIElement, landscape: Bool) {
         let window = app.windows.firstMatch
-        let settled = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
+        waitFor(
+            NSPredicate { _, _ in
                 let frame = window.frame
                 return frame.width > 0 && frame.height > 0
                     && (frame.width > frame.height) == landscape
                     && XCUIDevice.shared.orientation == (landscape ? .landscapeLeft : .portrait)
                     && screen.exists
-            }, object: app
+            },
+            on: app,
+            app.debugDescription
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed, app.debugDescription)
         let windowFrame = window.frame
         XCTAssertTrue(windowFrame.insetBy(dx: -2, dy: -2).contains(screen.frame), app.debugDescription)
         let screenshot = XCUIScreen.main.screenshot()
         let image = screenshot.image
         let displayedSize = image.size
-        let orientationProof = XCTAttachment(
-            string: "device=\(XCUIDevice.shared.orientation.rawValue); window=\(windowFrame); "
+        attachText(
+            "device=\(XCUIDevice.shared.orientation.rawValue); window=\(windowFrame); "
                 + "imageOrientation=\(image.imageOrientation.rawValue); imageSize=\(image.size); "
-                + "displayedSize=\(displayedSize)"
+                + "displayedSize=\(displayedSize)",
+            named: "settled Ride orientation metadata"
         )
-        orientationProof.name = "settled Ride orientation metadata"
-        orientationProof.lifetime = .keepAlways
-        add(orientationProof)
-        let screenshotProof = XCTAttachment(screenshot: screenshot)
-        screenshotProof.name = "settled Ride native screenshot"
-        screenshotProof.lifetime = .keepAlways
-        add(screenshotProof)
+        attachScreenshot(of: app, named: "settled Ride native screenshot", screenshot: screenshot)
         XCTAssertEqual(displayedSize.width > displayedSize.height, landscape)
     }
 
@@ -703,15 +615,13 @@ extension CutoutAppUITests {
 
     func testEucLightingBrightnessSliderCommitsTypedWriteAtAccessibilityDynamicType() throws {
         XCTAssertTrue(pairAvailableDevice(.euc))
-        XCTAssertTrue(app.descendants(matching: .any)["dashboard.screen.eucRide"].waitForExistence(timeout: 20))
+        requireElement(app.any("dashboard.screen.eucRide"), timeout: 20)
         defer { disconnectIfConnected() }
-        tapNavigationTab("lighting", title: "Lighting")
-        let screen = app.descendants(matching: .any)["dashboard.screen.lighting"]
-        XCTAssertTrue(screen.waitForExistence(timeout: 5), app.debugDescription)
-        let slider = app.sliders["lighting.brightness"]
-        XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: slider)
-        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed, app.debugDescription)
+        let screen = openAndRequireScreen(
+            tab: "lighting", title: "Lighting", screenIdentifier: "dashboard.screen.lighting"
+        )
+        let slider = requireElement(app.sliders["lighting.brightness"], app.debugDescription)
+        waitFor(NSPredicate(format: "enabled == true"), on: slider, app.debugDescription)
         // The enabled color wheel owns center drags. Scroll through the padded edge, outside its controls.
         scrollElementFrameIntoViewport(
             slider, in: screen, maxScrolls: 12, requiresFullVisibility: true, horizontalFraction: 0.08)
@@ -728,32 +638,25 @@ extension CutoutAppUITests {
         let percentage = try XCTUnwrap(UInt8(spoken.split(separator: " ").first ?? ""))
         XCTAssertGreaterThan(percentage, 0)
         XCTAssertLessThan(percentage, 100)
-        let receipt = app.descendants(matching: .any)["lighting.header"]
         let expectedPayload = "7e0401" + String(format: "%02x", percentage) + "ff00ff00ef"
-        let written = XCTNSPredicateExpectation(
-            predicate: NSPredicate(
+        waitFor(
+            NSPredicate(
                 format: "value CONTAINS %@ AND value CONTAINS %@ AND value CONTAINS %@ AND value CONTAINS %@",
                 "requested=\(percentage);written=\(percentage);writes=1;", "payload=\(expectedPayload);",
                 "channel=\((UInt64(0xfff3) << 32) | 0x0000_1000);", "mode=without-response"
-            ), object: receipt
+            ),
+            on: app.any("lighting.header"),
+            app.debugDescription
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [written], timeout: 5), .completed, app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["lighting.control-error"].exists)
+        XCTAssertFalse(app.any("lighting.control-error").exists)
         attachScreenshot(of: app, named: "connected Lighting native brightness and Rust write receipt")
     }
 
     func testEucLightingRouteUsesProductionControls() throws {
-        XCTAssertTrue(pairAvailableDevice(.euc))
-        guard connectedScreen(timeout: 20) != nil else {
-            XCTFail("The deterministic EUC fixture did not open its Ride screen")
-            return
-        }
+        guard requireConnectedRide(for: .euc) != nil else { return }
         defer { disconnectIfConnected() }
 
-        tapNavigationTab("lighting", title: "Lighting")
-
-        let lighting = app.descendants(matching: .any)["dashboard.screen.lighting"]
-        XCTAssertTrue(lighting.waitForExistence(timeout: 5), app.debugDescription)
+        openAndRequireScreen(tab: "lighting", title: "Lighting", screenIdentifier: "dashboard.screen.lighting")
         for identifier in [
             "lighting.header",
             "lighting.control-page",
@@ -762,8 +665,7 @@ extension CutoutAppUITests {
             "lighting.brightness",
             "lighting.accessory-details",
         ] {
-            let element = app.descendants(matching: .any)[identifier]
-            XCTAssertTrue(element.waitForExistence(timeout: 5), "Missing live Lighting control: \(identifier)")
+            requireElement(app.any(identifier), "Missing live Lighting control: \(identifier)")
         }
         XCTAssertTrue(
             app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "MELK-OC21")).firstMatch.exists)
@@ -825,11 +727,7 @@ extension CutoutAppUITests {
         for family: ConnectedDeviceFamily,
         beforeDisconnect: ((XCUIElement) throws -> Void)? = nil
     ) throws {
-        XCTAssertTrue(pairAvailableDevice(family))
-        guard let screen = connectedScreen(timeout: 20) else {
-            XCTFail("The deterministic \(family.name) fixture did not open its Ride screen")
-            return
-        }
+        guard let screen = requireConnectedRide(for: family) else { return }
         defer { disconnectIfConnected() }
 
         if family == .euc {
@@ -845,9 +743,7 @@ extension CutoutAppUITests {
         assertRideTextSizeReadback(screen, systemCategory: rideTextSizeCategory)
         let windowFrame = app.windows.firstMatch.frame
         for identifier in ["ride.hero.speed", "ride.hero.status", "dashboard.disconnect"] {
-            let element = app.descendants(matching: .any)[identifier]
-            XCTAssertTrue(element.waitForExistence(timeout: 5), "Missing essential Ride control: \(identifier)")
-            XCTAssertTrue(element.isHittable, "Essential Ride control requires scrolling: \(identifier)")
+            let element = requireHittable(app.any(identifier), "Missing essential Ride control: \(identifier)")
             XCTAssertTrue(
                 windowFrame.insetBy(dx: -2, dy: -2).contains(element.frame),
                 "Essential Ride control is clipped by the viewport: \(identifier) \(element.frame)"
@@ -867,11 +763,7 @@ extension CutoutAppUITests {
             ? Array(metricLabels.prefix(1)) : metricLabels
         let viewport = unobscuredFrame(in: screen, above: app.tabBars.firstMatch)
         for label in mainMetricLabels {
-            let metric = screen.descendants(matching: .any).matching(
-                NSPredicate(format: "label == %@", label)
-            ).firstMatch
-            XCTAssertTrue(metric.waitForExistence(timeout: 5), "Missing Ride metric: \(label)")
-            XCTAssertTrue(metric.isHittable, "Ride metric requires scrolling: \(label)")
+            let metric = requireHittable(screen.byLabel(label), "Missing Ride metric: \(label)")
             XCTAssertLessThanOrEqual(
                 metric.frame.height, 112,
                 "Ride metric row should not consume unused instrument-panel height: \(label)"
@@ -891,10 +783,7 @@ extension CutoutAppUITests {
             )
         }
         try performTextClippingAudit(named: "\(family.name)-ride")
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "\(family.name) ride controls"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
+        attachScreenshot(of: app, named: "\(family.name) ride controls")
         if rideTextSizeCategory == "UICTContentSizeCategoryAccessibilityXXXL" {
             assertAccessibleRideReadings(family == .euc ? Self.eucDetailMetricLabels : metricLabels)
         }
@@ -938,10 +827,7 @@ extension CutoutAppUITests {
         }
         XCTAssertFalse(detail.staticTexts["board angle"].exists)
         app.buttons["ride.readings.done"].tap()
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "Standard e-skate without drivetrain geometry"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
+        attachScreenshot(of: app, named: "Standard e-skate without drivetrain geometry")
         app.buttons["dashboard.disconnect"].tap()
         app.terminate()
         // Keep the same fixture database to verify that the Rust-owned user association restores.
@@ -965,51 +851,42 @@ extension CutoutAppUITests {
 
         XCUIDevice.shared.orientation = .landscapeLeft
         assertStandardEskateLandscapeGeometry(playerIsHidden: false)
-        let player = app.descendants(matching: .any)["music.compact-player"]
+        let player = app.any("music.compact-player")
         player.buttons["Play"].tap()
-        XCTAssertTrue(player.buttons["Pause"].waitForExistence(timeout: 5), app.debugDescription)
-        player.buttons["Pause"].tap()
-        XCTAssertTrue(player.buttons["Play"].waitForExistence(timeout: 5), app.debugDescription)
+        tapWhenExists(player.buttons["Pause"], app.debugDescription)
+        requireElement(player.buttons["Play"], app.debugDescription)
         player.buttons["Next track"].tap()
-        let nextTitle = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value CONTAINS %@", "Everything In Its Right Place 2"),
-            object: app.buttons["music.expand"]
+        waitFor(
+            NSPredicate(format: "value CONTAINS %@", "Everything In Its Right Place 2"),
+            on: app.buttons["music.expand"],
+            app.debugDescription
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [nextTitle], timeout: 5), .completed, app.debugDescription)
 
         energy.tap()
-        let readings = app.descendants(matching: .any)["ride.readings.detail"]
-        XCTAssertTrue(readings.waitForExistence(timeout: 5), app.debugDescription)
+        let readings = requireElement(app.any("ride.readings.detail"), app.debugDescription)
         assertReachableSheetDone("ride.readings.done").tap()
-        XCTAssertTrue(readings.waitForNonExistence(timeout: 5), app.debugDescription)
+        requireDisappears(readings, app.debugDescription)
         app.buttons["vesc.drivetrain.open"].tap()
-        let editor = app.descendants(matching: .any)["vesc.drivetrain.editor"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 5), app.debugDescription)
+        let editor = requireElement(app.any("vesc.drivetrain.editor"), app.debugDescription)
         assertReachableSheetDone("vesc.drivetrain.done").tap()
-        XCTAssertTrue(editor.waitForNonExistence(timeout: 5), app.debugDescription)
+        requireDisappears(editor, app.debugDescription)
 
         app.buttons["music.expand"].tap()
-        XCTAssertTrue(app.buttons["music.done"].waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(app.buttons["music.done"], app.debugDescription)
         let hide = app.buttons["music.hide"]
         scrollElementFrameIntoViewport(hide, in: app, maxScrolls: 8)
         hide.tap()
         assertStandardEskateLandscapeGeometry(playerIsHidden: true)
         energy.tap()
-        XCTAssertTrue(readings.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(readings, app.debugDescription)
         assertReachableSheetDone("ride.readings.done").tap()
-        XCTAssertTrue(readings.waitForNonExistence(timeout: 5), app.debugDescription)
+        requireDisappears(readings, app.debugDescription)
 
-        tapNavigationTab("more", title: "More")
-        let restore = app.buttons["music.restore"]
-        scrollElementFrameIntoViewport(
-            restore, in: app.descendants(matching: .any)["more.screen"], maxScrolls: 8,
-            occludedBy: app.tabBars.firstMatch
-        )
-        restore.tap()
+        openMoreItem("music.restore")
         tapNavigationTab("ride", title: "Ride")
         assertStandardEskateLandscapeGeometry(playerIsHidden: false)
         app.buttons["dashboard.disconnect"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["device-picker.screen"].waitForExistence(timeout: 10))
+        requireElement(app.any("device-picker.screen"), timeout: 10)
     }
 
     private func assertStandardEskateLandscapeGeometry(playerIsHidden: Bool) {
@@ -1114,109 +991,84 @@ extension CutoutAppUITests {
 
     func testMorePhoneSettingsReturnsFromDrivePreviewToRideDisplay() throws {
         _ = try launchStandardEskateRide()
-        tapNavigationTab("more", title: "More")
-        let more = app.descendants(matching: .any)["more.screen"]
-        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        let more = openAndRequireScreen(tab: "more", title: "More", screenIdentifier: "more.screen")
         let phone = app.buttons["more.phone-settings"]
         scrollElementFrameIntoViewport(phone, in: more, maxScrolls: 8)
         phone.tap()
-        let display = app.descendants(matching: .any)["setup.ride-display"]
-        XCTAssertTrue(display.waitForExistence(timeout: 5))
-        display.tap()
-        let settings = app.descendants(matching: .any)["ride.display.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        tapWhenExists(app.any("setup.ride-display"))
+        let settings = requireElement(app.any("ride.display.settings"))
         let preview = app.buttons["ride.display.preview-ride"]
         scrollElementFrameIntoViewport(preview, in: settings, maxScrolls: 8)
         preview.tap()
-        let close = app.buttons["ride.display.close-preview"]
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
-        close.tap()
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
-        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        tapWhenExists(app.buttons["ride.display.close-preview"])
+        requireElement(settings)
+        requireElement(preview)
     }
 
     func testTuneRideDisplayPreviewShowsSelectedLiveRideWithoutDriveBalanceMarker() throws {
         _ = try launchStandardEskateRide()
-        tapNavigationTab("tune", title: "Tune")
-        let tune = app.descendants(matching: .any)["settings.screen.tune"]
-        XCTAssertTrue(tune.waitForExistence(timeout: 5), app.debugDescription)
-
-        let rideDisplay = app.descendants(matching: .any)["tune.open-ride-display"]
-        XCTAssertTrue(rideDisplay.waitForExistence(timeout: 5), app.debugDescription)
+        let tune = openAndRequireScreen(tab: "tune", title: "Tune", screenIdentifier: "settings.screen.tune")
+        let rideDisplay = requireElement(app.any("tune.open-ride-display"), app.debugDescription)
         scrollElementFrameIntoViewport(rideDisplay, in: tune, maxScrolls: 8)
         XCTAssertTrue(rideDisplay.label.contains("Horizon · Power flow"), rideDisplay.label)
         XCTAssertFalse(rideDisplay.label.lowercased().contains("marker"), rideDisplay.label)
         rideDisplay.tap()
 
-        let settings = app.descendants(matching: .any)["ride.display.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
-        let preview = app.buttons["ride.display.preview-ride"]
-        XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
+        let settings = requireElement(app.any("ride.display.settings"), app.debugDescription)
+        let preview = requireElement(app.buttons["ride.display.preview-ride"], app.debugDescription)
         scrollElementFrameIntoViewport(preview, in: settings, maxScrolls: 8)
         preview.tap()
 
-        XCTAssertTrue(
-            app.descendants(matching: .any)["dashboard.screen.vescRide"].waitForExistence(timeout: 5),
-            app.debugDescription
-        )
-        let closePreview = app.buttons["ride.display.close-preview"]
-        XCTAssertTrue(closePreview.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(app.any("dashboard.screen.vescRide"), app.debugDescription)
+        let closePreview = requireElement(app.buttons["ride.display.close-preview"], app.debugDescription)
         XCTAssertFalse(app.buttons["vesc.drivetrain.open"].exists, app.debugDescription)
         closePreview.tap()
 
-        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(settings, app.debugDescription)
+        requireElement(preview, app.debugDescription)
     }
 
     func testStandardVescVehicleTypeRemainsEditableFromTuneAndRestoresItsNewChoice() throws {
         let (_, _, energy) = try launchStandardEskateRide()
-        tapNavigationTab("tune", title: "Tune")
-        let tune = app.descendants(matching: .any)["settings.screen.tune"]
-        XCTAssertTrue(tune.waitForExistence(timeout: 5), app.debugDescription)
-        let edit = app.buttons["device.type.edit"]
-        XCTAssertTrue(edit.waitForExistence(timeout: 5), app.debugDescription)
+        let tune = openAndRequireScreen(tab: "tune", title: "Tune", screenIdentifier: "settings.screen.tune")
+        let edit = requireElement(app.buttons["device.type.edit"], app.debugDescription)
         scrollElementFrameIntoViewport(edit, in: tune, maxScrolls: 6)
         edit.tap()
-        let chooser = app.descendants(matching: .any)["device.type.selection"]
-        XCTAssertTrue(chooser.waitForExistence(timeout: 5), app.debugDescription)
+        let chooser = requireElement(app.any("device.type.selection"), app.debugDescription)
         XCTAssertTrue(app.buttons["device.type.choice.eskate"].isSelected)
         let ebike = app.buttons["device.type.choice.ebike"]
         scrollElementFrameIntoViewport(ebike, in: chooser, maxScrolls: 6)
         let ebikeLabel = ebike.label
         ebike.tap()
-        XCTAssertTrue(chooser.waitForNonExistence(timeout: 5), app.debugDescription)
-        let updated = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", ebikeLabel), object: edit
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 5), .completed, app.debugDescription)
+        requireDisappears(chooser, app.debugDescription)
+        waitFor(NSPredicate(format: "label CONTAINS %@", ebikeLabel), on: edit, app.debugDescription)
         edit.tap()
-        XCTAssertTrue(chooser.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(chooser, app.debugDescription)
         XCTAssertTrue(ebike.isSelected)
         scrollElementFrameIntoViewport(ebike, in: chooser, maxScrolls: 6)
         ebike.tap()
-        XCTAssertTrue(chooser.waitForNonExistence(timeout: 5), app.debugDescription)
+        requireDisappears(chooser, app.debugDescription)
 
         let drivetrain = app.buttons["vesc.drivetrain.open"]
         XCTAssertTrue(drivetrain.exists, "Changing the vehicle type must preserve drivetrain editing")
         scrollElementFrameIntoViewport(drivetrain, in: tune, maxScrolls: 6)
         drivetrain.tap()
-        let drivetrainEditor = app.descendants(matching: .any)["vesc.drivetrain.editor"]
-        XCTAssertTrue(drivetrainEditor.waitForExistence(timeout: 5), app.debugDescription)
+        let drivetrainEditor = requireElement(app.any("vesc.drivetrain.editor"), app.debugDescription)
         app.buttons["vesc.drivetrain.done"].tap()
-        XCTAssertTrue(drivetrainEditor.waitForNonExistence(timeout: 5), app.debugDescription)
+        requireDisappears(drivetrainEditor, app.debugDescription)
         tapNavigationTab("ride", title: "Ride")
         app.buttons["dashboard.disconnect"].tap()
         app.terminate()
         // Reuse the fixture database to read the edited association after relaunch.
         app.launch()
-        XCTAssertTrue(energy.waitForExistence(timeout: 10), app.debugDescription)
+        requireElement(energy, timeout: 10, app.debugDescription)
         XCTAssertFalse(chooser.exists)
         tapNavigationTab("tune", title: "Tune")
-        XCTAssertTrue(edit.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(edit, app.debugDescription)
         scrollElementFrameIntoViewport(edit, in: tune, maxScrolls: 6)
         XCTAssertTrue(edit.label.contains(ebikeLabel), app.debugDescription)
         edit.tap()
-        XCTAssertTrue(chooser.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(chooser, app.debugDescription)
         XCTAssertTrue(ebike.isSelected)
     }
 
@@ -1224,13 +1076,11 @@ extension CutoutAppUITests {
         executionTimeAllowance = 300
         let (_, choice, energy) = try launchStandardEskateRide()
         app.buttons["vesc.drivetrain.open"].tap()
-        let editor = app.descendants(matching: .any)["vesc.drivetrain.editor"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 5), app.debugDescription)
+        let editor = requireElement(app.any("vesc.drivetrain.editor"), app.debugDescription)
         let save = app.buttons["vesc.drivetrain.save"]
-        let editable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: save)
-        XCTAssertEqual(XCTWaiter.wait(for: [editable], timeout: 5), .completed)
+        waitFor(NSPredicate(format: "enabled == true"), on: save)
         save.tap()
-        XCTAssertTrue(app.staticTexts["vesc.drivetrain.wheel-diameter.error"].waitForExistence(timeout: 5))
+        requireElement(app.staticTexts["vesc.drivetrain.wheel-diameter.error"])
         for (identifier, value) in [
             ("wheel-diameter", "90"), ("motor-pole-pairs", "7"), ("reduction", "2.5"),
         ] {
@@ -1244,29 +1094,21 @@ extension CutoutAppUITests {
             occludedBy: app.keyboards.firstMatch.exists ? app.keyboards.firstMatch : nil
         )
         save.tap()
-        XCTAssertTrue(editor.waitForNonExistence(timeout: 5), app.debugDescription)
-        let speed = app.descendants(matching: .any)["ride.hero.speed"]
-        let measured = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value BEGINSWITH %@", "6.0, mph, available,"), object: speed
-        )
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [measured], timeout: 5), .completed,
+        requireDisappears(editor, app.debugDescription)
+        let speed = app.any("ride.hero.speed")
+        waitFor(
+            NSPredicate(format: "value BEGINSWITH %@", "6.0, mph, available,"),
+            on: speed,
             "Expected the speed calculated from 90 mm / 7 pole pairs / 2.5 reduction. \(String(describing: speed.value))"
         )
         let before = speed.value as? String
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "Standard e-skate with saved fractional drivetrain"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
+        attachScreenshot(of: app, named: "Standard e-skate with saved fractional drivetrain")
         app.buttons["dashboard.disconnect"].tap()
         app.terminate()
         app.launch()
-        XCTAssertTrue(energy.waitForExistence(timeout: 10), app.debugDescription)
+        requireElement(energy, timeout: 10, app.debugDescription)
         XCTAssertFalse(choice.exists)
-        let restored = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", before ?? ""), object: speed
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 5), .completed, app.debugDescription)
+        waitFor(NSPredicate(format: "value == %@", before ?? ""), on: speed, app.debugDescription)
         XCTAssertFalse(app.buttons["vesc.drivetrain.open"].exists)
 
         tapNavigationTab("tune", title: "Tune")
@@ -1276,9 +1118,8 @@ extension CutoutAppUITests {
             return
         }
         edit.tap()
-        XCTAssertTrue(editor.waitForExistence(timeout: 5), app.debugDescription)
-        let loaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: save)
-        XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 5), .completed)
+        requireElement(editor, app.debugDescription)
+        waitFor(NSPredicate(format: "enabled == true"), on: save)
         let reduction = app.textFields["vesc.drivetrain.reduction"]
         XCTAssertEqual(reduction.value as? String, "2.5")
         reduction.tap()
@@ -1288,12 +1129,9 @@ extension CutoutAppUITests {
             occludedBy: app.keyboards.firstMatch.exists ? app.keyboards.firstMatch : nil
         )
         save.tap()
-        XCTAssertTrue(editor.waitForNonExistence(timeout: 5), app.debugDescription)
+        requireDisappears(editor, app.debugDescription)
         tapNavigationTab("ride", title: "Ride")
-        let corrected = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value BEGINSWITH %@", "5.0, mph, available,"), object: speed
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [corrected], timeout: 5), .completed, app.debugDescription)
+        waitFor(NSPredicate(format: "value BEGINSWITH %@", "5.0, mph, available,"), on: speed, app.debugDescription)
     }
 
     func testStandardEskateRidePreservesReadingsAtAccessibilityDynamicType() throws {
@@ -1302,25 +1140,17 @@ extension CutoutAppUITests {
         for identifier in [
             "ride.hero.speed", "vesc.ride.tripDistance", "vesc.ride.rideDuration", "dashboard.disconnect",
         ] {
-            let reading = app.descendants(matching: .any)[identifier]
+            let reading = app.any(identifier)
             XCTAssertTrue(reading.exists)
             XCTAssertTrue(reading.isHittable, "Clipped Ride element: \(identifier)")
             XCTAssertTrue(window.insetBy(dx: -2, dy: -2).contains(reading.frame))
         }
         try performTextClippingAudit(named: "standard-eskate-ride-accessibility-text")
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "Standard e-skate at largest accessibility text"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
+        attachScreenshot(of: app, named: "Standard e-skate at largest accessibility text")
         energy.tap()
-        let detail = app.descendants(matching: .any)["ride.readings.detail"]
-        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        let detail = requireElement(app.any("ride.readings.detail"))
         for label in ["Pack voltage", "battery current", "motor current", "Controller", "Motor", "Trip", "Ride time"] {
-            XCTAssertTrue(
-                detail.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
-                    .exists,
-                "Missing accessible reading: \(label)"
-            )
+            XCTAssertTrue(detail.byLabel(label).exists, "Missing accessible reading: \(label)")
         }
     }
 
@@ -1350,14 +1180,11 @@ extension CutoutAppUITests {
             "CUTOUT_UI_TEST_RIDE_DATABASE_ID": UUID().uuidString,
         ]
         app.launch()
-        let use = app.buttons["device-picker.use.ui-test-standard-vesc-eskate"]
-        XCTAssertTrue(use.waitForExistence(timeout: 10), app.debugDescription)
-        use.tap()
-        let choice = app.buttons["device.type.choice.eskate"]
-        XCTAssertTrue(choice.waitForExistence(timeout: 10), app.debugDescription)
-        choice.tap()
-        let energy = app.buttons["ride.readings.open"]
-        XCTAssertTrue(energy.waitForExistence(timeout: 10), app.debugDescription)
+        let use = tapWhenExists(
+            app.buttons["device-picker.use.ui-test-standard-vesc-eskate"], timeout: 10, app.debugDescription
+        )
+        let choice = tapWhenExists(app.buttons["device.type.choice.eskate"], timeout: 10, app.debugDescription)
+        let energy = requireElement(app.buttons["ride.readings.open"], timeout: 10, app.debugDescription)
         return (use, choice, energy)
     }
 
@@ -1394,29 +1221,20 @@ extension CutoutAppUITests {
         expected: [(String, String)],
         footpad: String? = nil
     ) throws {
-        XCTAssertTrue(pairAvailableDevice(family))
-        guard let screen = connectedScreen(timeout: 20) else {
-            XCTFail("The representative secondary-readings fixture did not open Ride")
-            return
-        }
+        guard let screen = requireConnectedRide(for: family) else { return }
         defer { disconnectIfConnected() }
         assertRideWindowHasSettled(screen, landscape: false)
         assertRideTextSizeReadback(screen, systemCategory: rideTextSizeCategory)
         XCTAssertEqual(screen.scrollViews.count, 0)
-        let open = app.buttons["ride.readings.open"]
-        XCTAssertTrue(open.waitForExistence(timeout: 5))
-        XCTAssertTrue(open.isHittable)
+        let open = requireHittable(app.buttons["ride.readings.open"])
         assertMinimumControlDimension(open.frame.height)
         open.tap()
-        let detail = app.descendants(matching: .any)["ride.readings.detail"]
-        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        let detail = requireElement(app.any("ride.readings.detail"))
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "ride.readings.detail").count, 1)
         let scroll = detail.scrollViews.firstMatch
         XCTAssertTrue(scroll.exists)
         for (label, spokenValue) in expected {
-            let metric = detail.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label))
-                .firstMatch
-            XCTAssertTrue(metric.waitForExistence(timeout: 5), "Missing available reading: \(label)")
+            let metric = requireElement(detail.byLabel(label), "Missing available reading: \(label)")
             scrollElementFrameIntoViewport(metric, in: scroll, maxScrolls: 10, requiresFullVisibility: true)
             XCTAssertTrue(metric.isHittable, "Reading is unreachable: \(label)")
             XCTAssertTrue(
@@ -1425,30 +1243,21 @@ extension CutoutAppUITests {
             )
             XCTAssertEqual(
                 metric.value as? String, spokenValue, "Reading lost its exact value, unit, or detail: \(label)")
-            let attachment = XCTAttachment(screenshot: app.screenshot())
-            attachment.name = "\(family.name) available Readings \(label)"
-            attachment.lifetime = .keepAlways
-            add(attachment)
+            attachScreenshot(of: app, named: "\(family.name) available Readings \(label)")
         }
         if let footpad {
-            let contact = detail.staticTexts[footpad]
-            XCTAssertTrue(contact.waitForExistence(timeout: 5))
+            let contact = requireElement(detail.staticTexts[footpad])
             scrollElementFrameIntoViewport(contact, in: scroll, maxScrolls: 10, requiresFullVisibility: true)
             XCTAssertTrue(contact.isHittable)
             XCTAssertTrue(scroll.frame.insetBy(dx: -2, dy: -2).contains(contact.frame))
             XCTAssertEqual(contact.label, footpad)
         }
-        let hierarchy = XCTAttachment(string: detail.debugDescription)
-        hierarchy.name = "\(family.name) available Readings accessibility hierarchy"
-        hierarchy.lifetime = .keepAlways
-        add(hierarchy)
+        attachText(detail.debugDescription, named: "\(family.name) available Readings accessibility hierarchy")
         let done = app.buttons["ride.readings.done"]
         XCTAssertTrue(done.isHittable)
-        assertMinimumControlDimension(done.frame.height)
-        assertMinimumControlDimension(done.frame.width)
+        assertMinimumTouchTarget(done)
         done.tap()
-        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !detail.exists }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
+        requireDisappears(detail)
         assertRideWindowHasSettled(screen, landscape: false)
         XCTAssertEqual(screen.scrollViews.count, 0)
         XCTAssertTrue(open.isHittable)
@@ -1456,21 +1265,16 @@ extension CutoutAppUITests {
     }
 
     func assertAccessibleRideReadings(_ labels: [String]) {
-        let open = app.buttons["ride.readings.open"]
-        XCTAssertTrue(open.waitForExistence(timeout: 5))
-        XCTAssertTrue(open.isHittable)
+        let open = requireHittable(app.buttons["ride.readings.open"])
         assertMinimumControlDimension(open.frame.height)
         XCTAssertFalse((open.value as? String ?? "").isEmpty)
         open.tap()
-        let detail = app.descendants(matching: .any)["ride.readings.detail"]
-        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        let detail = requireElement(app.any("ride.readings.detail"))
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "ride.readings.detail").count, 1)
         let scroll = detail.scrollViews.firstMatch
         XCTAssertTrue(scroll.exists)
         for label in labels {
-            let metric = detail.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label))
-                .firstMatch
-            XCTAssertTrue(metric.waitForExistence(timeout: 5), "Missing secondary Ride reading: \(label)")
+            let metric = requireElement(detail.byLabel(label), "Missing secondary Ride reading: \(label)")
             scrollElementFrameIntoViewport(
                 metric, in: scroll, maxScrolls: 8,
                 requiresFullVisibility: metric.frame.height <= scroll.frame.height
@@ -1481,8 +1285,7 @@ extension CutoutAppUITests {
         XCTAssertTrue(done.isHittable)
         assertMinimumControlDimension(done.frame.height)
         done.tap()
-        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !detail.exists }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
+        requireDisappears(detail)
         XCTAssertTrue(open.isHittable)
     }
 }

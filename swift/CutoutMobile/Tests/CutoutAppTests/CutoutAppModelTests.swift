@@ -65,40 +65,10 @@ private final class AutoConnectFailureDatabase: DevicePickerSelectionDatabase {
     }
 }
 
-private actor PhoneDriveOperationGate {
-    private var hasEntered = false
-    private var isReleased = false
-    private var entryWaiters: [CheckedContinuation<Void, Never>] = []
-    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
-
-    func pause() async {
-        hasEntered = true
-        let waiters = entryWaiters
-        entryWaiters.removeAll()
-        waiters.forEach { $0.resume() }
-        guard !isReleased else { return }
-        await withCheckedContinuation { releaseWaiters.append($0) }
-    }
-
-    func waitUntilEntered() async {
-        guard !hasEntered else { return }
-        await withCheckedContinuation { entryWaiters.append($0) }
-    }
-
-    func release() {
-        isReleased = true
-        let waiters = releaseWaiters
-        releaseWaiters.removeAll()
-        waiters.forEach { $0.resume() }
-    }
-}
-
 final class CutoutAppModelTests: XCTestCase {
     @MainActor
     func testRejectedProtocolIdentityCannotReplaceSelectedDeviceOnLivePhase() throws {
-        let suiteName = "CutoutAppModelTests.rejectedIdentity.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("rejectedIdentity")
         let selected = CutoutUITestSessionFixture.euc.candidate
         let unrelated = CutoutUITestSessionFixture.vesc.candidate
         let driver = SessionDriverSpy(rows: [selected.pickerRow])
@@ -125,52 +95,6 @@ final class CutoutAppModelTests: XCTestCase {
         writerError: nil
     )
 
-    // CutoutAppTests cannot import CutoutMobileTests; keep the target-local
-    // durable-write waiter paired with the equivalent mobile-test helper.
-    private static func settle(
-        _ state: MobileRideMapState,
-        _ decision: MobileRideMapDecisionDto,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) async -> MobileRideMapDecisionDto {
-        guard case .pending = decision else { return decision }
-        let deadline = ContinuousClock.now + .seconds(10)
-        while ContinuousClock.now < deadline {
-            if let terminal = state.pollLocationWrites().first {
-                return terminal
-            }
-            if Task.isCancelled {
-                break
-            }
-            try? await Task.sleep(for: .milliseconds(1))
-        }
-        XCTFail(
-            "timed out waiting for durable ride-map location outcome",
-            file: file,
-            line: line
-        )
-        return decision
-    }
-
-    private static func settleAdmission(
-        _ state: MobileRideMapState,
-        _ admission: MobileRideMapConnectionAdmission,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) async throws -> MobileRideMapSnapshotDto? {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while ContinuousClock.now < deadline, !Task.isCancelled {
-            switch try state.pollVerifiedConnectionAdmission(admission) {
-            case .pending:
-                try? await Task.sleep(for: .milliseconds(1))
-            case .completed(let snapshot):
-                return snapshot
-            }
-        }
-        XCTFail("timed out waiting for verified ride-map admission", file: file, line: line)
-        return nil
-    }
-
     @MainActor
     private static func waitUntil(
         _ description: String,
@@ -184,6 +108,33 @@ final class CutoutAppModelTests: XCTestCase {
             await Task.yield()
         }
         XCTFail("timed out waiting for \(description)", file: file, line: line)
+    }
+
+    private static func vescRow(
+        id: String = "vesc-1234",
+        title: String = "VESC",
+        detail: String = "Device 1234"
+    ) -> DevicePickerRow {
+        DevicePickerRow(
+            id: id, title: title, subtitle: "VESC Onewheel", detail: detail,
+            state: DevicePickerRowState(action: .use),
+            symbolName: "circle.hexagongrid.circle",
+            connectionRoute: nil, protocolFamily: .vesc
+        )
+    }
+
+    private static func eucRow(
+        id: String = "euc-1234",
+        title: String = "EUC",
+        subtitle: String = "Electric unicycle",
+        detail: String = "Device 1234"
+    ) -> DevicePickerRow {
+        DevicePickerRow(
+            id: id, title: title, subtitle: subtitle, detail: detail,
+            state: DevicePickerRowState(action: .use),
+            symbolName: "circle.hexagongrid.circle",
+            connectionRoute: .electricUnicycle
+        )
     }
 
     private func loadSharedVescReplayFixture() throws -> SharedVescReplayFixture {
@@ -325,9 +276,7 @@ final class CutoutAppModelTests: XCTestCase {
         policyStore.set(.disabled)
         defer { policyStore.set(.disabled) }
         for policy in [MobileMusicHistoryPolicyDto.disabled, .opaqueItem, .humanReadable] {
-            let suiteName = "CutoutAppMusicHistoryNewRide-\(UUID().uuidString)"
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-            defer { defaults.removePersistentDomain(forName: suiteName) }
+            let defaults = try makeIsolatedDefaults("musicHistoryNewRide")
             let ridePolicyStore = MusicHistoryPolicyStore(database: database, defaults: defaults)
             let driver = SessionDriverSpy(rows: [])
             let model = CutoutAppModel(
@@ -349,9 +298,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testGpsOnlyStartAdoptsCreatedPolicyWithoutWritingChangedDefaultAgain() async throws {
-        let suiteName = "CutoutAppMusicHistoryAtomicStart-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("musicHistoryAtomicStart")
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
         let policyStore = MusicHistoryPolicyStore(database: database, defaults: defaults)
         policyStore.set(.disabled)
@@ -659,7 +606,7 @@ final class CutoutAppModelTests: XCTestCase {
             identificationComplete: true,
             nowMs: 200
         )
-        _ = try await Self.settleAdmission(
+        _ = try await settleRideMapAdmission(
             driver.rideMapState,
             try driver.rideMapState.beginVerifiedConnectionAdmission(
                 connectionState: connectionState,
@@ -668,7 +615,7 @@ final class CutoutAppModelTests: XCTestCase {
             )
         )
         _ = try driver.rideMapState.startGpsOnly(atMs: 100)
-        _ = await Self.settle(
+        _ = await settleRideMapDecision(
             driver.rideMapState,
             try driver.rideMapState.ingestLocation(
                 monotonicMs: 100,
@@ -677,7 +624,7 @@ final class CutoutAppModelTests: XCTestCase {
                 longitudeDegrees: -104.9903,
                 horizontalAccuracyMeters: 5
             ))
-        _ = try await Self.settleAdmission(
+        _ = try await settleRideMapAdmission(
             driver.rideMapState,
             try driver.rideMapState.beginVerifiedConnectionAdmission(
                 connectionState: connectionState,
@@ -717,7 +664,7 @@ final class CutoutAppModelTests: XCTestCase {
     func testMusicDeletionRejectsLateHistoryViewportSuccessAndFailure() async throws {
         for failAfterRelease in [false, true] {
             let driver = SessionDriverSpy(rows: [])
-            let query = GatedRideHistoryQuery(
+            let query = StubRideHistoryQuery(
                 base: driver.rideMapState,
                 failAfterRelease: failAfterRelease
             )
@@ -729,7 +676,7 @@ final class CutoutAppModelTests: XCTestCase {
             XCTAssertTrue(started)
             let accepted = await model.music.setHistoryPolicyAsync(.humanReadable)
             XCTAssertTrue(accepted)
-            _ = await Self.settle(
+            _ = await settleRideMapDecision(
                 driver.rideMapState,
                 try driver.rideMapState.ingestLocation(
                     monotonicMs: 100,
@@ -738,7 +685,7 @@ final class CutoutAppModelTests: XCTestCase {
                     longitudeDegrees: -104.9000,
                     horizontalAccuracyMeters: 5
                 ))
-            _ = await Self.settle(
+            _ = await settleRideMapDecision(
                 driver.rideMapState,
                 try driver.rideMapState.ingestLocation(
                     monotonicMs: 1_100,
@@ -1153,7 +1100,7 @@ final class CutoutAppModelTests: XCTestCase {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 100)
         for sequence in 0..<10 {
-            _ = await Self.settle(
+            _ = await settleRideMapDecision(
                 state,
                 try state.ingestLocation(
                     monotonicMs: UInt64(1_000 + sequence * 1_000),
@@ -1368,15 +1315,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testEucRidePresentationStateOwnsInitialStateVisibility() {
-        let row = DevicePickerRow(
-            id: "euc-1234",
-            title: "EUC",
-            subtitle: "Electric unicycle",
-            detail: "Device 1234",
-            state: DevicePickerRowState(action: .use),
-            symbolName: "circle.hexagongrid.circle",
-            connectionRoute: .electricUnicycle
-        )
+        let row = Self.eucRow()
         let model = CutoutAppModel(core: SessionDriverSpy(rows: [row]))
 
         XCTAssertNil(model.eucRidePresentationState)
@@ -1394,15 +1333,7 @@ final class CutoutAppModelTests: XCTestCase {
         defer { clear(store) }
         let driver = SessionDriverSpy(
             rows: [
-                DevicePickerRow(
-                    id: "vesc-1234",
-                    title: "VESC",
-                    subtitle: "VESC Onewheel",
-                    detail: "Device 1234",
-                    state: DevicePickerRowState(action: .use),
-                    symbolName: "circle.hexagongrid.circle",
-                    connectionRoute: nil, protocolFamily: .vesc
-                )
+                Self.vescRow()
             ]
         )
         let model = CutoutAppModel(core: driver)
@@ -1417,20 +1348,10 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testPairPersistsDiscoveredDeviceDisplayName() throws {
-        let suiteName = "CutoutAppModelTests.pairDisplayName.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("pairDisplayName")
 
         let platformIdentifier = "vesc-\(UUID().uuidString)"
-        let row = DevicePickerRow(
-            id: platformIdentifier,
-            title: "NF2557",
-            subtitle: "VESC Onewheel",
-            detail: "Discovered device",
-            state: DevicePickerRowState(action: .use),
-            symbolName: "circle.hexagongrid.circle",
-            connectionRoute: nil, protocolFamily: .vesc
-        )
+        let row = Self.vescRow(id: platformIdentifier, title: "NF2557", detail: "Discovered device")
         let driver = SessionDriverSpy(rows: [row])
         let model = CutoutAppModel(
             core: driver,
@@ -1450,15 +1371,7 @@ final class CutoutAppModelTests: XCTestCase {
         let store = DevicePickerSelectionStore()
         clear(store)
         defer { clear(store) }
-        let row = DevicePickerRow(
-            id: "vesc-1234",
-            title: "VESC",
-            subtitle: "VESC Onewheel",
-            detail: "Device 1234",
-            state: DevicePickerRowState(action: .use),
-            symbolName: "circle.hexagongrid.circle",
-            connectionRoute: nil, protocolFamily: .vesc
-        )
+        let row = Self.vescRow()
         let driver = SessionDriverSpy(rows: [row])
         let model = CutoutAppModel(core: driver)
         model.start()
@@ -1487,15 +1400,7 @@ final class CutoutAppModelTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let driver = SessionDriverSpy(
             rows: [
-                DevicePickerRow(
-                    id: "vesc-1234",
-                    title: "VESC",
-                    subtitle: "VESC Onewheel",
-                    detail: "Device 1234",
-                    state: DevicePickerRowState(action: .use),
-                    symbolName: "circle.hexagongrid.circle",
-                    connectionRoute: nil, protocolFamily: .vesc
-                )
+                Self.vescRow()
             ]
         )
         let model = CutoutAppModel(
@@ -1533,15 +1438,7 @@ final class CutoutAppModelTests: XCTestCase {
     func testDelayedDiscoveryPhasesCannotDemoteAConnectedRide() {
         let driver = SessionDriverSpy(
             rows: [
-                DevicePickerRow(
-                    id: "vesc-1234",
-                    title: "VESC",
-                    subtitle: "VESC Onewheel",
-                    detail: "Device 1234",
-                    state: DevicePickerRowState(action: .use),
-                    symbolName: "circle.hexagongrid.circle",
-                    connectionRoute: nil, protocolFamily: .vesc
-                )
+                Self.vescRow()
             ]
         )
         let model = CutoutAppModel(core: driver)
@@ -1624,16 +1521,7 @@ final class CutoutAppModelTests: XCTestCase {
             let store = DevicePickerSelectionStore(defaults: defaults)
             store.save(platformIdentifier: "euc-auto-connect")
             store.setAutoConnectEnabled(testCase.enabled)
-            let row = DevicePickerRow(
-                id: "euc-auto-connect",
-                title: "EUC",
-                subtitle: "Supported device",
-                detail: "Device auto",
-                state: DevicePickerRowState(action: .use),
-                symbolName: "circle.hexagongrid.circle",
-                connectionRoute: .electricUnicycle,
-                protocolFamily: nil
-            )
+            let row = Self.eucRow(id: "euc-auto-connect", subtitle: "Supported device", detail: "Device auto")
             let driver = SessionDriverSpy(
                 rows: [row],
                 notifyBluetoothRestorationOnStart: false
@@ -1662,16 +1550,7 @@ final class CutoutAppModelTests: XCTestCase {
         let store = DevicePickerSelectionStore(defaults: defaults)
         store.save(platformIdentifier: "euc-toggle")
         store.setAutoConnectEnabled(false)
-        let row = DevicePickerRow(
-            id: "euc-toggle",
-            title: "EUC",
-            subtitle: "Supported device",
-            detail: "Device auto",
-            state: DevicePickerRowState(action: .use),
-            symbolName: "circle.hexagongrid.circle",
-            connectionRoute: .electricUnicycle,
-            protocolFamily: nil
-        )
+        let row = Self.eucRow(id: "euc-toggle", subtitle: "Supported device", detail: "Device auto")
         let driver = SessionDriverSpy(rows: [row], notifyBluetoothRestorationOnStart: false)
         let model = CutoutAppModel(
             core: driver,
@@ -1699,9 +1578,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testAutoConnectWriteFailureReconcilesRustAndPublishedPreference() async throws {
-        let suiteName = "CutoutAppModelTests.autoConnectWriteFailure.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("autoConnectWriteFailure")
 
         let database = AutoConnectFailureDatabase(initialValue: true, failuresRemaining: 1)
         let store = DevicePickerSelectionStore(database: database, defaults: defaults)
@@ -1722,9 +1599,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testOlderAutoConnectWriteFailureDoesNotUndoNewerSuccessfulToggle() async throws {
-        let suiteName = "CutoutAppModelTests.autoConnectStaleFailure.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("autoConnectStaleFailure")
 
         let database = AutoConnectFailureDatabase(initialValue: true, failuresRemaining: 1)
         let store = DevicePickerSelectionStore(database: database, defaults: defaults)
@@ -1763,16 +1638,7 @@ final class CutoutAppModelTests: XCTestCase {
 
         let store = DevicePickerSelectionStore(defaults: defaults)
         store.save(platformIdentifier: "euc-saved")
-        let row = DevicePickerRow(
-            id: "euc-saved",
-            title: "EUC",
-            subtitle: "Supported device",
-            detail: "Device auto",
-            state: DevicePickerRowState(action: .use),
-            symbolName: "circle.hexagongrid.circle",
-            connectionRoute: .electricUnicycle,
-            protocolFamily: nil
-        )
+        let row = Self.eucRow(id: "euc-saved", subtitle: "Supported device", detail: "Device auto")
         let driver = SessionDriverSpy(rows: [], notifyBluetoothRestorationOnStart: false)
         let model = CutoutAppModel(
             core: driver,
@@ -1894,15 +1760,7 @@ final class CutoutAppModelTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let driver = SessionDriverSpy(
             rows: [
-                DevicePickerRow(
-                    id: "vesc-1234",
-                    title: "VESC",
-                    subtitle: "VESC Onewheel",
-                    detail: "Device 1234",
-                    state: DevicePickerRowState(action: .use),
-                    symbolName: "circle.hexagongrid.circle",
-                    connectionRoute: nil, protocolFamily: .vesc
-                )
+                Self.vescRow()
             ],
             pairingSucceeds: false
         )
@@ -2017,15 +1875,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testConnectionFailureKeepsTheRememberedDeviceAndIgnoresLateConnectionCallbacks() {
-        let row = DevicePickerRow(
-            id: "vesc-1234",
-            title: "VESC",
-            subtitle: "VESC Onewheel",
-            detail: "Device 1234",
-            state: DevicePickerRowState(action: .use),
-            symbolName: "circle.hexagongrid.circle",
-            connectionRoute: nil, protocolFamily: .vesc
-        )
+        let row = Self.vescRow()
         let store = DevicePickerSelectionStore()
         clear(store)
         defer { clear(store) }
@@ -2092,15 +1942,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testGenericConnectionProgressDoesNotInventARetryAttempt() {
-        let row = DevicePickerRow(
-            id: "vesc-1234",
-            title: "VESC",
-            subtitle: "VESC Onewheel",
-            detail: "Device 1234",
-            state: DevicePickerRowState(action: .use),
-            symbolName: "circle.hexagongrid.circle",
-            connectionRoute: nil, protocolFamily: .vesc
-        )
+        let row = Self.vescRow()
         let driver = SessionDriverSpy(rows: [row])
         let model = CutoutAppModel(core: driver)
         model.start()
@@ -2197,15 +2039,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testBluetoothLossCannotLeaveRideConnected() {
-        let row = DevicePickerRow(
-            id: "vesc-1234",
-            title: "VESC",
-            subtitle: "VESC Onewheel",
-            detail: "Device 1234",
-            state: DevicePickerRowState(action: .use),
-            symbolName: "circle.hexagongrid.circle",
-            connectionRoute: nil, protocolFamily: .vesc
-        )
+        let row = Self.vescRow()
         for phase in [
             SessionConnectionPhase.bluetoothPermissionDenied,
             .bluetoothUnavailable(rawState: 4),
@@ -2240,24 +2074,8 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testLateRetryCannotOverwriteADifferentSelectedDevice() {
-        let vesc = DevicePickerRow(
-            id: "vesc-1234",
-            title: "VESC",
-            subtitle: "VESC Onewheel",
-            detail: "Device 1234",
-            state: DevicePickerRowState(action: .use),
-            symbolName: "circle.hexagongrid.circle",
-            connectionRoute: nil, protocolFamily: .vesc
-        )
-        let euc = DevicePickerRow(
-            id: "euc-5678",
-            title: "EUC",
-            subtitle: "Electric unicycle",
-            detail: "Device 5678",
-            state: DevicePickerRowState(action: .use),
-            symbolName: "circle.hexagongrid.circle",
-            connectionRoute: .electricUnicycle
-        )
+        let vesc = Self.vescRow()
+        let euc = Self.eucRow(id: "euc-5678", detail: "Device 5678")
         let driver = SessionDriverSpy(rows: [vesc, euc])
         let model = CutoutAppModel(core: driver)
         model.start()
@@ -2599,15 +2417,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testDisconnectIgnoresLateConnectionCallbacks() async {
-        let row = DevicePickerRow(
-            id: "vesc-1234",
-            title: "VESC",
-            subtitle: "VESC Onewheel",
-            detail: "Device 1234",
-            state: DevicePickerRowState(action: .use),
-            symbolName: "circle.hexagongrid.circle",
-            connectionRoute: nil, protocolFamily: .vesc
-        )
+        let row = Self.vescRow()
         let driver = SessionDriverSpy(rows: [row])
         driver.protocolIdentityCandidate = DevicePickerDiscoveryCandidate(
             platformIdentifier: row.id,
@@ -2646,15 +2456,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testDisconnectDoesNotTearDownWhenRideCheckpointFails() async {
-        let row = DevicePickerRow(
-            id: "disconnect-pause-failure",
-            title: "Test wheel",
-            subtitle: "VESC Onewheel",
-            detail: "Device 1234",
-            state: DevicePickerRowState(action: .use),
-            symbolName: "circle.hexagongrid.circle",
-            connectionRoute: nil, protocolFamily: .vesc
-        )
+        let row = Self.vescRow(id: "disconnect-pause-failure", title: "Test wheel")
         let driver = SessionDriverSpy(rows: [row])
         driver.disconnectPreparation = { throw MobileRideMapError.storageError("disk unavailable") }
         let model = CutoutAppModel(core: driver)
@@ -2797,20 +2599,20 @@ final class CutoutAppModelTests: XCTestCase {
     @MainActor
     func testLatePhoneDriveLoadForARefreshesRustProjectionAfterSwitchToB() async throws {
         try await withActivePhoneDrive { state, token, _, driver, _ in
-            let gate = PhoneDriveOperationGate()
+            let gate = TestAsyncGate(stickyRelease: true)
             let model = PhoneDriveModel(
                 core: driver,
                 loadPreferences: { state, token in
                     let loaded = try await Task.detached {
                         try state.loadPhoneDrivePreferences(token: token)
                     }.value
-                    await gate.pause()
+                    await gate.suspend()
                     return loaded
                 })
             XCTAssertTrue(model.presentSettings(for: token))
 
             let load = Task { await model.loadSettings() }
-            await gate.waitUntilEntered()
+            await gate.waitUntilStarted()
             XCTAssertTrue(model.settingsBusy)
 
             let replacement = try XCTUnwrap(
@@ -2832,20 +2634,20 @@ final class CutoutAppModelTests: XCTestCase {
     @MainActor
     func testDismissedPhoneDriveLoadIgnoresLateStorageErrorAndClearsBusyState() async throws {
         try await withActivePhoneDrive { state, token, _, driver, _ in
-            let gate = PhoneDriveOperationGate()
+            let gate = TestAsyncGate(stickyRelease: true)
             let model = PhoneDriveModel(
                 core: driver,
                 loadPreferences: { state, token in
                     _ = try await Task.detached {
                         try state.loadPhoneDrivePreferences(token: token)
                     }.value
-                    await gate.pause()
+                    await gate.suspend()
                     throw NSError(domain: "PhoneDriveTests", code: 1)
                 })
             XCTAssertTrue(model.presentSettings(for: token))
 
             let load = Task { await model.loadSettings() }
-            await gate.waitUntilEntered()
+            await gate.waitUntilStarted()
             XCTAssertTrue(model.settingsBusy)
             XCTAssertNil(model.dismissSettings())
             XCTAssertFalse(model.settingsBusy)
@@ -2862,8 +2664,8 @@ final class CutoutAppModelTests: XCTestCase {
     @MainActor
     func testReopenedPhoneDriveSettingsKeepNewLoadBusyWhenOldLoadCompletes() async throws {
         try await withActivePhoneDrive { state, token, _, driver, _ in
-            let oldLoadGate = PhoneDriveOperationGate()
-            let newLoadGate = PhoneDriveOperationGate()
+            let oldLoadGate = TestAsyncGate(stickyRelease: true)
+            let newLoadGate = TestAsyncGate(stickyRelease: true)
             var loadCount = 0
             let model = PhoneDriveModel(
                 core: driver,
@@ -2873,22 +2675,22 @@ final class CutoutAppModelTests: XCTestCase {
                     }.value
                     loadCount += 1
                     if loadCount == 1 {
-                        await oldLoadGate.pause()
+                        await oldLoadGate.suspend()
                         throw NSError(domain: "PhoneDriveTests", code: 2)
                     }
-                    await newLoadGate.pause()
+                    await newLoadGate.suspend()
                     return loaded
                 })
             XCTAssertTrue(model.presentSettings(for: token))
 
             let oldLoad = Task { await model.loadSettings() }
-            await oldLoadGate.waitUntilEntered()
+            await oldLoadGate.waitUntilStarted()
             XCTAssertTrue(model.settingsBusy)
             XCTAssertNil(model.dismissSettings())
             XCTAssertTrue(model.presentSettings(for: token))
 
             let newLoad = Task { await model.loadSettings() }
-            await newLoadGate.waitUntilEntered()
+            await newLoadGate.waitUntilStarted()
             XCTAssertTrue(model.settingsBusy)
             await oldLoadGate.release()
             await oldLoad.value
@@ -2908,7 +2710,7 @@ final class CutoutAppModelTests: XCTestCase {
     @MainActor
     func testCancelledPhoneDriveSaveCannotQueueActivationAfterItsLateCompletion() async throws {
         try await withActivePhoneDrive { state, token, _, driver, _ in
-            let gate = PhoneDriveOperationGate()
+            let gate = TestAsyncGate(stickyRelease: true)
             let model = PhoneDriveModel(
                 core: driver,
                 savePreferences: { state, token, mode, throttle, brake in
@@ -2918,7 +2720,7 @@ final class CutoutAppModelTests: XCTestCase {
                             throttleAmpsText: throttle, brakeAmpsText: brake
                         )
                     }.value
-                    await gate.pause()
+                    await gate.suspend()
                     return saved
                 })
             XCTAssertTrue(model.presentSettings(for: token))
@@ -2927,7 +2729,7 @@ final class CutoutAppModelTests: XCTestCase {
             model.updateSettingsMode(.area)
 
             let save = Task { await model.saveSettingsAndRequestActivation() }
-            await gate.waitUntilEntered()
+            await gate.waitUntilStarted()
             XCTAssertTrue(model.settingsBusy)
             model.cancel(.navigation)
             let cancelledProjection = state.phoneDriveSnapshot()
@@ -3663,15 +3465,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testLiveActivityStartFailureIsObservableAndRetryable() async {
-        let row = DevicePickerRow(
-            id: "vesc-1234",
-            title: "VESC",
-            subtitle: "VESC Onewheel",
-            detail: "Device 1234",
-            state: DevicePickerRowState(action: .use),
-            symbolName: "circle.hexagongrid.circle",
-            connectionRoute: nil, protocolFamily: .vesc
-        )
+        let row = Self.vescRow()
         let driver = SessionDriverSpy(rows: [row])
         let manager = FailingLiveActivityManager(error: .authorizationDenied)
         let model = CutoutAppModel(
@@ -3760,9 +3554,7 @@ final class CutoutAppModelTests: XCTestCase {
     func testAutoLiveActivityUsesTheCandidateDisplayName() async throws {
         let fixture = CutoutUITestSessionFixture.autoVescLiveActivity
         let manager = FailingLiveActivityManager(error: nil)
-        let suiteName = "CutoutAppModelTests.autoLiveActivity.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("autoLiveActivity")
         let selectedDeviceStore = DevicePickerSelectionStore(defaults: defaults)
         let model = CutoutAppModel(
             core: CutoutSessionCore(
@@ -3784,9 +3576,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testBluetoothUnavailableUsesTheTypedRustTerminalReason() async throws {
-        let suiteName = "CutoutAppModelTests.bluetoothUnavailable.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("bluetoothUnavailable")
         let fixture = CutoutUITestSessionFixture.vesc
         let driver = SessionDriverSpy(rows: [fixture.candidate.pickerRow])
         let manager = FailingLiveActivityManager(error: nil)
@@ -4091,9 +3881,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testRestoredSelectedPeripheralReusesThePersistedRustRideIdentity() async throws {
-        let suiteName = "CutoutAppModelTests.restoredRide.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("restoredRide")
         let markerStore = RideSessionMarkerStore(defaults: defaults)
         let selectedDeviceStore = DevicePickerSelectionStore(defaults: defaults)
         let fixture = CutoutUITestSessionFixture.vesc
@@ -4169,9 +3957,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testRestoredPeripheralWithoutAPersistedRideResumesTheConnection() async throws {
-        let suiteName = "CutoutAppModelTests.unmarkedRestoredRide.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("unmarkedRestoredRide")
         let selectedDeviceStore = DevicePickerSelectionStore(defaults: defaults)
         let fixture = CutoutUITestSessionFixture.vesc
         let platformIdentifier = fixture.candidate.platformIdentifier
@@ -4217,9 +4003,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testLateRestorationCallbackCannotReinterpretAnExplicitPairAsRestored() async throws {
-        let suiteName = "CutoutAppModelTests.lateRestoration.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("lateRestoration")
         let markerStore = RideSessionMarkerStore(defaults: defaults)
         let selectedDeviceStore = DevicePickerSelectionStore(defaults: defaults)
         let fixture = CutoutUITestSessionFixture.vesc
@@ -4253,9 +4037,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testRestoredDifferentPeripheralPreservesRideWithoutReplacingIt() async throws {
-        let suiteName = "CutoutAppModelTests.replacedRestoredRide.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("replacedRestoredRide")
         let markerStore = RideSessionMarkerStore(defaults: defaults)
         let selectedDeviceStore = DevicePickerSelectionStore(defaults: defaults)
         let fixture = CutoutUITestSessionFixture.vesc
@@ -4294,9 +4076,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testLaunchWithoutARestoredPeripheralPreservesThePersistedRide() async throws {
-        let suiteName = "CutoutAppModelTests.orphanRide.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("orphanRide")
         let markerStore = RideSessionMarkerStore(defaults: defaults)
         let source = CutoutSessionStateHandle()
         _ = try source.reduceRideSession(input: .start(platformIdentifier: "vesc-platform-id"))
@@ -4325,9 +4105,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testRideRecoveryDoesNotAutoPairAnAlreadyDiscoveredSavedDevice() async throws {
-        let suiteName = "CutoutAppModelTests.orphanReplay.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("orphanReplay")
         let markerStore = RideSessionMarkerStore(defaults: defaults)
         let selectedDeviceStore = DevicePickerSelectionStore(defaults: defaults)
         let fixture = CutoutUITestSessionFixture.vesc
@@ -4596,9 +4374,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testAutomaticRideSnapshotAdoptsRidePolicyWithoutReplacingPreference() async throws {
-        let suiteName = "CutoutAppModelTests.automaticMusicHistory.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("automaticMusicHistory")
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
         let preference = MusicHistoryPolicyStore(database: database, defaults: defaults)
         preference.set(.disabled)
@@ -4624,9 +4400,7 @@ final class CutoutAppModelTests: XCTestCase {
     @MainActor
     func testProductionRideMapDecisionReachesAppModelWithoutMapMounted() async throws {
         let fixture = CutoutUITestSessionFixture.autoVescLiveActivity
-        let suiteName = "CutoutAppModelTests.rideMapAutoStart.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("rideMapAutoStart")
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
         let selectedDeviceStore = DevicePickerSelectionStore(database: database, defaults: defaults)
         MusicHistoryPolicyStore(database: database).set(.humanReadable)
@@ -4680,9 +4454,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testAppMusicPlayerViewNavigationStackOwnershipDefaultsToTrueAndAcceptsFalse() throws {
-        let suiteName = "CutoutAppModelTests.musicNavStack.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("musicNavStack")
         let driver = SessionDriverSpy(rows: [])
         let model = CutoutAppModel(core: driver, selectedDeviceStore: DevicePickerSelectionStore(defaults: defaults))
 
@@ -5058,21 +4830,6 @@ private final class SessionDriverSpy: CutoutSessionDriving {
         return true
     }
 
-    func recordCaptureSettingsObservation(
-        generation _: CaptureGeneration, draft _: MobileCaptureSettingsDraftDto
-    ) async throws -> MobileCaptureSettingsObservationDto {
-        throw MobileCaptureResearchError.NotRecording
-    }
-    func captureSettingsObservations(generation _: CaptureGeneration) throws -> [MobileCaptureSettingsObservationDto] {
-        throw MobileCaptureResearchError.NotRecording
-    }
-    func captureSettingsReadbackBatch(
-        generation _: CaptureGeneration, requests _: [MobileCaptureResearchReadbackRequestDto]
-    ) async throws -> [MobileCaptureResearchReadbackDto] {
-        throw MobileCaptureResearchError.NotRecording
-    }
-    func annotateCapture(key _: String, value _: String) -> Bool { false }
-
     private let captureURL = URL(fileURLWithPath: "/tmp/manual-capture.jsonl")
 
     func emitCaptureEvent(_ event: CaptureEvent) {
@@ -5214,9 +4971,7 @@ extension CutoutAppModelTests {
         let store = RideSessionMarkerStore(database: fixture.database)
         try store.clear()
         await store.waitForPersistence()
-        let suiteName = "CutoutAppModelTests.delayedEmptyMarker.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("delayedEmptyMarker")
         let driver = SessionDriverSpy(
             rows: [vehicle.candidate.pickerRow], rideMapState: fixture.state,
             restoredPlatformIdentifier: restoredPeripheral ? vehicle.candidate.platformIdentifier : nil)
@@ -5436,15 +5191,7 @@ extension CutoutAppModelTests {
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
         let platformID = "garage-battery-\(UUID().uuidString)"
         defer { try? database.removeGarageVehicle(platformIdentifier: platformID) }
-        let row = DevicePickerRow(
-            id: platformID,
-            title: "Lynx",
-            subtitle: "Electric unicycle",
-            detail: "Garage test wheel",
-            state: DevicePickerRowState(action: .use),
-            symbolName: "circle.hexagongrid.circle",
-            connectionRoute: .electricUnicycle
-        )
+        let row = Self.eucRow(id: platformID, title: "Lynx", detail: "Garage test wheel")
         let driver = SessionDriverSpy(rows: [row], rideMapState: MobileRideMapState())
         let model = CutoutAppModel(core: driver, garageDatabase: database)
         model.start()
@@ -6576,9 +6323,7 @@ extension CutoutAppModelTests {
 
     @MainActor
     func testDemoWatchFrameIgnoresCachedRealDeviceTelemetryAndHonorsDropout() async throws {
-        let suiteName = "CutoutAppModelTests.demoWatchCache.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("demoWatchCache")
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
         let selected = CutoutUITestSessionFixture.euc.candidate
         let driver = SessionDriverSpy(rows: [selected.pickerRow])
@@ -6670,9 +6415,7 @@ extension CutoutAppModelTests {
 
     @MainActor
     func testCurrentCockpitVehicleKindStaysUnknownWithoutVerifiedSessionIdentity() async throws {
-        let suiteName = "CutoutAppModelTests.unknownKind.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults("unknownKind")
         let selected = CutoutUITestSessionFixture.euc.candidate
         let driver = SessionDriverSpy(rows: [selected.pickerRow])
         let model = CutoutAppModel(

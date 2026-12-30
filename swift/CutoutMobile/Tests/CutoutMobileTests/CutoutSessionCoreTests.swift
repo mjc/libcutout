@@ -120,13 +120,134 @@ private final class CaptureRecorderSpy: CutoutSessionCaptureRecording {
 }
 
 final class CutoutSessionCoreTests: XCTestCase {
-    func testEditingVescGeometryPublishesClearedSpeedWithoutFabricatingAnObservation() async throws {
-        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
-        let core = CutoutSessionCore(
-            clock: MonotonicClock { MonotonicMilliseconds(9_000) },
-            testScript: CutoutSessionTestScript(candidate: scriptedVescCandidate, telemetry: nil),
+    private func makeScriptedCore(
+        at nowMs: UInt64 = 1_000,
+        candidate: DevicePickerDiscoveryCandidate? = nil,
+        telemetry: TelemetrySnapshot? = nil,
+        connectionDelayMilliseconds: UInt64 = 0,
+        database: RideDatabaseHandle? = nil
+    ) -> CutoutSessionCore {
+        CutoutSessionCore(
+            clock: MonotonicClock { MonotonicMilliseconds(nowMs) },
+            testScript: CutoutSessionTestScript(
+                candidate: candidate ?? scriptedVescCandidate,
+                telemetry: telemetry,
+                connectionDelayMilliseconds: connectionDelayMilliseconds
+            ),
             database: database
         )
+    }
+
+    private func makeNvmProbedCore() -> (CutoutSessionCore, BluetoothUuid) {
+        let core = CutoutSessionCore()
+        let channel = BluetoothUuid.bluetooth16(0xffe1)
+        for byte in ["N", "V", "M"] {
+            core.observeDetectionProbeWrite(channel: channel, bytes: Data(byte.utf8))
+        }
+        return (core, channel)
+    }
+
+    private static let bmsTopology8 = BmsTopology(
+        layoutLabel: "8 observed BMS groups",
+        seriesGroupCount: nil,
+        parallelCount: nil,
+        packCount: 1,
+        bmsCount: 1,
+        confidence: .unverified
+    )
+
+    private func makeCaptureCore(capture: CaptureRecorderSpy) throws -> CutoutSessionCore {
+        let core = CutoutSessionCore(
+            clock: MonotonicClock(now: { MonotonicMilliseconds(100) }),
+            captureRecorder: capture
+        )
+        let generation = try XCTUnwrap(core.rideSessionStateHandle.beginCapture(origin: .manual))
+        capture.currentGeneration = CaptureGeneration(rawValue: generation.value)
+        XCTAssertTrue(core.rideSessionStateHandle.captureWriterStarted(generation: generation))
+        return core
+    }
+
+    private func makeCaptureRecorder(
+        database: RideDatabaseHandle,
+        clock: MonotonicClock = MonotonicClock(now: { MonotonicMilliseconds(100) }),
+        wallClock: @escaping () -> Date = { Date(timeIntervalSince1970: 1_700_000_000) },
+        onWriterCompletion: @escaping (CaptureWriterCompletion) -> Void
+    ) -> CutoutSessionCaptureRecorder {
+        CutoutSessionCaptureRecorder(
+            clock: clock,
+            wallClock: wallClock,
+            database: database,
+            publish: { _ in },
+            onWriterCompletion: onWriterCompletion
+        )
+    }
+
+    private func makeLogicalRideCore() -> (MobileRideMapState, CutoutSessionCore) {
+        let state = MobileRideMapState()
+        _ = try? state.discard()
+        let core = CutoutSessionCore(
+            clock: MonotonicClock(now: { MonotonicMilliseconds(4_000) }),
+            rideMapState: state
+        )
+        return (state, core)
+    }
+
+    @MainActor
+    private func makeLiveRideMapCore() throws -> CutoutSessionCore {
+        let defaults = try makeIsolatedDefaults()
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let selectedDeviceStore = DevicePickerSelectionStore(database: database, defaults: defaults)
+        selectedDeviceStore.save(platformIdentifier: scriptedVescCandidate.platformIdentifier)
+        return CutoutSessionCore(
+            testScript: CutoutSessionTestScript(
+                candidate: scriptedVescCandidate,
+                telemetry: TelemetrySnapshot(speed: speedValue(8_000)),
+                protocolNotifications: [testVescReplyData],
+                startsLive: true,
+                connectionDelayMilliseconds: 0
+            ),
+            rideMapState: MobileRideMapState(),
+            selectedDeviceStore: selectedDeviceStore
+        )
+    }
+
+    private func makeReconnectCore(
+        candidate: DevicePickerDiscoveryCandidate? = nil,
+        now: @escaping @Sendable () -> MonotonicMilliseconds = { MonotonicMilliseconds(1_000) },
+        scheduler: RecordingReconnectScheduler,
+        captureRecorder: (any CutoutSessionCaptureRecording)? = nil
+    ) -> CutoutSessionCore {
+        CutoutSessionCore(
+            clock: MonotonicClock(now: now),
+            testScript: CutoutSessionTestScript(
+                candidate: candidate ?? scriptedVescCandidate,
+                telemetry: nil,
+                connectionDelayMilliseconds: 60_000
+            ),
+            reconnectScheduler: scheduler.schedule,
+            reconnectJitter: { 0 },
+            captureRecorder: captureRecorder
+        )
+    }
+
+    private func makeAdvertisement(
+        _ id: String,
+        name: String?,
+        services: [BluetoothUuid],
+        manufacturerData: [CoreBluetoothManufacturerDataSummary] = [],
+        rssiDbm: Int16? = nil
+    ) -> CoreBluetoothAdvertisement {
+        CoreBluetoothAdvertisement(
+            peripheralIdentifier: CoreBluetoothPeripheralIdentifier(id),
+            localName: name,
+            advertisedServiceUuids: services,
+            manufacturerData: manufacturerData,
+            rssiDbm: rssiDbm
+        )
+    }
+    func testEditingVescGeometryPublishesClearedSpeedWithoutFabricatingAnObservation() async throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let core = makeScriptedCore(at: 9_000, database: database)
         defer { core.disconnectAndScan() }
         let state = core.rideSessionStateHandle
         let token = try XCTUnwrap(
@@ -173,11 +294,7 @@ final class CutoutSessionCoreTests: XCTestCase {
 
     func testControllerGeometryBridgeKeepsCanConfigurationSeparateFromLocalTelemetry() async throws {
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
-        let core = CutoutSessionCore(
-            clock: MonotonicClock { MonotonicMilliseconds(9_000) },
-            testScript: CutoutSessionTestScript(candidate: scriptedVescCandidate, telemetry: nil),
-            database: database
-        )
+        let core = makeScriptedCore(at: 9_000, database: database)
         defer { core.disconnectAndScan() }
         let state = core.rideSessionStateHandle
         let identifier = "scooter-geometry-\(UUID().uuidString)"
@@ -206,10 +323,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testVescDrivetrainLoadSurfacesMissingDatabaseInsteadOfUnknownGeometry() async throws {
-        let core = CutoutSessionCore(
-            clock: MonotonicClock { MonotonicMilliseconds(1) },
-            testScript: CutoutSessionTestScript(candidate: scriptedVescCandidate, telemetry: nil)
-        )
+        let core = makeScriptedCore(at: 1)
         defer { core.disconnectAndScan() }
         let state = core.rideSessionStateHandle
         let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "no-database", nowMs: 0).token)
@@ -226,11 +340,7 @@ final class CutoutSessionCoreTests: XCTestCase {
 
     func testVescDrivetrainBridgeKeepsTheCapturedAttemptAndRestoresSavedGeometry() async throws {
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
-        let core = CutoutSessionCore(
-            clock: MonotonicClock { MonotonicMilliseconds(1) },
-            testScript: CutoutSessionTestScript(candidate: scriptedVescCandidate, telemetry: nil),
-            database: database
-        )
+        let core = makeScriptedCore(at: 1, database: database)
         defer { core.disconnectAndScan() }
         let state = core.rideSessionStateHandle
         let identifier = "drivetrain-controller-\(UUID().uuidString)"
@@ -286,10 +396,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             testScript: CutoutSessionTestScript(
                 candidate: candidate, telemetry: nil,
                 protocolNotifications: [
-                    Data([
-                        2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101,
-                        114, 104, 97, 115, 104, 0, 38, 208, 3,
-                    ])
+                    testVescReplyData
                 ], appliesProtocolNotificationSteps: true, connectionDelayMilliseconds: 0
             )
         )
@@ -325,9 +432,7 @@ final class CutoutSessionCoreTests: XCTestCase {
 
     func testVehicleKindSelectionPersistsOnlyForTheCapturedAttempt() async throws {
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
-        let suiteName = "CutoutSessionCoreVehicleKindTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let store = DevicePickerSelectionStore(database: database, defaults: defaults)
         let core = CutoutSessionCore(
             clock: MonotonicClock { MonotonicMilliseconds(1) },
@@ -372,10 +477,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         _ = state.connectionLinkEstablished(token: token)
         _ = state.observeConnectionNotification(
             token: token,
-            bytes: Data([
-                2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101,
-                114, 104, 97, 115, 104, 0, 38, 208, 3,
-            ]))
+            bytes: testVescReplyData)
         _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
         for (kind, at) in [(MobileSessionInputKindDto.linkUp, UInt64(1)), (.tick, 3_000)] {
             let result = state.ingestDeviceSession(
@@ -396,9 +498,7 @@ final class CutoutSessionCoreTests: XCTestCase {
 
     func testPairRestoresSavedVehicleKindIntoTheSameRustAttempt() async throws {
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
-        let suiteName = "CutoutSessionCoreVehicleRestoreTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let identifier = "controller-\(UUID().uuidString)"
         let store = DevicePickerSelectionStore(database: database, defaults: defaults)
         try database.saveUserVehicleKind(platformIdentifier: identifier, kind: .eskate, updatedAtMilliseconds: 1)
@@ -422,10 +522,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         _ = state.connectionLinkEstablished(token: token)
         _ = state.observeConnectionNotification(
             token: token,
-            bytes: Data([
-                2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101,
-                114, 104, 97, 115, 104, 0, 38, 208, 3,
-            ]))
+            bytes: testVescReplyData)
         _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 1)
         func step(_ kind: MobileSessionInputKindDto, at: UInt64) {
             let result = state.ingestDeviceSession(
@@ -464,9 +561,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     func testDelayedVehicleKindRestoreDoesNotBlockQueuesOrReplaceNewerChoices() async throws {
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
         for replacesAttempt in [false, true] {
-            let suiteName = "CutoutSessionCoreDelayedRestoreTests-\(UUID().uuidString)"
-            let defaults = UserDefaults(suiteName: suiteName)!
-            defer { defaults.removePersistentDomain(forName: suiteName) }
+            let defaults = try makeIsolatedDefaults()
             let started = expectation(description: "Saved type read started off the owner queues")
             let release = DispatchSemaphore(value: 0)
             let returned = Mutex(false)
@@ -843,24 +938,17 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testFinishedCaptureIsPublishedThroughTheExistingRustDatabase() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let directory = try makeTempDirectory(label: "capture")
         defer { try? FileManager.default.removeItem(at: directory) }
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
         let platformIdentifier = "capture-test-\(UUID().uuidString)"
 
         let completed = expectation(description: "finished capture is published")
         let completion = Mutex<CaptureWriterCompletion?>(nil)
-        let recorder = CutoutSessionCaptureRecorder(
-            clock: MonotonicClock(now: { MonotonicMilliseconds(100) }),
-            wallClock: { Date(timeIntervalSince1970: 1_700_000_000) },
-            database: database,
-            publish: { _ in },
-            onWriterCompletion: { value in
-                completion.withLock { $0 = value }
-                completed.fulfill()
-            }
-        )
+        let recorder = makeCaptureRecorder(database: database) { value in
+            completion.withLock { $0 = value }
+            completed.fulfill()
+        }
 
         XCTAssertTrue(
             recorder.start(
@@ -973,25 +1061,22 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testInvalidCaptureStartDatesRejectWithoutStateAndPermitValidRetry() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let directory = try makeTempDirectory(label: "capture")
         defer { try? FileManager.default.removeItem(at: directory) }
         let date = Mutex(Date(timeIntervalSince1970: -1))
         let clockReads = Mutex(0)
         let completed = expectation(description: "valid retry finishes")
-        let recorder = CutoutSessionCaptureRecorder(
+        let recorder = makeCaptureRecorder(
+            database: try XCTUnwrap(MobileRideMapState.debugDatabase),
             clock: MonotonicClock(now: {
                 clockReads.withLock { $0 += 1 }
                 return MonotonicMilliseconds(100)
             }),
-            wallClock: { date.withLock { $0 } },
-            database: try XCTUnwrap(MobileRideMapState.debugDatabase),
-            publish: { _ in },
-            onWriterCompletion: { value in
-                XCTAssertTrue(value.succeeded)
-                completed.fulfill()
-            }
-        )
+            wallClock: { date.withLock { $0 } }
+        ) { value in
+            XCTAssertTrue(value.succeeded)
+            completed.fulfill()
+        }
         for seconds in [-1, Double.nan, .infinity, -.infinity, Double(UInt64.max) / 1_000] {
             date.withLock { $0 = Date(timeIntervalSince1970: seconds) }
             XCTAssertFalse(startRecorder(recorder, directory: directory))
@@ -1010,27 +1095,23 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testCaptureStartupUsesOneWallClockSnapshotForFilenameAndHeader() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let directory = try makeTempDirectory(label: "capture")
         defer { try? FileManager.default.removeItem(at: directory) }
         let reads = Mutex(0)
         let result = Mutex<CaptureWriterCompletion?>(nil)
         let completed = expectation(description: "capture finishes")
-        let recorder = CutoutSessionCaptureRecorder(
-            clock: MonotonicClock(now: { MonotonicMilliseconds(100) }),
+        let recorder = makeCaptureRecorder(
+            database: try XCTUnwrap(MobileRideMapState.debugDatabase),
             wallClock: {
                 reads.withLock {
                     $0 += 1
                     return Date(timeIntervalSince1970: 1_700_000_000 + Double($0 - 1))
                 }
-            },
-            database: try XCTUnwrap(MobileRideMapState.debugDatabase),
-            publish: { _ in },
-            onWriterCompletion: { value in
-                result.withLock { $0 = value }
-                completed.fulfill()
             }
-        )
+        ) { value in
+            result.withLock { $0 = value }
+            completed.fulfill()
+        }
         XCTAssertTrue(startRecorder(recorder, directory: directory))
         XCTAssertEqual(reads.withLock { $0 }, 1)
         XCTAssertTrue(
@@ -1047,25 +1128,21 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testDuplicateNativeCaptureStartPreservesTheAdmittedWriter() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let directory = try makeTempDirectory(label: "capture")
         defer { try? FileManager.default.removeItem(at: directory) }
         let reads = Mutex(0)
         let completed = expectation(description: "original writer finishes")
-        let recorder = CutoutSessionCaptureRecorder(
-            clock: MonotonicClock(now: { MonotonicMilliseconds(100) }),
+        let recorder = makeCaptureRecorder(
+            database: try XCTUnwrap(MobileRideMapState.debugDatabase),
             wallClock: {
                 reads.withLock { $0 += 1 }
                 return Date(timeIntervalSince1970: 1_700_000_000)
-            },
-            database: try XCTUnwrap(MobileRideMapState.debugDatabase),
-            publish: { _ in },
-            onWriterCompletion: { value in
-                XCTAssertEqual(value.generation, CaptureGeneration(rawValue: 1))
-                XCTAssertTrue(value.succeeded)
-                completed.fulfill()
             }
-        )
+        ) { value in
+            XCTAssertEqual(value.generation, CaptureGeneration(rawValue: 1))
+            XCTAssertTrue(value.succeeded)
+            completed.fulfill()
+        }
         XCTAssertTrue(startRecorder(recorder, directory: directory))
         let originalURL = recorder.activeFileURL
         XCTAssertFalse(startRecorder(recorder, directory: directory, generation: 2))
@@ -1088,21 +1165,16 @@ final class CutoutSessionCoreTests: XCTestCase {
             (.manual, ["note=0", "note=1", "capture_label=ride_start"]),
         ]
         for (origin, annotations) in cases {
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let directory = try makeTempDirectory(label: "capture")
             defer { try? FileManager.default.removeItem(at: directory) }
             let result = Mutex<CaptureWriterCompletion?>(nil)
             let completed = expectation(description: "capacity boundary finishes")
-            let recorder = CutoutSessionCaptureRecorder(
-                clock: MonotonicClock(now: { MonotonicMilliseconds(100) }),
-                wallClock: { Date(timeIntervalSince1970: 1_700_000_000) },
+            let recorder = makeCaptureRecorder(
                 database: try XCTUnwrap(MobileRideMapState.debugDatabase),
-                publish: { _ in },
                 onWriterCompletion: { value in
                     result.withLock { $0 = value }
                     completed.fulfill()
-                }
-            )
+                })
             XCTAssertTrue(startRecorder(recorder, directory: directory, annotations: annotations, origin: origin))
             recorder.finish(publishesResult: true, priorWriteOutcome: .accepted)
             await fulfillment(of: [completed], timeout: 5)
@@ -1126,16 +1198,11 @@ final class CutoutSessionCoreTests: XCTestCase {
             ["note=0", "capture_label=ride_start"],
         ]
         for annotations in refusedAutomaticCases {
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let directory = try makeTempDirectory(label: "capture")
             defer { try? FileManager.default.removeItem(at: directory) }
-            let recorder = CutoutSessionCaptureRecorder(
-                clock: MonotonicClock(now: { MonotonicMilliseconds(100) }),
-                wallClock: { Date(timeIntervalSince1970: 1_700_000_000) },
+            let recorder = makeCaptureRecorder(
                 database: try XCTUnwrap(MobileRideMapState.debugDatabase),
-                publish: { _ in },
-                onWriterCompletion: { _ in XCTFail("refused automatic startup must not finish a writer") }
-            )
+                onWriterCompletion: { _ in XCTFail("refused automatic startup must not finish a writer") })
             XCTAssertFalse(
                 startRecorder(recorder, directory: directory, annotations: annotations, origin: .automatic),
                 "Legacy consent must not admit automatic diagnostic capture")
@@ -1146,16 +1213,11 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testCaptureStartupRejectsOversizedManualRequestedAnnotations() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let directory = try makeTempDirectory(label: "capture")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let recorder = CutoutSessionCaptureRecorder(
-            clock: MonotonicClock(now: { MonotonicMilliseconds(100) }),
-            wallClock: { Date(timeIntervalSince1970: 1_700_000_000) },
+        let recorder = makeCaptureRecorder(
             database: try XCTUnwrap(MobileRideMapState.debugDatabase),
-            publish: { _ in },
-            onWriterCompletion: { _ in XCTFail("rejected startup must not finish a writer") }
-        )
+            onWriterCompletion: { _ in XCTFail("rejected startup must not finish a writer") })
 
         XCTAssertFalse(
             recorder.start(
@@ -1177,23 +1239,19 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testFinishWithoutPublishingDoesNotReadPublicationClockOrNotifyCompletion() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let directory = try makeTempDirectory(label: "capture")
         defer { try? FileManager.default.removeItem(at: directory) }
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
         let completion = expectation(description: "non-publishing finish does not notify")
         completion.isInverted = true
         let wallClockReadCount = Mutex(0)
-        let recorder = CutoutSessionCaptureRecorder(
-            clock: MonotonicClock(now: { MonotonicMilliseconds(100) }),
+        let recorder = makeCaptureRecorder(
+            database: database,
             wallClock: {
                 wallClockReadCount.withLock { $0 += 1 }
                 return Date(timeIntervalSince1970: 1_700_000_000)
-            },
-            database: database,
-            publish: { _ in },
-            onWriterCompletion: { _ in completion.fulfill() }
-        )
+            }
+        ) { _ in completion.fulfill() }
 
         XCTAssertTrue(
             recorder.start(
@@ -1216,23 +1274,16 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testDatabasePublicationFailureRetainsTheFinishedDatabaseCapture() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let directory = try makeTempDirectory(label: "capture")
         defer { try? FileManager.default.removeItem(at: directory) }
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
         let platformIdentifier = "capture-test-\(UUID().uuidString)"
         let completed = expectation(description: "failed provenance publication retains durable database capture")
         let completion = Mutex<CaptureWriterCompletion?>(nil)
-        let recorder = CutoutSessionCaptureRecorder(
-            clock: MonotonicClock(now: { MonotonicMilliseconds(100) }),
-            wallClock: { Date(timeIntervalSince1970: 1_700_000_000) },
-            database: database,
-            publish: { _ in },
-            onWriterCompletion: { value in
-                completion.withLock { $0 = value }
-                completed.fulfill()
-            }
-        )
+        let recorder = makeCaptureRecorder(database: database) { value in
+            completion.withLock { $0 = value }
+            completed.fulfill()
+        }
 
         XCTAssertTrue(
             recorder.start(
@@ -1280,9 +1331,8 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     #if canImport(CoreBluetooth)
-        func testCoreBluetoothRestorationSelectsOnlySavedDevice() {
-            let defaults = UserDefaults(suiteName: #function)!
-            defer { defaults.removePersistentDomain(forName: #function) }
+        func testCoreBluetoothRestorationSelectsOnlySavedDevice() throws {
+            let defaults = try makeIsolatedDefaults()
             let store = DevicePickerSelectionStore(defaults: defaults)
             store.save(platformIdentifier: "wheel-b")
             let core = CutoutSessionCore(clock: MonotonicClock(), selectedDeviceStore: store)
@@ -1312,13 +1362,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             bytesWritten: 100, physicalBytesWritten: 100,
             failed: false, lastError: "queue admission lost"
         )
-        let core = CutoutSessionCore(
-            clock: MonotonicClock(now: { MonotonicMilliseconds(100) }),
-            captureRecorder: capture
-        )
-        let generation = try XCTUnwrap(core.rideSessionStateHandle.beginCapture(origin: .manual))
-        capture.currentGeneration = CaptureGeneration(rawValue: generation.value)
-        XCTAssertTrue(core.rideSessionStateHandle.captureWriterStarted(generation: generation))
+        let core = try makeCaptureCore(capture: capture)
 
         XCTAssertFalse(core.acceptCaptureWriteOutcomeForTesting(.admissionLost(droppedMessages: 2)))
         XCTAssertEqual(core.rideSessionStateHandle.captureLifecycleSnapshot().attempt?.stage, .recording)
@@ -1345,13 +1389,7 @@ final class CutoutSessionCoreTests: XCTestCase {
 
     func testCaptureAdmissionLossRejectsPhysicalWriteUntilItsQueuedReceiptIsAdmitted() throws {
         let capture = CaptureRecorderSpy()
-        let core = CutoutSessionCore(
-            clock: MonotonicClock(now: { MonotonicMilliseconds(100) }),
-            captureRecorder: capture
-        )
-        let generation = try XCTUnwrap(core.rideSessionStateHandle.beginCapture(origin: .manual))
-        capture.currentGeneration = CaptureGeneration(rawValue: generation.value)
-        XCTAssertTrue(core.rideSessionStateHandle.captureWriterStarted(generation: generation))
+        let core = try makeCaptureCore(capture: capture)
         let channel = try XCTUnwrap(BluetoothUuid(coreBluetoothUuid: CBUUID(string: "FFE1")))
         var outcome = MobileCaptureWriteOutcomeDto.admissionLost(droppedMessages: 1)
         var captureReceipts: [CoreBluetoothWriteDisposition] = []
@@ -1400,13 +1438,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             bytesWritten: 100, physicalBytesWritten: 100,
             failed: true, lastError: "database write failed"
         )
-        let core = CutoutSessionCore(
-            clock: MonotonicClock(now: { MonotonicMilliseconds(100) }),
-            captureRecorder: capture
-        )
-        let generation = try XCTUnwrap(core.rideSessionStateHandle.beginCapture(origin: .manual))
-        capture.currentGeneration = CaptureGeneration(rawValue: generation.value)
-        XCTAssertTrue(core.rideSessionStateHandle.captureWriterStarted(generation: generation))
+        let core = try makeCaptureCore(capture: capture)
 
         let flushed = await core.flushCapture()
         XCTAssertFalse(flushed)
@@ -1423,13 +1455,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             bytesWritten: 100, physicalBytesWritten: 100,
             failed: false, lastError: "queue admission lost"
         )
-        let core = CutoutSessionCore(
-            clock: MonotonicClock(now: { MonotonicMilliseconds(100) }),
-            captureRecorder: capture
-        )
-        let generation = try XCTUnwrap(core.rideSessionStateHandle.beginCapture(origin: .manual))
-        capture.currentGeneration = CaptureGeneration(rawValue: generation.value)
-        XCTAssertTrue(core.rideSessionStateHandle.captureWriterStarted(generation: generation))
+        let core = try makeCaptureCore(capture: capture)
 
         core.handleCaptureLocationWriteResult(
             CaptureLocationWriteResult(
@@ -1451,13 +1477,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             bytesWritten: 100, physicalBytesWritten: 100,
             failed: true, lastError: nil
         )
-        let core = CutoutSessionCore(
-            clock: MonotonicClock(now: { MonotonicMilliseconds(100) }),
-            captureRecorder: capture
-        )
-        let generation = try XCTUnwrap(core.rideSessionStateHandle.beginCapture(origin: .manual))
-        capture.currentGeneration = CaptureGeneration(rawValue: generation.value)
-        XCTAssertTrue(core.rideSessionStateHandle.captureWriterStarted(generation: generation))
+        let core = try makeCaptureCore(capture: capture)
 
         XCTAssertFalse(core.acceptCaptureWriteOutcomeForTesting(.admissionLost(droppedMessages: 1)))
         XCTAssertEqual(core.rideSessionStateHandle.captureLifecycleSnapshot().attempt?.stage, .saveFailed)
@@ -1848,18 +1868,10 @@ final class CutoutSessionCoreTests: XCTestCase {
         core.onScanStateChange = { observedStates.append($0) }
 
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-aero"),
-                localName: "device-ffe0",
-                advertisedServiceUuids: [.bluetooth16(0xFFE0)]
-            )
+            makeAdvertisement("ios-local-aero", name: "device-ffe0", services: [.bluetooth16(0xFFE0)])
         )
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-unknown"),
-                localName: "device-fff0",
-                advertisedServiceUuids: [.bluetooth16(0xFFF0)]
-            )
+            makeAdvertisement("ios-local-unknown", name: "device-fff0", services: [.bluetooth16(0xFFF0)])
         )
 
         XCTAssertEqual(core.scanState.status, .scanning)
@@ -1875,11 +1887,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         let core = CutoutSessionCore()
 
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-vesc-unnamed"),
-                localName: nil,
-                advertisedServiceUuids: [.vescNordicUartService]
-            )
+            makeAdvertisement("ios-local-vesc-unnamed", name: nil, services: [.vescNordicUartService])
         )
 
         XCTAssertEqual(core.scanState.rows.map(\.title), ["VESC device"])
@@ -1890,11 +1898,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         let core = CutoutSessionCore()
 
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-keyboard"),
-                localName: "Keyboard",
-                advertisedServiceUuids: []
-            )
+            makeAdvertisement("ios-local-keyboard", name: "Keyboard", services: [])
         )
 
         XCTAssertTrue(core.scanState.rows.isEmpty)
@@ -2043,9 +2047,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         func testScriptedControlsUseProtocolEvidenceAndFenceReplacementRequests() throws {
             let live = expectation(description: "generic session reaches live twice")
             live.expectedFulfillmentCount = 2
-            var frame = Data(repeating: 0, count: 42)
-            frame.replaceSubrange(0..<4, with: [0xdc, 0x5a, 0x5c, 38])
-            frame.replaceSubrange(28..<30, with: [0xa7, 0xf8])
+            let frame = testAeroIdentityFrame
             let core = CutoutSessionCore(
                 testScript: CutoutSessionTestScript(
                     candidate: scriptedAeroCandidate, telemetry: TelemetrySnapshot(speed: speedValue(0)),
@@ -2174,28 +2176,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         let live = expectation(description: "scripted session reaches live")
         let rideStarted = expectation(description: "ride-map recording starts")
         rideStarted.assertForOverFulfill = false
-        let suiteName = "CutoutSessionCoreTests.rideMapAutoStart.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
-        let selectedDeviceStore = DevicePickerSelectionStore(database: database, defaults: defaults)
-        selectedDeviceStore.save(platformIdentifier: scriptedVescCandidate.platformIdentifier)
-        let core = CutoutSessionCore(
-            testScript: CutoutSessionTestScript(
-                candidate: scriptedVescCandidate,
-                telemetry: TelemetrySnapshot(speed: speedValue(8_000)),
-                protocolNotifications: [
-                    Data([
-                        2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101,
-                        114, 104, 97, 115, 104, 0, 38, 208, 3,
-                    ])
-                ],
-                startsLive: true,
-                connectionDelayMilliseconds: 0
-            ),
-            rideMapState: MobileRideMapState(),
-            selectedDeviceStore: selectedDeviceStore
-        )
+        let core = try makeLiveRideMapCore()
         core.onPhaseChange = { presentation in
             let phase = presentation.phase
             if phase == .live { live.fulfill() }
@@ -2218,28 +2199,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         rideStarted.assertForOverFulfill = false
         let captureStarted = expectation(description: "manual capture starts")
         let captureFinished = expectation(description: "manual capture finishes")
-        let suiteName = "CutoutSessionCoreTests.borrowedCapture.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
-        let selectedDeviceStore = DevicePickerSelectionStore(database: database, defaults: defaults)
-        selectedDeviceStore.save(platformIdentifier: scriptedVescCandidate.platformIdentifier)
-        let core = CutoutSessionCore(
-            testScript: CutoutSessionTestScript(
-                candidate: scriptedVescCandidate,
-                telemetry: TelemetrySnapshot(speed: speedValue(8_000)),
-                protocolNotifications: [
-                    Data([
-                        2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101,
-                        114, 104, 97, 115, 104, 0, 38, 208, 3,
-                    ])
-                ],
-                startsLive: true,
-                connectionDelayMilliseconds: 0
-            ),
-            rideMapState: MobileRideMapState(),
-            selectedDeviceStore: selectedDeviceStore
-        )
+        let core = try makeLiveRideMapCore()
         var captureURL: URL?
         var automaticCaptureStarts = 0
         core.onPhaseChange = { presentation in
@@ -2315,28 +2275,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         let recording = expectation(description: "durable recording accepts locations")
         recording.assertForOverFulfill = false
         let pointAccepted = expectation(description: "ride-map point is accepted")
-        let suiteName = "CutoutSessionCoreTests.rideMapLocation.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
-        let selectedDeviceStore = DevicePickerSelectionStore(database: database, defaults: defaults)
-        selectedDeviceStore.save(platformIdentifier: scriptedVescCandidate.platformIdentifier)
-        let core = CutoutSessionCore(
-            testScript: CutoutSessionTestScript(
-                candidate: scriptedVescCandidate,
-                telemetry: TelemetrySnapshot(speed: speedValue(8_000)),
-                protocolNotifications: [
-                    Data([
-                        2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101,
-                        114, 104, 97, 115, 104, 0, 38, 208, 3,
-                    ])
-                ],
-                startsLive: true,
-                connectionDelayMilliseconds: 0
-            ),
-            rideMapState: MobileRideMapState(),
-            selectedDeviceStore: selectedDeviceStore
-        )
+        let core = try makeLiveRideMapCore()
         core.onPhaseChange = { presentation in
             let phase = presentation.phase
             if phase == .live { live.fulfill() }
@@ -2431,8 +2370,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testUnresolvedRestoredConnectionRetriesInsteadOfEnteringCaptureOnly() throws {
-        let defaults = UserDefaults(suiteName: #function)!
-        defer { defaults.removePersistentDomain(forName: #function) }
+        let defaults = try makeIsolatedDefaults()
         let selectionStore = DevicePickerSelectionStore(defaults: defaults)
         selectionStore.save(platformIdentifier: "wheel-a")
         let core = CutoutSessionCore(
@@ -2482,9 +2420,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertTrue(core.pair(platformIdentifier: scriptedAeroCandidate.platformIdentifier))
         let state = core.rideSessionStateHandle
         let verified = try XCTUnwrap(core.connectionSnapshot.token)
-        var frame = Data(repeating: 0, count: 42)
-        frame.replaceSubrange(0..<4, with: [0xdc, 0x5a, 0x5c, 38])
-        frame.replaceSubrange(28..<30, with: [0xa7, 0xf8])
+        let frame = testAeroIdentityFrame
         _ = state.connectionLinkEstablished(token: verified)
         _ = state.observeConnectionNotification(token: verified, bytes: frame)
         XCTAssertEqual(
@@ -2516,15 +2452,10 @@ final class CutoutSessionCoreTests: XCTestCase {
     func testTransportTerminationPreservesVerifiedWheelIdentityAcrossRetries() {
         let scheduler = RecordingReconnectScheduler()
         let now = Mutex(MonotonicMilliseconds(1_000))
-        let core = CutoutSessionCore(
-            clock: MonotonicClock { now.withLock { $0 } },
-            testScript: CutoutSessionTestScript(
-                candidate: scriptedAeroCandidate,
-                telemetry: nil,
-                connectionDelayMilliseconds: 60_000
-            ),
-            reconnectScheduler: scheduler.schedule,
-            reconnectJitter: { 0 }
+        let core = makeReconnectCore(
+            candidate: scriptedAeroCandidate,
+            now: { now.withLock { $0 } },
+            scheduler: scheduler
         )
         core.start()
         XCTAssertTrue(core.pair(platformIdentifier: scriptedAeroCandidate.platformIdentifier))
@@ -2548,23 +2479,15 @@ final class CutoutSessionCoreTests: XCTestCase {
 
     @MainActor
     func testKnownRoutesRequireFreshProtocolDetectionAfterReconnect() throws {
-        var aeroFrame = Data(repeating: 0, count: 42)
-        aeroFrame.replaceSubrange(0..<4, with: [0xdc, 0x5a, 0x5c, 38])
-        aeroFrame.replaceSubrange(28..<30, with: [0xa7, 0xf8])
-        let vescReply = Data([
-            2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104, 0, 38, 208, 3,
-        ])
-        for (candidate, reply) in [(scriptedAeroCandidate, aeroFrame), (scriptedVescCandidate, vescReply)] {
+        let aeroFrame = testAeroIdentityFrame
+        for (candidate, reply) in [(scriptedAeroCandidate, aeroFrame), (scriptedVescCandidate, testVescReplyData)] {
             let scheduler = RecordingReconnectScheduler()
             let now = Mutex(MonotonicMilliseconds(1_000))
             let capture = CaptureRecorderSpy()
-            let core = CutoutSessionCore(
-                clock: MonotonicClock { now.withLock { $0 } },
-                testScript: CutoutSessionTestScript(
-                    candidate: candidate, telemetry: nil, connectionDelayMilliseconds: 60_000
-                ),
-                reconnectScheduler: scheduler.schedule,
-                reconnectJitter: { 0 },
+            let core = makeReconnectCore(
+                candidate: candidate,
+                now: { now.withLock { $0 } },
+                scheduler: scheduler,
                 captureRecorder: capture
             )
             defer { core.disconnectAndScan() }
@@ -2603,16 +2526,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         let now = Mutex(MonotonicMilliseconds(1_000))
         let retry = expectation(description: "transport termination schedules retry")
         var reconnectCount = 0
-        let core = CutoutSessionCore(
-            clock: MonotonicClock { now.withLock { $0 } },
-            testScript: CutoutSessionTestScript(
-                candidate: scriptedVescCandidate,
-                telemetry: nil,
-                connectionDelayMilliseconds: 60_000
-            ),
-            reconnectScheduler: scheduler.schedule,
-            reconnectJitter: { 0 }
-        )
+        let core = makeReconnectCore(now: { now.withLock { $0 } }, scheduler: scheduler)
         core.onReconnectScheduled = { scheduled in
             XCTAssertEqual(scheduled.platformIdentifier, self.scriptedVescCandidate.platformIdentifier)
             XCTAssertEqual(scheduled.attempt, 1)
@@ -2685,16 +2599,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         let scheduler = RecordingReconnectScheduler()
         var reconnectCount = 0
         var scanCount = 0
-        let core = CutoutSessionCore(
-            clock: MonotonicClock { MonotonicMilliseconds(1_000) },
-            testScript: CutoutSessionTestScript(
-                candidate: scriptedVescCandidate,
-                telemetry: nil,
-                connectionDelayMilliseconds: 60_000
-            ),
-            reconnectScheduler: scheduler.schedule,
-            reconnectJitter: { 0 }
-        )
+        let core = makeReconnectCore(scheduler: scheduler)
 
         core.start()
         XCTAssertTrue(core.pair(platformIdentifier: scriptedVescCandidate.platformIdentifier))
@@ -2727,16 +2632,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         let scheduler = RecordingReconnectScheduler()
         let now = Mutex(MonotonicMilliseconds(1_000))
         var reconnectCount = 0
-        let core = CutoutSessionCore(
-            clock: MonotonicClock { now.withLock { $0 } },
-            testScript: CutoutSessionTestScript(
-                candidate: scriptedVescCandidate,
-                telemetry: nil,
-                connectionDelayMilliseconds: 60_000
-            ),
-            reconnectScheduler: scheduler.schedule,
-            reconnectJitter: { 0 }
-        )
+        let core = makeReconnectCore(now: { now.withLock { $0 } }, scheduler: scheduler)
 
         core.start()
         XCTAssertTrue(core.pair(platformIdentifier: scriptedVescCandidate.platformIdentifier))
@@ -2963,18 +2859,10 @@ final class CutoutSessionCoreTests: XCTestCase {
         let core = CutoutSessionCore()
 
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-falcon"),
-                localName: "device-ffe0",
-                advertisedServiceUuids: []
-            )
+            makeAdvertisement("ios-local-falcon", name: "device-ffe0", services: [])
         )
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-falcon"),
-                localName: "device-ffe0",
-                advertisedServiceUuids: [.bluetooth16(0xFFE0)]
-            )
+            makeAdvertisement("ios-local-falcon", name: "device-ffe0", services: [.bluetooth16(0xFFE0)])
         )
 
         XCTAssertEqual(core.scanState.rows.map(\.id), ["ios-local-falcon"])
@@ -3047,10 +2935,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             _ = connectionState.connectionLinkEstablished(token: token)
             _ = connectionState.observeConnectionNotification(
                 token: token,
-                bytes: Data([
-                    2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101,
-                    114, 104, 97, 115, 104, 0, 38, 208, 3,
-                ])
+                bytes: testVescReplyData
             )
             _ = connectionState.resolveDeviceSession(
                 token: token,
@@ -3570,12 +3455,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testStopClearsLogicalRideStatisticsWithoutAnotherNotification() async throws {
-        let state = MobileRideMapState()
-        _ = try? state.discard()
-        let core = CutoutSessionCore(
-            clock: MonotonicClock(now: { MonotonicMilliseconds(4_000) }),
-            rideMapState: state
-        )
+        let (_, core) = makeLogicalRideCore()
         let started = try await core.startRideMapGpsOnly(atMs: 1_000, musicHistoryPolicy: .disabled)
         XCTAssertNotNil(core.displayStateWithLogicalRide(RideDisplayState()).logicalRide?.liveActivityStatistics)
         let stopped = try await core.stopRideMap(
@@ -3590,12 +3470,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testOlderLogicalRideReceiptCannotReplaceNewRideStatistics() async throws {
-        let state = MobileRideMapState()
-        _ = try? state.discard()
-        let core = CutoutSessionCore(
-            clock: MonotonicClock(now: { MonotonicMilliseconds(4_000) }),
-            rideMapState: state
-        )
+        let (_, core) = makeLogicalRideCore()
         let first = try await core.startRideMapGpsOnly(atMs: 1_000, musicHistoryPolicy: .disabled)
         let stopped = try await core.stopRideMap(expected: XCTUnwrap(first.commandToken), atMs: 2_000)
         _ = try await core.discardRideMap(expected: XCTUnwrap(stopped.commandToken))
@@ -3611,12 +3486,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testEqualRevisionLogicalRideReceiptCannotRegressElapsedDuration() async throws {
-        let state = MobileRideMapState()
-        _ = try? state.discard()
-        let core = CutoutSessionCore(
-            clock: MonotonicClock(now: { MonotonicMilliseconds(4_000) }),
-            rideMapState: state
-        )
+        let (state, core) = makeLogicalRideCore()
         let started = try await core.startRideMapGpsOnly(atMs: 1_000, musicHistoryPolicy: .disabled)
         let newer = try XCTUnwrap(state.currentSnapshot(atMs: 4_000))
         let older = try XCTUnwrap(state.currentSnapshot(atMs: 2_000))
@@ -4530,14 +4400,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     func testBmsSnapshotUsesRustOwnedProjectionWithoutReaggregation() {
         let core = CutoutSessionCore()
         let metadataPage = BmsSnapshot(
-            topology: BmsTopology(
-                layoutLabel: "8 observed BMS groups",
-                seriesGroupCount: nil,
-                parallelCount: nil,
-                packCount: 1,
-                bmsCount: 1,
-                confidence: .unverified
-            ),
+            topology: Self.bmsTopology8,
             pageSelector: 2,
             pageKind: "metadata",
             pageVerification: .sourceVerified,
@@ -4545,14 +4408,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             current: BatteryCurrent.zero
         )
         let cellPage = BmsSnapshot(
-            topology: BmsTopology(
-                layoutLabel: "8 observed BMS groups",
-                seriesGroupCount: nil,
-                parallelCount: nil,
-                packCount: 1,
-                bmsCount: 1,
-                confidence: .unverified
-            ),
+            topology: Self.bmsTopology8,
             pageSelector: 3,
             pageKind: "cell voltage",
             pageVerification: .sourceVerified,
@@ -4618,14 +4474,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     func testBmsSnapshotPublishesChangedRustProjection() {
         let core = CutoutSessionCore()
         let firstPage = BmsSnapshot(
-            topology: BmsTopology(
-                layoutLabel: "8 observed BMS groups",
-                seriesGroupCount: nil,
-                parallelCount: nil,
-                packCount: 1,
-                bmsCount: 1,
-                confidence: .unverified
-            ),
+            topology: Self.bmsTopology8,
             pageSelector: 0,
             pageKind: "cell voltage",
             pageVerification: .sourceVerified,
@@ -4635,14 +4484,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             ]
         )
         let cursorOnlyPage = BmsSnapshot(
-            topology: BmsTopology(
-                layoutLabel: "8 observed BMS groups",
-                seriesGroupCount: nil,
-                parallelCount: nil,
-                packCount: 1,
-                bmsCount: 1,
-                confidence: .unverified
-            ),
+            topology: Self.bmsTopology8,
             pageSelector: 1,
             pageKind: "cell voltage",
             pageVerification: .sourceVerified,
@@ -4714,14 +4556,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     func testBmsSnapshotReplacesChangedRustProjection() {
         let core = CutoutSessionCore()
         let observedPage = BmsSnapshot(
-            topology: BmsTopology(
-                layoutLabel: "8 observed BMS groups",
-                seriesGroupCount: nil,
-                parallelCount: nil,
-                packCount: 1,
-                bmsCount: 1,
-                confidence: .unverified
-            ),
+            topology: Self.bmsTopology8,
             voltage: Voltage(value: 95_800)
         )
         let unknownPage = BmsSnapshot(
@@ -4756,11 +4591,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         var observedCandidates: [DevicePickerDiscoveryCandidate?] = []
         core.onProtocolIdentityCandidateChange = { observedCandidates.append($0) }
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-aero"),
-                localName: "NF2557",
-                advertisedServiceUuids: [.bluetooth16(0xFFE0)]
-            )
+            makeAdvertisement("ios-local-aero", name: "NF2557", services: [.bluetooth16(0xFFE0)])
         )
 
         core.applyNotificationStep(
@@ -4810,8 +4641,7 @@ final class CutoutSessionCoreTests: XCTestCase {
 
     @MainActor
     func testCaptureIdentityRequiresFreshAttemptEvidenceAndRefreshesAnEqualCandidate() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let directory = try makeTempDirectory(label: "capture")
         defer { try? FileManager.default.removeItem(at: directory) }
         let identifier = "fresh-capture-falcon"
         let candidate = DevicePickerDiscoveryCandidate(
@@ -4819,17 +4649,11 @@ final class CutoutSessionCoreTests: XCTestCase {
             detail: "fixture", support: .supported(connectionRoute: .electricUnicycle, electricUnicycleModel: .falcon),
             symbolName: "circle.hexagongrid.circle"
         )
-        let core = CutoutSessionCore(
-            clock: MonotonicClock { MonotonicMilliseconds(1_000) },
-            testScript: CutoutSessionTestScript(candidate: candidate, telemetry: nil)
-        )
+        let core = makeScriptedCore(at: 1_000, candidate: candidate)
         core.captureDirectoryForTesting = directory
         defer { core.disconnectAndScan() }
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier(identifier), localName: "Falcon",
-                advertisedServiceUuids: [.bluetooth16(0xffe0)]
-            ))
+            makeAdvertisement(identifier, name: "Falcon", services: [.bluetooth16(0xffe0)]))
         let completed = (0..<3).map { expectation(description: "capture segment \($0) durably closed") }
         var files: [URL] = []
         core.onCaptureEvent = { event in
@@ -4962,10 +4786,7 @@ final class CutoutSessionCoreTests: XCTestCase {
 
     @MainActor
     func testLiveNotificationsPublishAndWithdrawValidatedRefloatEvidence() async throws {
-        let reply = Data([
-            2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104, 0,
-            38, 208, 3,
-        ])
+        let reply = testVescReplyData
         let core = CutoutSessionCore(
             clock: MonotonicClock { MonotonicMilliseconds(1_000) },
             testScript: CutoutSessionTestScript(
@@ -4992,12 +4813,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             var payload: [UInt8] = [36, 101, 0, 2, 0]
             payload += Array(name.utf8) + Array(repeating: 0, count: 20 - name.utf8.count)
             payload += [1, 3, 0] + Array(repeating: 0, count: 33)
-            var crc: UInt16 = 0
-            for byte in payload {
-                crc ^= UInt16(byte) << 8
-                for _ in 0..<8 { crc = crc & 0x8000 == 0 ? crc << 1 : (crc << 1) ^ 0x1021 }
-            }
-            return Data([2, UInt8(payload.count)] + payload + [UInt8(crc >> 8), UInt8(crc & 0xff), 3])
+            return vescFrame(payload)
         }
         let channel = CBUUID(string: "6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
         let service = CBUUID(string: "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
@@ -5011,26 +4827,16 @@ final class CutoutSessionCoreTests: XCTestCase {
 
     @MainActor
     func testVescCapturePublishesVerifiedProtocolBeforeTelemetryAndWhenWriterStartsLater() async throws {
-        let reply = Data([
-            2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104, 0,
-            38, 208, 3,
-        ])
+        let reply = testVescReplyData
         for identifyBeforeStart in [false, true] {
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let directory = try makeTempDirectory(label: "capture")
             defer { try? FileManager.default.removeItem(at: directory) }
-            let core = CutoutSessionCore(
-                clock: MonotonicClock { MonotonicMilliseconds(1_000) },
-                testScript: CutoutSessionTestScript(candidate: scriptedVescCandidate, telemetry: nil)
-            )
+            let core = makeScriptedCore(at: 1_000)
             core.captureDirectoryForTesting = directory
             defer { core.disconnectAndScan() }
             let identifier = scriptedVescCandidate.platformIdentifier
             core.observeAdvertisement(
-                CoreBluetoothAdvertisement(
-                    peripheralIdentifier: CoreBluetoothPeripheralIdentifier(identifier), localName: "VESC",
-                    advertisedServiceUuids: [.bluetooth16(0xffe0)]
-                ))
+                makeAdvertisement(identifier, name: "VESC", services: [.bluetooth16(0xffe0)]))
             let state = core.rideSessionStateHandle
             let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: identifier, nowMs: 0).token)
             _ = state.connectionLinkEstablished(token: token)
@@ -5081,18 +4887,14 @@ final class CutoutSessionCoreTests: XCTestCase {
 
     @MainActor
     func testAcceptedVescCaptureNotificationClearsConflictedIdentityAndPreservesItsWireEvidence() async throws {
-        let reply = Data([
-            2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104, 0,
-            38, 208, 3,
-        ])
+        let reply = testVescReplyData
         var conflict = Data(repeating: 0, count: 24)
         conflict.replaceSubrange(0..<2, with: [0x55, 0xaa])
         conflict.replaceSubrange(18..<24, with: [0, 0x18, 0x5a, 0x5a, 0x5a, 0x5a])
         let channel = CBUUID(string: "6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
         let service = CBUUID(string: "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
         for invalidatesIdentity in [false, true] {
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let directory = try makeTempDirectory(label: "capture")
             defer { try? FileManager.default.removeItem(at: directory) }
             let now = Mutex<UInt64>(1_000)
             let core = CutoutSessionCore(
@@ -5186,12 +4988,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testBegodeProbeWritesAreLabeledForDetectionCapture() {
-        let core = CutoutSessionCore()
-        let channel = BluetoothUuid.bluetooth16(0xffe1)
-
-        core.observeDetectionProbeWrite(channel: channel, bytes: Data("N".utf8))
-        core.observeDetectionProbeWrite(channel: channel, bytes: Data("V".utf8))
-        core.observeDetectionProbeWrite(channel: channel, bytes: Data("M".utf8))
+        let (core, _) = makeNvmProbedCore()
 
         XCTAssertTrue(core.records.contains("begode_probe_write=model"))
         XCTAssertTrue(core.records.contains("begode_probe_write=firmware"))
@@ -5233,7 +5030,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testIdentificationProbeTransportSubscribesBeforeOrderedWrites() {
-        let sink = RecordingOperationSink()
+        let sink = RecordingCoreBluetoothOperationSink()
         let transport = IdentificationProbeTransportCoordinator(
             detectionSession: DeviceDetectionSession()
         )
@@ -5317,11 +5114,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         var observedCandidates: [DevicePickerDiscoveryCandidate?] = []
         core.onProtocolIdentityCandidateChange = { observedCandidates.append($0) }
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-falcon"),
-                localName: "Typed Begode Falcon",
-                advertisedServiceUuids: [.bluetooth16(0xFFE0)]
-            )
+            makeAdvertisement("ios-local-falcon", name: "Typed Begode Falcon", services: [.bluetooth16(0xFFE0)])
         )
 
         _ = core.rideSessionStateHandle.beginConnectionAttempt(platformIdentifier: "ios-local-falcon", nowMs: 0)
@@ -5343,11 +5136,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertTrue(core.scanState.rows.first?.detail.contains("Typed Begode Falcon") == true)
 
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-falcon"),
-                localName: "Typed Begode Falcon",
-                advertisedServiceUuids: [.bluetooth16(0xFFE0)]
-            ))
+            makeAdvertisement("ios-local-falcon", name: "Typed Begode Falcon", services: [.bluetooth16(0xFFE0)]))
         XCTAssertEqual(core.scanState.rows.first?.title, "Begode Falcon")
         let projected = core.scanState
         XCTAssertEqual(core.scanState, projected, "Reading scan state is a pure projection")
@@ -5363,11 +5152,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         var observedCandidates: [DevicePickerDiscoveryCandidate?] = []
         core.onProtocolIdentityCandidateChange = { observedCandidates.append($0) }
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-falcon-code"),
-                localName: "GotWay_002441",
-                advertisedServiceUuids: [.bluetooth16(0xFFE0)]
-            )
+            makeAdvertisement("ios-local-falcon-code", name: "GotWay_002441", services: [.bluetooth16(0xFFE0)])
         )
 
         core.observeDetectionProbeWrite(channel: channel, bytes: Data("V".utf8))
@@ -5396,11 +5181,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         var observedCandidates: [DevicePickerDiscoveryCandidate?] = []
         core.onProtocolIdentityCandidateChange = { observedCandidates.append($0) }
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-falcon-imu"),
-                localName: "GotWay_002441",
-                advertisedServiceUuids: [.bluetooth16(0xFFE0)]
-            )
+            makeAdvertisement("ios-local-falcon-imu", name: "GotWay_002441", services: [.bluetooth16(0xFFE0)])
         )
 
         core.observeDetectionProbeWrite(channel: channel, bytes: Data("M".utf8))
@@ -5434,11 +5215,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         var observedCandidates: [DevicePickerDiscoveryCandidate?] = []
         core.onProtocolIdentityCandidateChange = { observedCandidates.append($0) }
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-gotway"),
-                localName: "Mystery Wheel",
-                advertisedServiceUuids: [.bluetooth16(0xFFE0)]
-            )
+            makeAdvertisement("ios-local-gotway", name: "Mystery Wheel", services: [.bluetooth16(0xFFE0)])
         )
 
         core.observeDetectionNotification(channel: channel, bytes: Data(Array(frame.prefix(20))))
@@ -5470,17 +5247,11 @@ final class CutoutSessionCoreTests: XCTestCase {
             0x02, 0xee, 0xfb, 0x64, 0xf4, 0x94, 0x14, 0x81,
             0x00, 0x09, 0x00, 0x18, 0x5a, 0x5a, 0x5a, 0x5a,
         ]
-        var veteranFrame = Array(repeating: UInt8(0), count: 42)
-        veteranFrame.replaceSubrange(0..<4, with: [0xdc, 0x5a, 0x5c, 38])
-        veteranFrame.replaceSubrange(28..<30, with: [0xa7, 0xf8])
+        let veteranFrame = testAeroIdentityFrame
         var observedCandidates: [DevicePickerDiscoveryCandidate?] = []
         core.onProtocolIdentityCandidateChange = { observedCandidates.append($0) }
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-conflict"),
-                localName: "Conflicting wheel",
-                advertisedServiceUuids: [.bluetooth16(0xFFE0)]
-            )
+            makeAdvertisement("ios-local-conflict", name: "Conflicting wheel", services: [.bluetooth16(0xFFE0)])
         )
 
         core.observeDetectionNotification(channel: channel, bytes: Data(veteranFrame))
@@ -5537,11 +5308,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         let service = BluetoothUuid.bluetooth16(0xFFE0)
         let channel = BluetoothUuid.bluetooth16(0xFFEC)
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier(identifier),
-                localName: "FarDriver Controller",
-                advertisedServiceUuids: [service]
-            )
+            makeAdvertisement(identifier, name: "FarDriver Controller", services: [service])
         )
         let state = core.rideSessionStateHandle
         let token = try XCTUnwrap(
@@ -5612,12 +5379,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testMalformedBegodeModelResponseIsLabeledAfterQueuedProbeWrites() {
-        let core = CutoutSessionCore()
-        let channel = BluetoothUuid.bluetooth16(0xffe1)
-
-        core.observeDetectionProbeWrite(channel: channel, bytes: Data("N".utf8))
-        core.observeDetectionProbeWrite(channel: channel, bytes: Data("V".utf8))
-        core.observeDetectionProbeWrite(channel: channel, bytes: Data("M".utf8))
+        let (core, channel) = makeNvmProbedCore()
         core.observeDetectionNotification(
             channel: channel, bytes: Data([0x4e, 0x41, 0x4d, 0x45, 0x3d, 0x46, 0x61, 0x6c, 0x63, 0x6f, 0x6e, 0x00]))
 
@@ -5626,12 +5388,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testOutstandingBegodeProbeResponsesAreLabeledMissing() {
-        let core = CutoutSessionCore()
-        let channel = BluetoothUuid.bluetooth16(0xffe1)
-
-        core.observeDetectionProbeWrite(channel: channel, bytes: Data("N".utf8))
-        core.observeDetectionProbeWrite(channel: channel, bytes: Data("V".utf8))
-        core.observeDetectionProbeWrite(channel: channel, bytes: Data("M".utf8))
+        let (core, _) = makeNvmProbedCore()
         core.markOutstandingBegodeProbeResponsesMissing()
 
         XCTAssertTrue(core.records.contains("begode_probe_missing=model"))
@@ -5691,18 +5448,10 @@ final class CutoutSessionCoreTests: XCTestCase {
     func testProtocolIdentityCandidatePrefersSelectedAdvertisement() {
         let core = CutoutSessionCore()
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-selected"),
-                localName: "NF2557",
-                advertisedServiceUuids: [.bluetooth16(0xFFE0)]
-            )
+            makeAdvertisement("ios-local-selected", name: "NF2557", services: [.bluetooth16(0xFFE0)])
         )
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-last"),
-                localName: "Later scan row",
-                advertisedServiceUuids: [.bluetooth16(0xFFE0)]
-            )
+            makeAdvertisement("ios-local-last", name: "Later scan row", services: [.bluetooth16(0xFFE0)])
         )
 
         _ = core.rideSessionStateHandle.selectDiscoveredPlatform(
@@ -5726,11 +5475,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         var observedCandidates: [DevicePickerDiscoveryCandidate?] = []
         core.onProtocolIdentityCandidateChange = { observedCandidates.append($0) }
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-aero"),
-                localName: "NF2557",
-                advertisedServiceUuids: [.bluetooth16(0xFFE0)]
-            )
+            makeAdvertisement("ios-local-aero", name: "NF2557", services: [.bluetooth16(0xFFE0)])
         )
         core.applyNotificationStep(
             CoreBluetoothSessionStep(
@@ -5753,11 +5498,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     func testDisconnectAndScanClearsRideStateAndReturnsPickerToScanning() {
         let core = CutoutSessionCore()
         core.observeAdvertisement(
-            CoreBluetoothAdvertisement(
-                peripheralIdentifier: CoreBluetoothPeripheralIdentifier("ios-local-aero"),
-                localName: "NOSFET Aero",
-                advertisedServiceUuids: [.bluetooth16(0xFFE0)]
-            )
+            makeAdvertisement("ios-local-aero", name: "NOSFET Aero", services: [.bluetooth16(0xFFE0)])
         )
         core.applyNotificationStep(
             CoreBluetoothSessionStep(
@@ -6418,7 +6159,7 @@ final class CutoutSessionCoreTests: XCTestCase {
 
     func testVescIdentificationRequestAsksASilentDevice() {
         let coordinator = IdentificationProbeTransportCoordinator(detectionSession: DeviceDetectionSession())
-        let sink = RecordingOperationSink()
+        let sink = RecordingCoreBluetoothOperationSink()
         coordinator.requestVescIdentification(
             at: MonotonicMilliseconds(1),
             writeLimit: TransportWriteLimitBytes(20),
@@ -6471,68 +6212,7 @@ private func isRefloatRequest(_ bytes: Data, command: UInt8) -> Bool {
         && bytes[bytes.index(bytes.startIndex, offsetBy: 4)] == command
 }
 
-private final class RecordingOperationSink: CoreBluetoothOperationSink {
-    enum Event: Equatable {
-        case subscribe
-        case write
-    }
-
-    private let writesChanged = NSCondition()
-    private var recordedWrites: [Data] = []
-    private var recordedEvents: [Event] = []
-
-    var writes: [Data] {
-        writesChanged.lock()
-        defer { writesChanged.unlock() }
-        return recordedWrites
-    }
-
-    var events: [Event] {
-        writesChanged.lock()
-        defer { writesChanged.unlock() }
-        return recordedEvents
-    }
-
-    func subscribe(channel: BluetoothUuid) {
-        writesChanged.lock()
-        defer { writesChanged.unlock() }
-        recordedEvents.append(.subscribe)
-    }
-
-    func writeWithoutResponse(
-        channel: BluetoothUuid, bytes: Data, priority _: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
-        onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
-    ) -> CoreBluetoothWriteDisposition {
-        guard isCurrent() else {
-            onReceipt(.cancelled)
-            return .cancelled
-        }
-        writesChanged.lock()
-        recordedWrites.append(bytes)
-        recordedEvents.append(.write)
-        writesChanged.broadcast()
-        writesChanged.unlock()
-        onReceipt(.submitted)
-        return .submitted
-    }
-
-    func disconnect() {}
-
-    func waitForWrites(_ expectedCount: Int, timeout: TimeInterval) -> Bool {
-        writesChanged.lock()
-        defer { writesChanged.unlock() }
-
-        let deadline = Date().addingTimeInterval(timeout)
-        while recordedWrites.count < expectedCount {
-            if !writesChanged.wait(until: deadline) {
-                return recordedWrites.count >= expectedCount
-            }
-        }
-        return true
-    }
-}
-
-private func waitForWrites(_ expectedCount: Int, in sink: RecordingOperationSink) {
+private func waitForWrites(_ expectedCount: Int, in sink: RecordingCoreBluetoothOperationSink) {
     XCTAssertTrue(
         sink.waitForWrites(expectedCount, timeout: 1.5),
         "operation sink did not reach \(expectedCount) writes"
@@ -6569,19 +6249,6 @@ private func batteryLevelValue(_ value: UInt8) -> BatteryLevel {
 
 private func dutyCycle(_ permille: Int16) -> DutyCycle {
     DutyCycle(permille: permille)
-}
-
-private final class TestMonotonicClock: Sendable {
-    private let storage: Mutex<MonotonicMilliseconds>
-
-    var now: MonotonicMilliseconds {
-        get { storage.withLock { $0 } }
-        set { storage.withLock { $0 = newValue } }
-    }
-
-    init(_ now: MonotonicMilliseconds) {
-        storage = Mutex(now)
-    }
 }
 
 extension [EucRideVisibleFieldCoverage] {

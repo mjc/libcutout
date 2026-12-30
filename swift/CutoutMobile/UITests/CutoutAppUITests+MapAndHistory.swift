@@ -3,39 +3,53 @@ import Vision
 import XCTest
 
 extension CutoutAppUITests {
-    func testPickerSurfaceHomeMapRouteKeepsMapAndLifecycleActionsReachable() throws {
-        let mapButton = app.tabBars.buttons["Map"]
-        XCTAssertTrue(mapButton.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(mapButton.isHittable)
-        mapButton.tap()
+    private func openRideMap(timeout: TimeInterval = 8) -> XCUIElement {
+        tapWhenExists(app.tabBars.buttons["Map"], timeout: max(timeout, 8), hittable: true, app.debugDescription)
+        return requireElement(app.any("ride-map.screen"), timeout: timeout, app.debugDescription)
+    }
 
-        let mapScreen = app.descendants(matching: .any)["ride-map.screen"]
-        XCTAssertTrue(mapScreen.waitForExistence(timeout: 8), app.debugDescription)
+    private func readSeededRideIDs(
+        from screen: XCUIElement,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws -> (receipt: String, ids: [String]) {
+        let readback = try XCTUnwrap(screen.value as? String, file: file, line: line)
+        let receipt = try XCTUnwrap(readback.components(separatedBy: ";").first, file: file, line: line)
+        XCTAssertTrue(receipt.hasPrefix("saved-rides:"), app.debugDescription, file: file, line: line)
+        let ids = receipt.dropFirst("saved-rides:".count).split(separator: ",").map(String.init)
+        XCTAssertEqual(ids.count, 2, "This scenario uses the persisted Rust history fixture", file: file, line: line)
+        XCTAssertTrue(ids.allSatisfy { UUID(uuidString: $0) != nil }, app.debugDescription, file: file, line: line)
+        return (receipt, ids)
+    }
+
+    private func openHistoryMode(in screen: XCUIElement) throws -> UInt64 {
+        let picker = requireElement(app.any("ride-map.mode-picker").segmentedControls.firstMatch, app.debugDescription)
+        picker.buttons["History"].tap()
+        return try waitForSettledHistory(in: screen, afterQueryGeneration: 0)
+    }
+
+    func testPickerSurfaceHomeMapRouteKeepsMapAndLifecycleActionsReachable() throws {
+        _ = openRideMap()
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "ride-map.screen").count, 1)
-        let summary = app.descendants(matching: .any)["ride-map.summary"]
-        XCTAssertTrue(summary.waitForExistence(timeout: 5), app.debugDescription)
+        let summary = requireElement(app.any("ride-map.summary"), app.debugDescription)
         XCTAssertTrue(summary.label.contains("Elapsed time"), app.debugDescription)
         XCTAssertTrue(summary.label.contains("Moving time"), app.debugDescription)
         XCTAssertFalse((summary.value as? String ?? "").isEmpty, app.debugDescription)
         XCTAssertFalse(summary.label.contains("Recording time"), app.debugDescription)
-        let modePicker = app.descendants(matching: .any)["ride-map.mode-picker"].segmentedControls.firstMatch
-        XCTAssertTrue(modePicker.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(app.any("ride-map.mode-picker").segmentedControls.firstMatch, app.debugDescription)
         let pauseButton = app.buttons["ride-map.pause"]
-        let restoredResumeButton = app.buttons["ride-map.resume"]
         if pauseButton.waitForExistence(timeout: 2) {
             XCTAssertTrue(pauseButton.isEnabled)
             XCTAssertTrue(pauseButton.isHittable)
         } else {
-            XCTAssertTrue(restoredResumeButton.waitForExistence(timeout: 5), app.debugDescription)
+            let restoredResumeButton = requireElement(app.buttons["ride-map.resume"], app.debugDescription)
             XCTAssertFalse(app.buttons["ride-map.start"].exists, app.debugDescription)
             restoredResumeButton.tap()
         }
         XCTAssertFalse(app.buttons["ride-map.start"].exists, app.debugDescription)
-        XCTAssertTrue(pauseButton.waitForExistence(timeout: 5), app.debugDescription)
-        let routeMap = app.descendants(matching: .any)["ride-map.map"]
-        XCTAssertTrue(routeMap.waitForExistence(timeout: 5), app.debugDescription)
-        let recenterButton = app.buttons["ride-map.recenter"]
-        XCTAssertTrue(recenterButton.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(pauseButton, app.debugDescription)
+        let routeMap = requireElement(app.any("ride-map.map"), app.debugDescription)
+        let recenterButton = requireElement(app.buttons["ride-map.recenter"], app.debugDescription)
         XCTAssertTrue(recenterButton.isEnabled, app.debugDescription)
         let cameraControlFrame = recenterButton.frame
         let cameraControlDiagnostic =
@@ -47,21 +61,19 @@ extension CutoutAppUITests {
             "The recenter hit target must stay inside the rendered map. \(cameraControlDiagnostic)"
         )
         XCTAssertTrue(recenterButton.isHittable, app.debugDescription)
-        let latestPointMarker = app.descendants(matching: .any)["ride-map.latest-point-marker"]
-        XCTAssertTrue(latestPointMarker.waitForExistence(timeout: 5), app.debugDescription)
+        let latestPointMarker = requireElement(app.any("ride-map.latest-point-marker"), app.debugDescription)
         XCTAssertEqual(latestPointMarker.label, "Latest recorded point")
         XCTAssertFalse(app.staticTexts["Current location"].exists, app.debugDescription)
         recenterButton.tap()
-        let routeScreenshot = XCTAttachment(screenshot: app.screenshot())
-        routeScreenshot.name = "ride-map-rust-backed-point-route-before-marker-center-assertion"
-        routeScreenshot.lifetime = .keepAlways
-        add(routeScreenshot)
+        attachScreenshot(of: app, named: "ride-map-rust-backed-point-route-before-marker-center-assertion")
         // The caption group includes overlay text; the native Map pin bounds are the coordinate anchor.
-        let latestPointPin = routeMap.otherElements
-            .containing(.any, identifier: "ride-map.latest-point-marker")
-            .matching(NSPredicate(format: "label == %@", "Map pin"))
-            .firstMatch
-        XCTAssertTrue(latestPointPin.waitForExistence(timeout: 5), app.debugDescription)
+        let latestPointPin = requireElement(
+            routeMap.otherElements
+                .containing(.any, identifier: "ride-map.latest-point-marker")
+                .matching(NSPredicate(format: "label == %@", "Map pin"))
+                .firstMatch,
+            app.debugDescription
+        )
         let markerFrame = latestPointPin.frame
         let mapFrame = routeMap.frame
         let markerCenterDiagnostic =
@@ -81,34 +93,23 @@ extension CutoutAppUITests {
         XCTAssertTrue(stopButton.isHittable, app.debugDescription)
         XCTAssertTrue(pauseButton.isHittable, app.debugDescription)
         pauseButton.tap()
-        let resumeButton = app.buttons["ride-map.resume"]
-        XCTAssertTrue(resumeButton.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(resumeButton.isHittable, app.debugDescription)
+        let resumeButton = requireHittable(app.buttons["ride-map.resume"], app.debugDescription)
         XCTAssertTrue(stopButton.isHittable, app.debugDescription)
         resumeButton.tap()
-        XCTAssertTrue(pauseButton.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.descendants(matching: .any)["ride-map.map"].exists, app.debugDescription)
+        requireElement(pauseButton, app.debugDescription)
+        XCTAssertTrue(app.any("ride-map.map").exists, app.debugDescription)
         XCTAssertTrue(recenterButton.isEnabled, app.debugDescription)
     }
 
     func testPickerSurfaceHomeMapRouteKeepsMapAndLifecycleActionsReachableAtAccessibilityDynamicType() throws {
-        let mapButton = app.tabBars.buttons["Map"]
-        XCTAssertTrue(mapButton.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(mapButton.isHittable)
-        mapButton.tap()
-
-        let mapScreen = app.descendants(matching: .any)["ride-map.screen"]
-        XCTAssertTrue(mapScreen.waitForExistence(timeout: 8), app.debugDescription)
-        let summary = app.descendants(matching: .any)["ride-map.summary"]
-        XCTAssertTrue(summary.waitForExistence(timeout: 5), app.debugDescription)
+        _ = openRideMap()
+        let summary = requireElement(app.any("ride-map.summary"), app.debugDescription)
         XCTAssertTrue(summary.label.contains("Elapsed time"), app.debugDescription)
         XCTAssertTrue(summary.label.contains("Moving time"), app.debugDescription)
         XCTAssertFalse((summary.value as? String ?? "").isEmpty, app.debugDescription)
         XCTAssertFalse(summary.label.contains("Recording time"), app.debugDescription)
-        let routeMap = app.descendants(matching: .any)["ride-map.map"]
-        XCTAssertTrue(routeMap.waitForExistence(timeout: 8), app.debugDescription)
-        let recenterButton = app.buttons["ride-map.recenter"]
-        XCTAssertTrue(recenterButton.waitForExistence(timeout: 5), app.debugDescription)
+        let routeMap = requireElement(app.any("ride-map.map"), timeout: 8, app.debugDescription)
+        let recenterButton = requireElement(app.buttons["ride-map.recenter"], app.debugDescription)
         XCTAssertTrue(recenterButton.isEnabled, app.debugDescription)
         let cameraControlFrame = recenterButton.frame
         let cameraControlDiagnostic =
@@ -120,28 +121,29 @@ extension CutoutAppUITests {
             "The recenter hit target must stay inside the rendered map. \(cameraControlDiagnostic)"
         )
 
-        let latestPointMarker = app.descendants(matching: .any)["ride-map.latest-point-marker"]
-        XCTAssertTrue(latestPointMarker.waitForExistence(timeout: 5), app.debugDescription)
+        let latestPointMarker = requireElement(app.any("ride-map.latest-point-marker"), app.debugDescription)
         XCTAssertEqual(latestPointMarker.label, "Latest recorded point")
         XCTAssertFalse(app.staticTexts["Current location"].exists, app.debugDescription)
 
         recenterButton.tap()
         let routeImage = XCUIScreen.main.screenshot()
-        let routeScreenshot = XCTAttachment(screenshot: routeImage)
-        routeScreenshot.name =
-            "ride-map-rust-backed-point-route-accessibility-dynamic-type-before-marker-center-assertion"
-        routeScreenshot.lifetime = .keepAlways
-        add(routeScreenshot)
+        attachScreenshot(
+            of: app,
+            named: "ride-map-rust-backed-point-route-accessibility-dynamic-type-before-marker-center-assertion",
+            screenshot: routeImage
+        )
         assertRouteMarkerCaption(
             "Latest recorded point", in: routeMap.frame, screenshot: routeImage,
             attachmentName: "ride-map-latest-point-caption-accessibility-dynamic-type-OCR"
         )
         // The caption group includes overlay text; the native Map pin bounds are the coordinate anchor.
-        let latestPointPin = routeMap.otherElements
-            .containing(.any, identifier: "ride-map.latest-point-marker")
-            .matching(NSPredicate(format: "label == %@", "Map pin"))
-            .firstMatch
-        XCTAssertTrue(latestPointPin.waitForExistence(timeout: 5), app.debugDescription)
+        let latestPointPin = requireElement(
+            routeMap.otherElements
+                .containing(.any, identifier: "ride-map.latest-point-marker")
+                .matching(NSPredicate(format: "label == %@", "Map pin"))
+                .firstMatch,
+            app.debugDescription
+        )
         let markerFrame = latestPointPin.frame
         let mapFrame = routeMap.frame
         let markerCenterDiagnostic =
@@ -157,23 +159,17 @@ extension CutoutAppUITests {
             "The latest recorded point marker stays centered on the single-point route at accessibility text size. \(markerCenterDiagnostic)"
         )
 
-        let liveViewport = app.scrollViews["ride-map.live-viewport"]
-        XCTAssertTrue(liveViewport.waitForExistence(timeout: 5), app.debugDescription)
+        let liveViewport = requireElement(app.scrollViews["ride-map.live-viewport"], app.debugDescription)
         let tabBar = app.tabBars.firstMatch
         XCTAssertTrue(tabBar.exists, app.debugDescription)
-        let availabilityNotice = app.descendants(matching: .any)["ride-map.location-availability"]
-        XCTAssertTrue(availabilityNotice.waitForExistence(timeout: 5), app.debugDescription)
+        let availabilityNotice = requireElement(app.any("ride-map.location-availability"), app.debugDescription)
         XCTAssertEqual(
             availabilityNotice.label,
             "Location access is denied. Enable it in Settings to record a route.",
             app.debugDescription
         )
-        scrollElementFrameIntoViewport(
-            availabilityNotice, in: liveViewport, maxScrolls: 8, occludedBy: tabBar)
-        let noticeScreenshot = XCTAttachment(screenshot: app.screenshot())
-        noticeScreenshot.name = "ride-map-denied-location-notice-accessibility-dynamic-type"
-        noticeScreenshot.lifetime = .keepAlways
-        add(noticeScreenshot)
+        scrollElementFrameIntoViewport(availabilityNotice, in: liveViewport, maxScrolls: 8, occludedBy: tabBar)
+        attachScreenshot(of: app, named: "ride-map-denied-location-notice-accessibility-dynamic-type")
         let noticeFrame = availabilityNotice.frame
         let viewportFrame = unobscuredFrame(in: liveViewport, above: tabBar)
         let noticeDiagnostic =
@@ -191,16 +187,11 @@ extension CutoutAppUITests {
             "The visible denial notice must retain a compact footprint at accessibility text size while its full guidance remains available to VoiceOver. \(noticeDiagnostic)"
         )
 
-        let locationSettingsButton = app.buttons["ride-map.location-settings"]
-        XCTAssertTrue(locationSettingsButton.waitForExistence(timeout: 5), app.debugDescription)
+        let locationSettingsButton = requireElement(app.buttons["ride-map.location-settings"], app.debugDescription)
         XCTAssertEqual(locationSettingsButton.label, "Open location settings", app.debugDescription)
-        scrollElementFrameIntoViewport(
-            locationSettingsButton, in: liveViewport, maxScrolls: 8, occludedBy: tabBar)
+        scrollElementFrameIntoViewport(locationSettingsButton, in: liveViewport, maxScrolls: 8, occludedBy: tabBar)
         XCTAssertTrue(locationSettingsButton.isEnabled, app.debugDescription)
-        let settingsScreenshot = XCTAttachment(screenshot: app.screenshot())
-        settingsScreenshot.name = "ride-map-location-settings-accessibility-dynamic-type"
-        settingsScreenshot.lifetime = .keepAlways
-        add(settingsScreenshot)
+        attachScreenshot(of: app, named: "ride-map-location-settings-accessibility-dynamic-type")
 
         let pauseButton = app.buttons["ride-map.pause"]
         let stopButton = app.buttons["ride-map.stop"]
@@ -210,54 +201,34 @@ extension CutoutAppUITests {
         scrollElementFrameIntoViewport(stopButton, in: liveViewport, maxScrolls: 10, occludedBy: tabBar)
         XCTAssertTrue(stopButton.isEnabled, app.debugDescription)
         XCTAssertTrue(stopButton.isHittable, app.debugDescription)
-        let controlsScreenshot = XCTAttachment(screenshot: app.screenshot())
-        controlsScreenshot.name = "ride-map-lifecycle-controls-accessibility-dynamic-type"
-        controlsScreenshot.lifetime = .keepAlways
-        add(controlsScreenshot)
+        attachScreenshot(of: app, named: "ride-map-lifecycle-controls-accessibility-dynamic-type")
     }
 
     func testHomeMapConfirmedIdleHidesRouteCanvasUntilRideStarts() throws {
-        let mapButton = app.tabBars.buttons["Map"]
-        XCTAssertTrue(mapButton.waitForExistence(timeout: 8), app.debugDescription)
-        mapButton.tap()
-
-        let mapScreen = app.descendants(matching: .any)["ride-map.screen"]
-        XCTAssertTrue(mapScreen.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["No active ride"].waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["ride-map.map"].exists, app.debugDescription)
+        _ = openRideMap()
+        requireElement(app.staticTexts["No active ride"], timeout: 8, app.debugDescription)
+        XCTAssertFalse(app.any("ride-map.map").exists, app.debugDescription)
         XCTAssertFalse(app.buttons["ride-map.recenter"].exists, app.debugDescription)
-        let idleScreenshot = XCTAttachment(screenshot: app.screenshot())
-        idleScreenshot.name = "ride-map-confirmed-idle"
-        idleScreenshot.lifetime = .keepAlways
-        add(idleScreenshot)
+        attachScreenshot(of: app, named: "ride-map-confirmed-idle")
 
-        let startButton = app.buttons["ride-map.start"]
-        XCTAssertTrue(startButton.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(startButton.isHittable, app.debugDescription)
-        startButton.tap()
+        tapWhenExists(app.buttons["ride-map.start"], hittable: true, app.debugDescription)
 
-        let pauseButton = app.buttons["ride-map.pause"]
-        XCTAssertTrue(pauseButton.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["ride-map.map"].exists, app.debugDescription)
+        let pauseButton = requireElement(app.buttons["ride-map.pause"], timeout: 10, app.debugDescription)
+        XCTAssertFalse(app.any("ride-map.map").exists, app.debugDescription)
         XCTAssertFalse(app.buttons["ride-map.recenter"].exists, app.debugDescription)
-        XCTAssertTrue(app.descendants(matching: .any)["ride-map.recording-pill"].exists, app.debugDescription)
-        XCTAssertTrue(app.descendants(matching: .any)["ride-map.summary"].exists, app.debugDescription)
+        XCTAssertTrue(app.any("ride-map.recording-pill").exists, app.debugDescription)
+        XCTAssertTrue(app.any("ride-map.summary").exists, app.debugDescription)
         let stopButton = app.buttons["ride-map.stop"]
         XCTAssertTrue(stopButton.exists, app.debugDescription)
         XCTAssertTrue(stopButton.isHittable, app.debugDescription)
         XCTAssertTrue(pauseButton.isHittable, app.debugDescription)
         pauseButton.tap()
-        let resumeButton = app.buttons["ride-map.resume"]
-        XCTAssertTrue(resumeButton.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(resumeButton.isHittable, app.debugDescription)
+        let resumeButton = requireHittable(app.buttons["ride-map.resume"], app.debugDescription)
         XCTAssertTrue(stopButton.isHittable, app.debugDescription)
         resumeButton.tap()
-        XCTAssertTrue(pauseButton.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["ride-map.map"].exists, app.debugDescription)
-        let startedScreenshot = XCTAttachment(screenshot: app.screenshot())
-        startedScreenshot.name = "ride-map-after-start"
-        startedScreenshot.lifetime = .keepAlways
-        add(startedScreenshot)
+        requireElement(pauseButton, app.debugDescription)
+        XCTAssertFalse(app.any("ride-map.map").exists, app.debugDescription)
+        attachScreenshot(of: app, named: "ride-map-after-start")
     }
 
     func testPickerSurfaceHomeMapRouteSavedHistoryPreservesSelectionAtAccessibilityDynamicTypeShowsEndpoints() throws {
@@ -300,35 +271,19 @@ extension CutoutAppUITests {
     }
 
     private func assertSavedHistoryDateFilterReadableAtAccessibilityDynamicType() throws {
-        let mapTab = app.tabBars.buttons["Map"]
-        XCTAssertTrue(mapTab.waitForExistence(timeout: 10), app.debugDescription)
-        mapTab.tap()
-
-        let screen = app.descendants(matching: .any)["ride-map.screen"]
-        XCTAssertTrue(screen.waitForExistence(timeout: 8), app.debugDescription)
-        let readback = try XCTUnwrap(screen.value as? String)
-        let receipt = try XCTUnwrap(readback.components(separatedBy: ";").first)
-        XCTAssertTrue(receipt.hasPrefix("saved-rides:"), app.debugDescription)
-        let seededIDs = receipt.dropFirst("saved-rides:".count).split(separator: ",").map(String.init)
-        XCTAssertEqual(seededIDs.count, 2, "This scenario uses the persisted Rust history fixture")
-        XCTAssertTrue(seededIDs.allSatisfy { UUID(uuidString: $0) != nil }, app.debugDescription)
-
-        let picker = app.descendants(matching: .any)["ride-map.mode-picker"].segmentedControls.firstMatch
-        XCTAssertTrue(picker.waitForExistence(timeout: 5), app.debugDescription)
-        picker.buttons["History"].tap()
-        let initialGeneration = try waitForSettledHistory(in: screen, afterQueryGeneration: 0)
+        let screen = openRideMap()
+        _ = try readSeededRideIDs(from: screen)
+        let initialGeneration = try openHistoryMode(in: screen)
 
         let date = app.buttons["ride-map.history-date-filter"]
         let clear = app.buttons["ride-map.history-clear-filters"]
-        let filters = app.descendants(matching: .any)["ride-map.history-filters"]
-        let viewport = screen.scrollViews.firstMatch
+        let filters = app.any("ride-map.history-filters")
+        let viewport = requireElement(screen.scrollViews.firstMatch, app.debugDescription)
         let tabBar = app.tabBars.firstMatch
-        XCTAssertTrue(viewport.waitForExistence(timeout: 5), app.debugDescription)
         scrollElementFrameIntoViewport(
             date, in: viewport, maxScrolls: 8, occludedBy: tabBar, requiresFullVisibility: true
         )
-        assertMinimumControlDimension(date.frame.width)
-        assertMinimumControlDimension(date.frame.height)
+        assertMinimumTouchTarget(date)
         XCTAssertTrue(date.isHittable, app.debugDescription)
 
         assertVisibleHistoryDateText(
@@ -337,8 +292,7 @@ extension CutoutAppUITests {
         )
 
         date.tap()
-        let shortRides = app.descendants(matching: .any)["ride-map.history-show-short-rides"]
-        XCTAssertTrue(shortRides.waitForExistence(timeout: 5), app.debugDescription)
+        let shortRides = requireElement(app.any("ride-map.history-show-short-rides"), app.debugDescription)
         scrollHistoryDateMenuOptionIntoView(shortRides)
         assertMinimumControlDimension(shortRides.frame.height)
         XCTAssertTrue(shortRides.isHittable, app.debugDescription)
@@ -349,17 +303,13 @@ extension CutoutAppUITests {
         XCTAssertTrue(clear.isEnabled, app.debugDescription)
         let originalFiltersFrame = filters.frame
         let originalViewportFrame = viewport.frame
-        let historyMap = app.descendants(matching: .any)["ride-map.map"]
-        XCTAssertTrue(historyMap.waitForExistence(timeout: 5), app.debugDescription)
+        let historyMap = requireElement(app.any("ride-map.map"), app.debugDescription)
         let originalMapFrame = historyMap.frame
         XCTAssertGreaterThan(originalMapFrame.height, 0, app.debugDescription)
 
         date.tap()
-        let allTime = app.buttons["All time"]
-        XCTAssertTrue(allTime.waitForExistence(timeout: 5), app.debugDescription)
-        assertMinimumControlDimension(allTime.frame.width)
-        assertMinimumControlDimension(allTime.frame.height)
-        XCTAssertTrue(allTime.isHittable, app.debugDescription)
+        let allTime = requireHittable(app.buttons["All time"], app.debugDescription)
+        assertMinimumTouchTarget(allTime)
         allTime.tap()
         let allTimeGeneration = try waitForSettledHistory(in: screen, afterQueryGeneration: shortRideGeneration)
         assertVisibleHistoryDateText(
@@ -368,19 +318,15 @@ extension CutoutAppUITests {
         )
         XCTAssertEqual(date.label, "All time", app.debugDescription)
         XCTAssertTrue(clear.isEnabled, app.debugDescription)
-        assertMinimumControlDimension(clear.frame.width)
-        assertMinimumControlDimension(clear.frame.height)
+        assertMinimumTouchTarget(clear)
         XCTAssertTrue(clear.isHittable, app.debugDescription)
         assertHistoryFrame(filters.frame, equals: originalFiltersFrame)
         assertHistoryFrame(viewport.frame, equals: originalViewportFrame)
         assertHistoryFrame(historyMap.frame, equals: originalMapFrame)
 
         date.tap()
-        let last30Days = app.buttons["Last 30 days"]
-        XCTAssertTrue(last30Days.waitForExistence(timeout: 5), app.debugDescription)
-        assertMinimumControlDimension(last30Days.frame.width)
-        assertMinimumControlDimension(last30Days.frame.height)
-        XCTAssertTrue(last30Days.isHittable, app.debugDescription)
+        let last30Days = requireHittable(app.buttons["Last 30 days"], app.debugDescription)
+        assertMinimumTouchTarget(last30Days)
         last30Days.tap()
         _ = try waitForSettledHistory(in: screen, afterQueryGeneration: allTimeGeneration)
         assertVisibleHistoryDateText(
@@ -405,16 +351,12 @@ extension CutoutAppUITests {
         )
         XCTAssertTrue(clear.exists, app.debugDescription)
         XCTAssertFalse(clear.isEnabled, app.debugDescription)
-        assertMinimumControlDimension(clear.frame.width)
-        assertMinimumControlDimension(clear.frame.height)
+        assertMinimumTouchTarget(clear)
         XCTAssertTrue(filters.frame.contains(clear.frame), app.debugDescription)
         XCTAssertEqual(date.label, "Last 30 days", app.debugDescription)
-        XCTAssertTrue(
-            app.descendants(matching: .any)["ride-map.history-empty"].waitForExistence(timeout: 5), app.debugDescription
-        )
+        requireElement(app.any("ride-map.history-empty"), app.debugDescription)
         XCTAssertFalse(historyMap.exists, "Clearing also hides the Rust fixture's short routes")
-        assertMinimumControlDimension(date.frame.width)
-        assertMinimumControlDimension(date.frame.height)
+        assertMinimumTouchTarget(date)
         XCTAssertTrue(date.isHittable, app.debugDescription)
         assertHistoryFrame(filters.frame, equals: originalFiltersFrame)
         assertHistoryFrame(viewport.frame, equals: originalViewportFrame)
@@ -423,18 +365,15 @@ extension CutoutAppUITests {
         scrollElementFrameIntoViewport(
             vehicle, in: viewport, maxScrolls: 8, occludedBy: tabBar, requiresFullVisibility: true
         )
-        assertMinimumControlDimension(vehicle.frame.width)
-        assertMinimumControlDimension(vehicle.frame.height)
+        assertMinimumTouchTarget(vehicle)
         XCTAssertTrue(vehicle.isHittable, app.debugDescription)
-        let controlsAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        controlsAttachment.name = "saved-history-vehicle-control-accessibility"
-        controlsAttachment.lifetime = .keepAlways
-        add(controlsAttachment)
+        attachScreenshot(
+            of: app, named: "saved-history-vehicle-control-accessibility", screenshot: XCUIScreen.main.screenshot()
+        )
     }
 
     private func scrollHistoryDateMenuOptionIntoView(_ option: XCUIElement) {
-        let menu = app.collectionViews.firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 5), app.debugDescription)
+        let menu = requireElement(app.collectionViews.firstMatch, app.debugDescription)
         // The collection's AX frame can extend below the clipped system popup.
         // Use its smallest enclosing container and drag in the scroll-indicator gutter.
         let containers = app.otherElements.containing(.collectionView, identifier: nil)
@@ -450,24 +389,18 @@ extension CutoutAppUITests {
         }
         let popup = container.element
         let optionFrame = option.exists ? String(describing: option.frame) : "absent"
-        let diagnostic = XCTAttachment(
-            string: "Native menu=\(menu.frame); popup=\(container.frame); option=\(optionFrame)"
+        attachText(
+            "Native menu=\(menu.frame); popup=\(container.frame); option=\(optionFrame)",
+            named: "saved-history-native-date-menu-frames"
         )
-        diagnostic.name = "saved-history-native-date-menu-frames"
-        diagnostic.lifetime = .keepAlways
-        add(diagnostic)
-        let before = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        before.name = "saved-history-date-menu-before-scroll"
-        before.lifetime = .keepAlways
-        add(before)
-        scrollElementFrameIntoViewport(
-            option, in: popup, maxScrolls: 8, horizontalFraction: 0.96
+        attachScreenshot(
+            of: app, named: "saved-history-date-menu-before-scroll", screenshot: XCUIScreen.main.screenshot()
         )
+        scrollElementFrameIntoViewport(option, in: popup, maxScrolls: 8, horizontalFraction: 0.96)
         XCTAssertTrue(menu.exists, "Scrolling must preserve the native date menu")
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = "saved-history-date-menu-option-reachable"
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        attachScreenshot(
+            of: app, named: "saved-history-date-menu-option-reachable", screenshot: XCUIScreen.main.screenshot()
+        )
     }
 
     private func assertVisibleHistoryDateText(
@@ -476,10 +409,7 @@ extension CutoutAppUITests {
         attachmentName: String
     ) {
         let screenshot = XCUIScreen.main.screenshot()
-        let screenshotAttachment = XCTAttachment(screenshot: screenshot)
-        screenshotAttachment.name = attachmentName
-        screenshotAttachment.lifetime = .keepAlways
-        add(screenshotAttachment)
+        attachScreenshot(of: app, named: attachmentName, screenshot: screenshot)
 
         let screenshotImage = screenshot.image
         guard let image = screenshotImage.cgImage,
@@ -490,23 +420,12 @@ extension CutoutAppUITests {
         }
         let canvas = app.frame
         let visibleFrame = element.frame.intersection(canvas)
-        guard canvas.width > 0, canvas.height > 0, !visibleFrame.isNull, !visibleFrame.isEmpty else {
+        guard let region = normalizedVisionRegion(for: element.frame, in: canvas) else {
             XCTFail("Selected History date has no visible frame: element=\(element.frame), canvas=\(canvas)")
             return
         }
-        let region = CGRect(
-            x: (visibleFrame.minX - canvas.minX) / canvas.width,
-            y: 1 - (visibleFrame.maxY - canvas.minY) / canvas.height,
-            width: visibleFrame.width / canvas.width,
-            height: visibleFrame.height / canvas.height
-        ).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
         let expectedWords = Set(expectedText.lowercased().split(whereSeparator: \.isWhitespace).map(String.init))
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["en-US"]
-        request.usesLanguageCorrection = false
-        request.minimumTextHeight = 0
-        request.regionOfInterest = region
+        let request = makeTextRecognitionRequest(regionOfInterest: region)
 
         do {
             try VNImageRequestHandler(cgImage: image, orientation: orientation, options: [:]).perform([request])
@@ -518,10 +437,7 @@ extension CutoutAppUITests {
                 "expected=\(expectedText); recognized=\(lines); frame=\(visibleFrame); canvas=\(canvas); "
                 + "region=\(region); orientation=\(screenshotImage.imageOrientation); "
                 + "imageSize=\(screenshotImage.size); scale=\(screenshotImage.scale); pixels=\(image.width)x\(image.height)"
-            let diagnosticAttachment = XCTAttachment(string: diagnostic)
-            diagnosticAttachment.name = attachmentName + "-recognition"
-            diagnosticAttachment.lifetime = .keepAlways
-            add(diagnosticAttachment)
+            attachText(diagnostic, named: attachmentName + "-recognition")
             for word in expectedWords {
                 XCTAssertTrue(recognizedWords.contains(word), "Selected date must be fully visible: \(diagnostic)")
             }
@@ -531,98 +447,75 @@ extension CutoutAppUITests {
     }
 
     private func assertSavedHistoryEndpointCaptionsAtAccessibilityDynamicType() throws {
-        let mapTab = app.tabBars.buttons["Map"]
-        XCTAssertTrue(mapTab.waitForExistence(timeout: 10), app.debugDescription)
-        mapTab.tap()
-
-        let screen = app.descendants(matching: .any)["ride-map.screen"]
-        XCTAssertTrue(screen.waitForExistence(timeout: 8), app.debugDescription)
-        let readback = try XCTUnwrap(screen.value as? String)
-        let receipt = try XCTUnwrap(readback.components(separatedBy: ";").first)
-        XCTAssertTrue(receipt.hasPrefix("saved-rides:"), app.debugDescription)
-        let seededIDs = receipt.dropFirst("saved-rides:".count).split(separator: ",").map(String.init)
-        XCTAssertEqual(seededIDs.count, 2, "The UI test reads the two Rust fixture receipts")
+        let screen = openRideMap()
+        let (_, seededIDs) = try readSeededRideIDs(from: screen)
         let newestSeededID = try XCTUnwrap(seededIDs.last)
-        XCTAssertNotNil(UUID(uuidString: newestSeededID))
+        let initialGeneration = try openHistoryMode(in: screen)
 
-        let modePicker = app.descendants(matching: .any)["ride-map.mode-picker"].segmentedControls.firstMatch
-        XCTAssertTrue(modePicker.waitForExistence(timeout: 5), app.debugDescription)
-        modePicker.buttons["History"].tap()
-        let initialGeneration = try waitForSettledHistory(in: screen, afterQueryGeneration: 0)
-
-        let dateFilter = app.buttons["ride-map.history-date-filter"]
-        XCTAssertTrue(dateFilter.waitForExistence(timeout: 5), app.debugDescription)
-        dateFilter.tap()
-        let shortRidesToggle = app.descendants(matching: .any)["ride-map.history-show-short-rides"]
-        XCTAssertTrue(shortRidesToggle.waitForExistence(timeout: 5), app.debugDescription)
-        shortRidesToggle.tap()
-        let shortRideGeneration = try waitForSettledHistory(
-            in: screen, afterQueryGeneration: initialGeneration
-        )
+        tapWhenExists(app.buttons["ride-map.history-date-filter"], app.debugDescription)
+        tapWhenExists(app.any("ride-map.history-show-short-rides"), app.debugDescription)
+        let shortRideGeneration = try waitForSettledHistory(in: screen, afterQueryGeneration: initialGeneration)
         let listedIDs = Set(
             Self.historyFixtureFields(from: try XCTUnwrap(screen.value as? String))["listed"]?
                 .split(separator: ",").map(String.init) ?? []
         )
         XCTAssertTrue(listedIDs.contains(newestSeededID), "The newest fixture ride should be on the first page")
 
-        let historyScroll = screen.scrollViews.firstMatch
-        XCTAssertTrue(historyScroll.waitForExistence(timeout: 5), app.debugDescription)
+        let historyScroll = requireElement(screen.scrollViews.firstMatch, app.debugDescription)
         let newestRide = app.buttons["ride-map.history-\(newestSeededID)"]
-        let tabBar = app.tabBars.firstMatch
         scrollElementFrameIntoViewport(
-            newestRide, in: historyScroll, maxScrolls: 20, occludedBy: tabBar,
+            newestRide, in: historyScroll, maxScrolls: 20, occludedBy: app.tabBars.firstMatch,
             requiresFullVisibility: false
         )
         XCTAssertTrue(newestRide.isHittable, app.debugDescription)
         XCTAssertTrue(newestRide.label.contains("Elapsed time:"), app.debugDescription)
         XCTAssertTrue(newestRide.label.contains("Moving time:"), app.debugDescription)
-        let historyScreenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        historyScreenshot.name = "saved-history-newest-rust-ride-row-accessibility-dynamic-type"
-        historyScreenshot.lifetime = .keepAlways
-        add(historyScreenshot)
+        attachScreenshot(
+            of: app, named: "saved-history-newest-rust-ride-row-accessibility-dynamic-type",
+            screenshot: XCUIScreen.main.screenshot()
+        )
         newestRide.tap()
 
-        let detailScreen = app.descendants(matching: .any)["ride-map.detail-screen"]
-        XCTAssertTrue(detailScreen.waitForExistence(timeout: 8), app.debugDescription)
+        let detailScreen = requireElement(app.any("ride-map.detail-screen"), timeout: 8, app.debugDescription)
         _ = try waitForSettledHistory(
-            in: detailScreen,
-            afterQueryGeneration: shortRideGeneration - 1,
-            selecting: newestSeededID
+            in: detailScreen, afterQueryGeneration: shortRideGeneration - 1, selecting: newestSeededID
         )
-        XCTAssertTrue(
-            detailScreen.descendants(matching: .any)["Elapsed time"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(detailScreen.descendants(matching: .any)["Moving time"].exists, app.debugDescription)
-        let detailMap = detailScreen.descendants(matching: .any)["ride-map.map"]
-        XCTAssertTrue(detailMap.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["ride-map.detail-initial-loading"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["ride-map.detail-no-points"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["ride-map.detail-map-error"].exists)
+        requireElement(detailScreen.any("Elapsed time"), app.debugDescription)
+        XCTAssertTrue(detailScreen.any("Moving time").exists, app.debugDescription)
+        let detailMap = requireElement(detailScreen.any("ride-map.map"), timeout: 8, app.debugDescription)
+        XCTAssertFalse(app.any("ride-map.detail-initial-loading").exists)
+        XCTAssertFalse(app.any("ride-map.detail-no-points").exists)
+        XCTAssertFalse(app.any("ride-map.detail-map-error").exists)
 
         let detailScreenshot = XCUIScreen.main.screenshot()
-        let detailAttachment = XCTAttachment(screenshot: detailScreenshot)
-        detailAttachment.name = "saved-history-rust-backed-endpoint-captions-accessibility-dynamic-type"
-        detailAttachment.lifetime = .keepAlways
-        add(detailAttachment)
+        attachScreenshot(
+            of: app, named: "saved-history-rust-backed-endpoint-captions-accessibility-dynamic-type",
+            screenshot: detailScreenshot
+        )
 
         let startRole = detailMap.otherElements.matching(NSPredicate(format: "label == %@", "Start"))
         let endRole = detailMap.otherElements.matching(NSPredicate(format: "label == %@", "Ride end"))
-        XCTAssertTrue(startRole.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(endRole.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(startRole.firstMatch, app.debugDescription)
+        requireElement(endRole.firstMatch, app.debugDescription)
         XCTAssertEqual(startRole.count, 1, app.debugDescription)
         XCTAssertEqual(endRole.count, 1, app.debugDescription)
         XCTAssertEqual(startRole.firstMatch.label, "Start", app.debugDescription)
         XCTAssertEqual(endRole.firstMatch.label, "Ride end", app.debugDescription)
 
-        let startMapPin = detailMap.otherElements
-            .containing(NSPredicate(format: "label == %@", "Start"))
-            .matching(NSPredicate(format: "label == %@", "Map pin"))
-            .firstMatch
-        let endMapPin = detailMap.otherElements
-            .containing(NSPredicate(format: "label == %@", "Ride end"))
-            .matching(NSPredicate(format: "label == %@", "Map pin"))
-            .firstMatch
-        XCTAssertTrue(startMapPin.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(endMapPin.waitForExistence(timeout: 5), app.debugDescription)
+        let startMapPin = requireElement(
+            detailMap.otherElements
+                .containing(NSPredicate(format: "label == %@", "Start"))
+                .matching(NSPredicate(format: "label == %@", "Map pin"))
+                .firstMatch,
+            app.debugDescription
+        )
+        let endMapPin = requireElement(
+            detailMap.otherElements
+                .containing(NSPredicate(format: "label == %@", "Ride end"))
+                .matching(NSPredicate(format: "label == %@", "Map pin"))
+                .firstMatch,
+            app.debugDescription
+        )
         let mapFrame = detailMap.frame
         let pinFrames = [startMapPin.frame, endMapPin.frame]
         for pinFrame in pinFrames {
@@ -655,24 +548,10 @@ extension CutoutAppUITests {
     }
 
     private func assertSavedHistorySelectionSurvivesRefreshFailureAndRetryAtAccessibilityDynamicType() throws {
-        let mapTab = app.tabBars.buttons["Map"]
-        XCTAssertTrue(mapTab.waitForExistence(timeout: 10), app.debugDescription)
-        mapTab.tap()
-
-        let screen = app.descendants(matching: .any)["ride-map.screen"]
-        XCTAssertTrue(screen.waitForExistence(timeout: 8), app.debugDescription)
-        let initialReadback = try XCTUnwrap(screen.value as? String)
-        let receipt = try XCTUnwrap(initialReadback.components(separatedBy: ";").first)
-        XCTAssertTrue(receipt.hasPrefix("saved-rides:"), app.debugDescription)
-        let seededIDs = receipt.dropFirst("saved-rides:".count).split(separator: ",").map(String.init)
-        XCTAssertEqual(seededIDs.count, 2, "The UI test reads the two Rust fixture receipts")
+        let screen = openRideMap()
+        let (_, seededIDs) = try readSeededRideIDs(from: screen)
         let newestSeededID = try XCTUnwrap(seededIDs.last)
-        XCTAssertNotNil(UUID(uuidString: newestSeededID))
-
-        let modePicker = app.descendants(matching: .any)["ride-map.mode-picker"].segmentedControls.firstMatch
-        XCTAssertTrue(modePicker.waitForExistence(timeout: 5), app.debugDescription)
-        modePicker.buttons["History"].tap()
-        let initialGeneration = try waitForSettledHistory(in: screen, afterQueryGeneration: 0)
+        let initialGeneration = try openHistoryMode(in: screen)
 
         // The selected short ride is initially hidden. Show short rides while retaining Last 30 days,
         // then open its real Rust-projected detail before changing the date to All time.
@@ -907,23 +786,19 @@ extension CutoutAppUITests {
         error: XCUIElement,
         retry: XCUIElement
     ) {
-        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        screenshot.name = name
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
-        let diagnostic = XCTAttachment(
-            string: """
-                History readback: \(screen.value as? String ?? "<nil>")
-                Viewport frame: \(viewport.frame)
-                Filters frame: \(filters.frame)
-                Map frame: \(map.frame)
-                Error frame: \(error.exists ? String(describing: error.frame) : "absent"), exists: \(error.exists)
-                Retry frame: \(retry.exists ? String(describing: retry.frame) : "absent"), exists: \(retry.exists), label: \(retry.exists ? retry.label : "absent")
-                \(app.debugDescription)
-                """)
-        diagnostic.name = "\(name)-accessibility-diagnostics"
-        diagnostic.lifetime = .keepAlways
-        add(diagnostic)
+        attachScreenshot(of: app, named: name, screenshot: XCUIScreen.main.screenshot())
+        attachText(
+            """
+            History readback: \(screen.value as? String ?? "<nil>")
+            Viewport frame: \(viewport.frame)
+            Filters frame: \(filters.frame)
+            Map frame: \(map.frame)
+            Error frame: \(error.exists ? String(describing: error.frame) : "absent"), exists: \(error.exists)
+            Retry frame: \(retry.exists ? String(describing: retry.frame) : "absent"), exists: \(retry.exists), label: \(retry.exists ? retry.label : "absent")
+            \(app.debugDescription)
+            """,
+            named: "\(name)-accessibility-diagnostics"
+        )
     }
 
     private func scrollHistoryElement(
@@ -997,49 +872,38 @@ extension CutoutAppUITests {
         var captureID: String?
         if createsCapture {
             enterCapture()
-            let finish = app.buttons["capture.stop"]
-            XCTAssertTrue(finish.waitForExistence(timeout: 5), app.debugDescription)
-            finish.tap()
-            XCTAssertTrue(
-                app.descendants(matching: .any)["captures.detail"].waitForExistence(timeout: 10), app.debugDescription)
+            tapWhenExists(app.buttons["capture.stop"], app.debugDescription)
+            requireElement(app.any("captures.detail"), timeout: 10, app.debugDescription)
             app.navigationBars.buttons.firstMatch.tap()
-            let capture = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "captures.database."))
-                .firstMatch
-            XCTAssertTrue(capture.waitForExistence(timeout: 10), app.debugDescription)
+            let capture = requireElement(
+                app.buttonsWithPrefix("captures.database.").firstMatch, timeout: 10, app.debugDescription
+            )
             captureID = capture.identifier
             capture.tap()
             assertStoredCaptureDetail()
             app.navigationBars.buttons.firstMatch.tap()
         }
-        app.tabBars.buttons["Map"].tap()
-        let map = app.descendants(matching: .any)["ride-map.screen"]
-        XCTAssertTrue(map.waitForExistence(timeout: 10), app.debugDescription)
-        let rideReceipt = try XCTUnwrap((map.value as? String)?.components(separatedBy: ";").first)
-        XCTAssertTrue(rideReceipt.hasPrefix("saved-rides:"), app.debugDescription)
-        let seededRideIDs = rideReceipt.dropFirst("saved-rides:".count).split(separator: ",")
-        XCTAssertEqual(seededRideIDs.count, 2, "The preservation check requires saved ride identifiers")
+        let map = openRideMap(timeout: 10)
+        let (rideReceipt, _) = try readSeededRideIDs(from: map)
         openAccountSetup()
         let delete = app.buttons["setup.account.delete"]
-        let accountScreen = app.descendants(matching: .any)["more.account.screen"]
+        let accountScreen = app.any("more.account.screen")
         scrollElementFrameIntoViewport(delete, in: accountScreen, maxScrolls: 12)
-        XCTAssertTrue(delete.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(delete.isHittable, app.debugDescription)
-        delete.tap()
-        let confirmation = app.descendants(matching: .any)["setup.account.confirmation"]
-        XCTAssertTrue(confirmation.waitForExistence(timeout: 5), app.debugDescription)
+        tapWhenExists(delete, timeout: 10, hittable: true, app.debugDescription)
+        let confirmation = requireElement(app.any("setup.account.confirmation"), app.debugDescription)
         XCTAssertTrue(
             confirmation.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Anonymous")).firstMatch
                 .exists, app.debugDescription)
         let cancel = app.buttons["setup.account.cancel-delete"]
         XCTAssertTrue(cancel.isHittable, app.debugDescription)
-        let consent = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        consent.name = "account-deletion-anonymous-public-contributions-confirmation"
-        consent.lifetime = .keepAlways
-        add(consent)
+        attachScreenshot(
+            of: app, named: "account-deletion-anonymous-public-contributions-confirmation",
+            screenshot: XCUIScreen.main.screenshot()
+        )
         cancel.tap()
         try await assertAccountFixtureAuthorization(status: 403)
-        XCTAssertTrue(delete.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["setup.account.deleted"].exists)
+        requireElement(delete, app.debugDescription)
+        XCTAssertFalse(app.any("setup.account.deleted").exists)
         delete.tap()
         let submit = app.buttons["setup.account.confirm-delete"]
         scrollElementFrameIntoViewport(submit, in: confirmation, maxScrolls: 12)
@@ -1047,43 +911,39 @@ extension CutoutAppUITests {
         submit.tap()
         let completed = app.staticTexts["setup.account.deleted"]
         scrollElementFrameIntoViewport(completed, in: accountScreen, maxScrolls: 12)
-        XCTAssertTrue(completed.waitForExistence(timeout: 30), app.debugDescription)
+        requireElement(completed, timeout: 30, app.debugDescription)
         try await assertAccountFixtureAuthorization(status: 401)
         XCTAssertFalse(delete.exists, app.debugDescription)
-        let result = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        result.name = "account-deletion-confirmed-with-public-contributions-retained"
-        result.lifetime = .keepAlways
-        add(result)
+        attachScreenshot(
+            of: app, named: "account-deletion-confirmed-with-public-contributions-retained",
+            screenshot: XCUIScreen.main.screenshot()
+        )
         app.terminate()
         app.launch()
         openAccountSetup()
         scrollElementFrameIntoViewport(completed, in: accountScreen, maxScrolls: 12)
-        XCTAssertTrue(completed.waitForExistence(timeout: 10), app.debugDescription)
+        requireElement(completed, timeout: 10, app.debugDescription)
         XCTAssertFalse(delete.exists, app.debugDescription)
         if let captureID {
             app.navigationBars.buttons.firstMatch.tap()
-            let moreScreen = app.descendants(matching: .any)["more.screen"]
-            XCTAssertTrue(moreScreen.waitForExistence(timeout: 5), app.debugDescription)
+            let moreScreen = requireElement(app.any("more.screen"), app.debugDescription)
             let captures = app.buttons["more.captures"]
             scrollElementFrameIntoViewport(captures, in: moreScreen, maxScrolls: 12)
             captures.tap()
-            let retainedCapture = app.buttons[captureID]
-            XCTAssertTrue(retainedCapture.waitForExistence(timeout: 10), app.debugDescription)
-            retainedCapture.tap()
+            tapWhenExists(app.buttons[captureID], timeout: 10, app.debugDescription)
             assertStoredCaptureDetail()
             app.navigationBars.buttons.firstMatch.tap()
         }
         app.tabBars.buttons["Map"].tap()
-        XCTAssertTrue(map.waitForExistence(timeout: 10), app.debugDescription)
+        requireElement(map, timeout: 10, app.debugDescription)
         let retainedRideReceipt = try XCTUnwrap((map.value as? String)?.components(separatedBy: ";").first)
         XCTAssertEqual(retainedRideReceipt, rideReceipt, "Deletion must not make the fixture reseed missing rides")
     }
 
     func assertStoredCaptureDetail() {
-        XCTAssertTrue(app.navigationBars["Recording"].waitForExistence(timeout: 10), app.debugDescription)
-        let export = app.buttons["Export recording"]
-        XCTAssertTrue(export.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(export.isEnabled, app.debugDescription)
+        requireElement(app.navigationBars["Recording"], timeout: 10, app.debugDescription)
+        XCTAssertTrue(
+            requireElement(app.buttons["Export recording"], app.debugDescription).isEnabled, app.debugDescription)
     }
 
     private func assertAccountFixtureAuthorization(status: Int) async throws {
@@ -1098,46 +958,22 @@ extension CutoutAppUITests {
     }
 
     private func openAccountSetup() {
-        let more = app.tabBars.buttons["More"]
-        XCTAssertTrue(more.waitForExistence(timeout: 8), app.debugDescription)
-        more.tap()
-        let moreScreen = app.descendants(matching: .any)["more.screen"]
-        XCTAssertTrue(moreScreen.waitForExistence(timeout: 8), app.debugDescription)
-        let account = app.buttons["more.account"]
-        scrollElementFrameIntoViewport(account, in: moreScreen, maxScrolls: 8)
-        XCTAssertTrue(account.waitForExistence(timeout: 5), app.debugDescription)
-        account.tap()
-        XCTAssertTrue(
-            app.descendants(matching: .any)["more.account.screen"].waitForExistence(timeout: 8),
-            app.debugDescription)
+        openMoreItem("more.account", expectingScreen: "more.account.screen")
     }
 
     func testPickerSurfaceSavedHistoryPreservesSelectionAndClearsFiltersWithoutReflow() throws {
         // Traverse both pages and verify selection, reentry, filters, and relaunch in one scenario.
         executionTimeAllowance = 360
         let mapTab = app.tabBars.buttons["Map"]
-        XCTAssertTrue(mapTab.waitForExistence(timeout: 10), app.debugDescription)
-        mapTab.tap()
-        let screen = app.descendants(matching: .any)["ride-map.screen"]
-        XCTAssertTrue(screen.waitForExistence(timeout: 8), app.debugDescription)
-        let readback = try XCTUnwrap(screen.value as? String)
-        let receipt = try XCTUnwrap(readback.components(separatedBy: ";").first)
-        XCTAssertTrue(receipt.hasPrefix("saved-rides:"), app.debugDescription)
-        let seededIDs = receipt.dropFirst("saved-rides:".count).split(separator: ",").map(String.init)
+        let screen = openRideMap()
+        let (receipt, seededIDs) = try readSeededRideIDs(from: screen)
         let selectedID = try XCTUnwrap(seededIDs.first)
-        XCTAssertEqual(seededIDs.count, 2, "This checks fixture receipts, not the full stored history count")
-        XCTAssertNotNil(UUID(uuidString: selectedID))
         XCTAssertNotEqual(seededIDs.first, seededIDs.last)
 
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "ride-map.screen").count, 1)
-        let picker = app.descendants(matching: .any)["ride-map.mode-picker"].segmentedControls.firstMatch
-        XCTAssertTrue(picker.waitForExistence(timeout: 5), app.debugDescription)
-        picker.buttons["History"].tap()
-        let viewport = screen.scrollViews.firstMatch
-        XCTAssertTrue(viewport.waitForExistence(timeout: 5), app.debugDescription)
+        let defaultGeneration = try openHistoryMode(in: screen)
+        let viewport = requireElement(screen.scrollViews.firstMatch, app.debugDescription)
         let scroll = viewport
-        XCTAssertTrue(scroll.waitForExistence(timeout: 5), app.debugDescription)
-        let defaultGeneration = try waitForSettledHistory(in: screen, afterQueryGeneration: 0)
         let filters = app.descendants(matching: .any)["ride-map.history-filters"]
         let date = app.buttons["ride-map.history-date-filter"]
         let clear = app.buttons["ride-map.history-clear-filters"]
@@ -1171,12 +1007,8 @@ extension CutoutAppUITests {
         if !allTime.exists {
             date.tap()
         }
-        XCTAssertTrue(allTime.waitForExistence(timeout: 5), app.debugDescription)
-        allTime.tap()
-        let filterApplied = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == %@", "All time"), object: date
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [filterApplied], timeout: 5), .completed, app.debugDescription)
+        tapWhenExists(allTime, app.debugDescription)
+        waitFor(NSPredicate(format: "label == %@", "All time"), on: date, app.debugDescription)
         let initialGeneration = try waitForSettledHistory(in: screen, afterQueryGeneration: shortRidesGeneration)
         XCTAssertTrue(clear.isEnabled)
         assertHistoryFrame(filters.frame, equals: initialFilterFrame)
@@ -1192,28 +1024,23 @@ extension CutoutAppUITests {
         assertMinimumControlDimension(selectedRow.frame.height)
         selectedRow.tap()
 
-        let detailScreen = app.descendants(matching: .any)["ride-map.detail-screen"]
-        XCTAssertTrue(detailScreen.waitForExistence(timeout: 8), app.debugDescription)
+        let detailScreen = requireElement(app.any("ride-map.detail-screen"), timeout: 8, app.debugDescription)
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "ride-map.detail-screen").count, 1)
         // The route root owns the native screen identity; its child wrapper does not add another AX element.
         let detail = detailScreen
         _ = try waitForSettledHistory(
             in: detailScreen, afterQueryGeneration: initialGeneration - 1, selecting: selectedID
         )
-        XCTAssertTrue(detail.descendants(matching: .any)["ride-map.map"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.descendants(matching: .any)["ride-map.detail-initial-loading"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["ride-map.detail-no-points"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["ride-map.detail-map-error"].exists)
-        let detailShot = XCTAttachment(screenshot: app.screenshot())
-        detailShot.name = "saved-history-selected-detail"
-        detailShot.lifetime = .keepAlways
-        add(detailShot)
-        let header = detail.descendants(matching: .any)["ride-map.detail-header"]
-        let back = header.buttons.firstMatch
+        requireElement(detail.any("ride-map.map"), timeout: 8)
+        XCTAssertFalse(app.any("ride-map.detail-initial-loading").exists)
+        XCTAssertFalse(app.any("ride-map.detail-no-points").exists)
+        XCTAssertFalse(app.any("ride-map.detail-map-error").exists)
+        attachScreenshot(of: app, named: "saved-history-selected-detail")
+        let back = detail.any("ride-map.detail-header").buttons.firstMatch
         XCTAssertTrue(back.isHittable, app.debugDescription)
         assertMinimumControlDimension(back.frame.height)
         back.tap()
-        XCTAssertTrue(viewport.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(viewport, app.debugDescription)
         let beforeReentry = try waitForSettledHistory(
             in: screen, afterQueryGeneration: initialGeneration - 1, selecting: selectedID
         )
@@ -1223,7 +1050,7 @@ extension CutoutAppUITests {
         app.tabBars.buttons["More"].tap()
         XCTAssertTrue(app.tabBars.buttons["More"].isSelected)
         app.tabBars.buttons["Map"].tap()
-        XCTAssertTrue(viewport.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(viewport, app.debugDescription)
         _ = try waitForSettledHistory(in: screen, afterQueryGeneration: beforeReentry, selecting: selectedID)
         scrollElementFrameIntoViewport(selectedRow, in: scroll, maxScrolls: 60)
         XCTAssertEqual(selectedRow.value as? String, "Selected", app.debugDescription)
@@ -1238,17 +1065,13 @@ extension CutoutAppUITests {
         XCTAssertTrue(clear.isEnabled)
         XCTAssertTrue(clear.isHittable, app.debugDescription)
         date.tap()
-        XCTAssertTrue(showShortRides.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(showShortRides, app.debugDescription)
         date.tap()
         assertHistoryFrame(filters.frame, equals: initialFilterFrame)
         assertHistoryFrame(viewport.frame, equals: initialViewportFrame)
-        assertMinimumControlDimension(clear.frame.width)
-        assertMinimumControlDimension(clear.frame.height)
+        assertMinimumTouchTarget(clear)
         clear.tap()
-        let filtersCleared = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == %@", "Last 30 days"), object: date
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [filtersCleared], timeout: 5), .completed, app.debugDescription)
+        waitFor(NSPredicate(format: "label == %@", "Last 30 days"), on: date, app.debugDescription)
         XCTAssertFalse(clear.isEnabled)
         _ = try waitForSettledHistory(in: screen, afterQueryGeneration: beforeReentry)
         let listedAfterClear = Set(
@@ -1256,8 +1079,7 @@ extension CutoutAppUITests {
                 .split(separator: ",").map(String.init) ?? []
         )
         XCTAssertTrue(listedAfterClear.isDisjoint(with: seededIDs), "Clear restores the short-ride default")
-        let historyEmpty = app.descendants(matching: .any)["ride-map.history-empty"]
-        XCTAssertTrue(historyEmpty.waitForExistence(timeout: 5), app.debugDescription)
+        let historyEmpty = requireElement(app.any("ride-map.history-empty"), app.debugDescription)
         let emptyStateCopy = historyEmpty.label
         XCTAssertTrue(emptyStateCopy.contains("No rides match these filters."), emptyStateCopy)
         XCTAssertTrue(
@@ -1268,27 +1090,21 @@ extension CutoutAppUITests {
         XCTAssertFalse(emptyStateCopy.localizedCaseInsensitiveContains("route map"), emptyStateCopy)
         assertHistoryFrame(filters.frame, equals: initialFilterFrame)
         assertHistoryFrame(viewport.frame, equals: initialViewportFrame)
-        let clearedShot = XCTAttachment(screenshot: app.screenshot())
-        clearedShot.name = "saved-history-filters-cleared-without-reflow"
-        clearedShot.lifetime = .keepAlways
-        add(clearedShot)
+        attachScreenshot(of: app, named: "saved-history-filters-cleared-without-reflow")
 
         app.terminate()
         app.launch()
-        XCTAssertTrue(mapTab.waitForExistence(timeout: 10), app.debugDescription)
-        mapTab.tap()
-        XCTAssertTrue(screen.waitForExistence(timeout: 8), app.debugDescription)
+        tapWhenExists(mapTab, timeout: 10, app.debugDescription)
+        requireElement(screen, timeout: 8, app.debugDescription)
         XCTAssertEqual(
             (screen.value as? String)?.components(separatedBy: ";").first, receipt,
             "Relaunch must reuse the same validated Rust fixture IDs"
         )
-        let relaunchedPicker = app.descendants(matching: .any)["ride-map.mode-picker"].segmentedControls.firstMatch
-        relaunchedPicker.buttons["History"].tap()
+        app.any("ride-map.mode-picker").segmentedControls.firstMatch.buttons["History"].tap()
         let relaunchedGeneration = try waitForSettledHistory(in: screen, afterQueryGeneration: 0)
         let relaunchedDate = app.buttons["ride-map.history-date-filter"]
         relaunchedDate.tap()
-        let relaunchedShortRideToggle = app.descendants(matching: .any)["ride-map.history-show-short-rides"]
-        XCTAssertTrue(relaunchedShortRideToggle.waitForExistence(timeout: 5), app.debugDescription)
+        requireElement(app.any("ride-map.history-show-short-rides"), app.debugDescription)
         relaunchedDate.tap()
         let relaunchedListedIDs = Set(
             Self.historyFixtureFields(from: try XCTUnwrap(screen.value as? String))["listed"]?
@@ -1301,8 +1117,8 @@ extension CutoutAppUITests {
     private func waitForSettledHistory(
         in screen: XCUIElement, afterQueryGeneration generation: UInt64, selecting rideID: String? = nil
     ) throws -> UInt64 {
-        let settled = XCTNSPredicateExpectation(
-            predicate: NSPredicate { object, _ in
+        waitFor(
+            NSPredicate { object, _ in
                 guard let element = object as? XCUIElement, let value = element.value as? String else { return false }
                 let fields = Self.historyFixtureFields(from: value)
                 guard let current = fields["query"].flatMap(UInt64.init), current > generation,
@@ -1310,9 +1126,9 @@ extension CutoutAppUITests {
                 else { return false }
                 guard let rideID else { return true }
                 return fields["selected"] == rideID && fields["projection"] == rideID
-            }, object: screen
+            },
+            on: screen, timeout: 10, app.debugDescription
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 10), .completed, app.debugDescription)
         let fields = Self.historyFixtureFields(from: try XCTUnwrap(screen.value as? String))
         return try XCTUnwrap(fields["query"].flatMap(UInt64.init))
     }

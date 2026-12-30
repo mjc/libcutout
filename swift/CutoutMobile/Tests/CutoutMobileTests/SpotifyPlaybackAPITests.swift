@@ -184,7 +184,7 @@ final class SpotifyPlaybackAPITests: XCTestCase {
         let transport = RateLimitedTransport()
         let api = SpotifyPlaybackAPI(
             send: transport.send,
-            monotonicNowMilliseconds: { clock.now() })
+            monotonicNowMilliseconds: { clock.nowMs() })
         do {
             _ = try await api.playback(accessToken: "test-token")
             XCTFail("The transport's first response should establish a retry deadline")
@@ -206,25 +206,6 @@ final class SpotifyPlaybackAPITests: XCTestCase {
         try await api.perform(.next, accessToken: "test-token", deviceID: "phone")
         let requestsAtDeadline = await transport.count
         XCTAssertEqual(requestsAtDeadline, 2)
-    }
-}
-
-private final class TestMonotonicClock: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: UInt64
-
-    init(value: UInt64) { self.value = value }
-
-    func now() -> UInt64 {
-        lock.lock()
-        defer { lock.unlock() }
-        return value
-    }
-
-    func advance(milliseconds: UInt64) {
-        lock.lock()
-        value &+= milliseconds
-        lock.unlock()
     }
 }
 

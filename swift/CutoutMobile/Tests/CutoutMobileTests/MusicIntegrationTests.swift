@@ -28,9 +28,7 @@ final class MusicIntegrationTests: XCTestCase {
     }
 
     func testSoundCloudSelectionRestoresWithoutFallingBackToAppleMusic() throws {
-        let name = "soundcloud-selection-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = try makeIsolatedDefaults()
         let store = MusicProviderSelectionStore(defaults: defaults)
         store.set(.soundCloud)
         XCTAssertEqual(MusicProviderSelectionStore(defaults: defaults).provider, .soundCloud)
@@ -693,9 +691,7 @@ final class MusicIntegrationTests: XCTestCase {
         let request = writer.beginUpdate(policy: .humanReadable)
         XCTAssertEqual(writer.commitUpdate(requestId: request.requestId).status, .committed)
 
-        let suite = "MusicHistoryLegacy-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeIsolatedDefaults()
         defaults.set("opaque_item", forKey: "io.cutout.music.history-policy.default")
         let storeWithLegacyValue = MusicHistoryPolicyStore(database: database, defaults: defaults)
         XCTAssertEqual(storeWithLegacyValue.policy, .humanReadable)
@@ -703,9 +699,7 @@ final class MusicIntegrationTests: XCTestCase {
     }
 
     func testMusicPreferencesPreserveUnknownStoredValuesWithoutEnablingHistory() throws {
-        let suiteName = "MusicPreferencesMigrationTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let providerKey = "io.cutout.music.provider.selected"
         let historyKey = "io.cutout.music.history-policy.default"
@@ -729,9 +723,7 @@ final class MusicIntegrationTests: XCTestCase {
     }
 
     func testMusicProviderSelectionStoreDefaultsToAppleMusicAndRoundTrips() throws {
-        let suiteName = "MusicProviderSelectionStoreTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let store = MusicProviderSelectionStore(defaults: defaults)
 
@@ -743,9 +735,7 @@ final class MusicIntegrationTests: XCTestCase {
     }
 
     func testMusicMonitoringPreferenceStoreDefaultsOffAndRoundTrips() throws {
-        let suiteName = "MusicMonitoringPreferenceStoreTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
 
         let store = MusicMonitoringPreferenceStore(defaults: defaults)
 
@@ -761,9 +751,7 @@ final class MusicIntegrationTests: XCTestCase {
         let previous = try database.musicSelectedProvider()
         defer { _ = try? database.saveMusicSelectedProvider(provider: previous) }
 
-        let suiteName = "MusicProviderSelectionLegacy-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let key = "io.cutout.music.provider.selected"
         let seed = MusicProviderSelectionStore(database: database, defaults: defaults)
         seed.set(.appleMusic)
@@ -785,9 +773,7 @@ final class MusicIntegrationTests: XCTestCase {
         let previous = try database.musicMonitoringEnabled()
         defer { _ = try? database.saveMusicMonitoringEnabled(enabled: previous) }
 
-        let suiteName = "MusicMonitoringLegacy-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeIsolatedDefaults()
         let key = "io.cutout.music.monitoring.enabled"
 
         let store = MusicMonitoringPreferenceStore(database: database, defaults: defaults)
