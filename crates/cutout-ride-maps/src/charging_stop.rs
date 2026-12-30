@@ -1,6 +1,5 @@
 use cutout_core::{
-    CONNECTED_WHEEL_MOTION_FRESHNESS_MS, ChargeMode, MonotonicTimestamp, RideOperatingState, Speed,
-    ValueQualityDto, VerificationStatus, VerificationStatusDto,
+    CONNECTED_WHEEL_MOTION_FRESHNESS_MS, ChargeMode, Measured, RideOperatingState, ValueQuality,
 };
 use uuid::Uuid;
 
@@ -28,19 +27,15 @@ impl ChargingStopEvidence {
     /// Resolves wheel charging evidence using the core telemetry trust and freshness rules.
     #[must_use]
     pub fn from_wheel(
-        telemetry: cutout_core::TelemetrySnapshotDto,
+        telemetry: cutout_core::TelemetrySnapshot,
         now: MonotonicMilliseconds,
     ) -> Self {
         let operating_state = RideOperatingState::resolve_fresh(
-            telemetry.operating_state.map(Into::into),
+            telemetry.operating_state,
             telemetry.charge_mode.and_then(trusted_charge_mode),
-            telemetry
-                .speed
-                .map(|reading| Speed::from_millimetres_per_second(reading.value)),
-            telemetry
-                .speed_observed_at_ms
-                .map(|at| MonotonicTimestamp::new(at.milliseconds)),
-            Some(MonotonicTimestamp::new(now.as_u64())),
+            telemetry.speed.map(|reading| reading.value),
+            telemetry.speed_observed_at_ms,
+            Some(cutout_core::MonotonicTimestamp::new(now.as_u64())),
         )
         .0;
 
@@ -48,7 +43,7 @@ impl ChargingStopEvidence {
             operating_state,
             telemetry_at: telemetry
                 .at_ms
-                .map(|at| MonotonicMilliseconds::new(at.milliseconds)),
+                .map(|at| MonotonicMilliseconds::new(at.get())),
         }
     }
 
@@ -74,22 +69,11 @@ impl ChargingStopEvidence {
     }
 }
 
-fn trusted_charge_mode(reading: cutout_core::ChargeModeReadingDto) -> Option<ChargeMode> {
-    if reading.quality != ValueQualityDto::Known {
+fn trusted_charge_mode(reading: Measured<ChargeMode>) -> Option<ChargeMode> {
+    if reading.quality != ValueQuality::Known {
         return None;
     }
-    let verification = match reading.verification {
-        VerificationStatusDto::Unverified => VerificationStatus::Unverified,
-        VerificationStatusDto::Inferred => VerificationStatus::Inferred,
-        VerificationStatusDto::SourceVerified => VerificationStatus::SourceVerified,
-        VerificationStatusDto::HardwareVerified => VerificationStatus::HardwareVerified,
-        VerificationStatusDto::SourceAndHardwareVerified => {
-            VerificationStatus::SourceAndHardwareVerified
-        }
-    };
-    verification
-        .is_trusted()
-        .then(|| ChargeMode::from(reading.value))
+    reading.verification.is_trusted().then_some(reading.value)
 }
 
 /// Current ride and independently resolved charging evidence.
@@ -243,7 +227,10 @@ impl ChargingStopPrompts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cutout_core::{Measured, TelemetrySnapshot, ValueQuality, ValueSource};
+    use cutout_core::{
+        Measured, MonotonicTimestamp, Speed, TelemetrySnapshot, ValueQuality, ValueSource,
+        VerificationStatus,
+    };
 
     fn telemetry() -> TelemetrySnapshot {
         TelemetrySnapshot {
@@ -256,7 +243,7 @@ mod tests {
     }
 
     fn wheel_state(snapshot: &TelemetrySnapshot) -> ChargingStopEvidence {
-        ChargingStopEvidence::from_wheel((*snapshot).into(), MonotonicMilliseconds::new(10_000))
+        ChargingStopEvidence::from_wheel(*snapshot, MonotonicMilliseconds::new(10_000))
     }
 
     fn observation(ride_id: Uuid, latitude: f64) -> ChargingStopObservation {

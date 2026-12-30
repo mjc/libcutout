@@ -60,8 +60,6 @@ mod controller_battery;
 pub use controller_battery::*;
 mod battery_page;
 pub use battery_page::*;
-mod ffi;
-pub use ffi::*;
 mod session_state;
 pub use session_state::*;
 mod vesc_drivetrain;

@@ -2,7 +2,7 @@
 
 use cutout_core::{
     ConnectionReadiness, ConnectionTransportState, DeviceEvent, NotificationIngestOutcome,
-    ProtocolFamily, ReadOnlyResponse, SessionOutput, Speed, ValueQualityDto, ValueSourceDto,
+    ProtocolFamily, ReadOnlyResponse, SessionOutput, ValueQuality, ValueSource,
 };
 
 use crate::{
@@ -64,11 +64,11 @@ pub fn capture_notification_evidence(
     if step
         .telemetry
         .speed_observed_at_ms
-        .map(|at| at.milliseconds)
+        .map(cutout_core::MonotonicTimestamp::get)
         != Some(monotonic_ms)
-        || speed.source != ValueSourceDto::Reported
-        || speed.quality != ValueQualityDto::Known
-        || Speed::from_millimetres_per_second(speed.value).is_moving()
+        || speed.source != ValueSource::Reported
+        || speed.quality != ValueQuality::Known
+        || speed.value.is_moving()
     {
         return NotificationCaptureEvidence::Unclassified;
     }
@@ -78,9 +78,9 @@ pub fn capture_notification_evidence(
     for output in &step.result.outputs {
         match output {
             SessionOutput::Event(DeviceEvent::Telemetry(delta))
-                if delta.speed.is_some_and(|measured| {
-                    measured.value.as_millimetres_per_second() == speed.value
-                }) =>
+                if delta
+                    .speed
+                    .is_some_and(|measured| measured.value == speed.value) =>
             {
                 telemetry_events += 1;
             }

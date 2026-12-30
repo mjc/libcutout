@@ -1194,14 +1194,8 @@ fn tick_session(
                 outputs: Vec::new(),
                 error: None,
             },
-            telemetry: cutout_core::TelemetrySnapshotDto::from(
-                cutout_core::TelemetrySnapshot::default(),
-            )
-            .into(),
-            diagnostics: cutout_core::ParserDiagnosticsDto::from(
-                cutout_core::ParserDiagnostics::default(),
-            )
-            .into(),
+            telemetry: cutout_core::TelemetrySnapshot::default().into(),
+            diagnostics: cutout_core::ParserDiagnostics::default().into(),
             capture_notification_evidence:
                 crate::MobileCaptureNotificationEvidenceDto::Unclassified,
         })

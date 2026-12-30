@@ -1535,24 +1535,23 @@ mod tests {
         }
 
         let mut observed = std::collections::BTreeMap::new();
-        for page in state
-            .telemetry
-            .bms
-            .pages
-            .iter()
-            .filter_map(|readback| crate::BatteryReadbackDto::from(readback.clone()).page)
-        {
-            let Some(first_observation_index) = page.first_observation_index else {
+        for readback in &state.telemetry.bms.pages {
+            let (Some(first_observation_index), Some(crate::BatteryPagePayload::CellVoltage(page))) =
+                (readback.first_observation_index(), readback.page())
+            else {
                 continue;
             };
-            observed.extend(page.cell_voltages.into_iter().enumerate().map(
-                |(local_index, voltage)| {
-                    (
-                        usize::from(first_observation_index) + local_index,
-                        voltage.value,
-                    )
-                },
-            ));
+            observed.extend(
+                page.cell_voltages
+                    .iter()
+                    .enumerate()
+                    .map(|(local_index, voltage)| {
+                        (
+                            usize::from(first_observation_index.get()) + local_index,
+                            voltage.as_millivolts(),
+                        )
+                    }),
+            );
         }
 
         assert_eq!(observed.len(), 60);

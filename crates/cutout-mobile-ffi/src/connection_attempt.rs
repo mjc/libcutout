@@ -375,9 +375,7 @@ impl CutoutSessionStateHandle {
                 .connection
                 .verified_attempt(&token_core)
                 .ok_or(MobileRideMapCoreErrorDto::StaleConnection)?;
-            let telemetry = state
-                .telemetry_snapshot()
-                .map(cutout_core::TelemetrySnapshot::from);
+            let telemetry = state.telemetry_snapshot();
             let model = state
                 .session_state()
                 .identity

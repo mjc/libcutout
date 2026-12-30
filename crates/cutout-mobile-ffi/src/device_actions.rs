@@ -155,9 +155,7 @@ impl From<cutout_core::DeviceActionSnapshot> for MobileDeviceActionSnapshotDto {
             age_ms: value.age.map(cutout_core::Quantity::as_milliseconds),
             requested_step: value.requested_step.map(Into::into),
             next_step: value.next_step.into(),
-            refusal: value
-                .refusal
-                .map(|reason| cutout_core::ControlRefusalReasonDto::from(reason).into()),
+            refusal: value.refusal.map(Into::into),
         }
     }
 }
@@ -292,18 +290,18 @@ mod tests {
         let mut inner = handle.lock_inner();
         let _ = inner.ingest(
             &token.clone().into(),
-            &cutout_core::SessionInputDto::LinkUp {
-                monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 1 },
+            &cutout_core::OwnedSessionInput::LinkUp {
+                monotonic_ms: cutout_core::MonotonicTimestamp::new(1),
                 max_write_len: None,
             },
         );
         let _ = inner.ingest(
             &token.clone().into(),
-            &cutout_core::SessionInputDto::Notification {
+            &cutout_core::OwnedSessionInput::Notification {
                 service: None,
-                channel: cutout_protocols::VETERAN_DATA_CHANNEL.as_bytes(),
+                channel: cutout_protocols::VETERAN_DATA_CHANNEL,
                 bytes: frame,
-                monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 2 },
+                monotonic_ms: cutout_core::MonotonicTimestamp::new(2),
             },
         );
         drop(inner);

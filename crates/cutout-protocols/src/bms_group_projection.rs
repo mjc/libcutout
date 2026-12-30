@@ -1,6 +1,5 @@
 use cutout_core::{
-    BmsVoltageObservation, ValueQualityDto, ValueSourceDto, VerificationStatusDto, Voltage,
-    VoltageReadingDto,
+    BmsVoltageObservation, Measured, ValueQuality, ValueSource, VerificationStatus, Voltage,
 };
 
 /// Domain projection for one BMS voltage group before mobile DTO conversion.
@@ -15,7 +14,7 @@ pub struct BmsGroupProjection {
     /// Human-readable group label selected from available protocol identity.
     pub label: String,
     /// Stabilized group voltage and its provenance.
-    pub voltage: VoltageReadingDto,
+    pub voltage: Measured<Voltage>,
     /// Most recent raw voltage before stabilization.
     pub latest_voltage: Voltage,
     /// Oldest-to-newest bounded voltage history.
@@ -27,7 +26,7 @@ pub struct BmsGroupProjection {
 /// Projects ungrouped cell readings to sequential one-based BMS groups.
 #[must_use]
 pub fn bms_groups_from_cell_voltages(
-    cell_voltages: &[VoltageReadingDto],
+    cell_voltages: &[Measured<Voltage>],
     first_observation_index: Option<u16>,
 ) -> Vec<BmsGroupProjection> {
     cell_voltages
@@ -44,8 +43,8 @@ pub fn bms_groups_from_cell_voltages(
                 pack_reading_index: None,
                 label: format!("group {index}"),
                 voltage: *voltage,
-                latest_voltage: Voltage::from_millivolts(voltage.value),
-                recent_voltages: vec![Voltage::from_millivolts(voltage.value)],
+                latest_voltage: voltage.value,
+                recent_voltages: vec![voltage.value],
                 recent_observation_milliseconds: Vec::new(),
             })
         })
@@ -76,11 +75,11 @@ pub fn bms_groups_from_observations(
                 pack_number,
                 pack_reading_index,
                 label,
-                voltage: VoltageReadingDto {
-                    value: observation.voltage.as_millivolts(),
-                    source: ValueSourceDto::Calculated,
-                    quality: ValueQualityDto::Known,
-                    verification: VerificationStatusDto::SourceVerified,
+                voltage: Measured {
+                    value: observation.voltage,
+                    source: ValueSource::Calculated,
+                    quality: ValueQuality::Known,
+                    verification: VerificationStatus::SourceVerified,
                 },
                 latest_voltage: observation.latest_voltage,
                 recent_voltages: observation
@@ -100,18 +99,18 @@ pub fn bms_groups_from_observations(
 
 #[cfg(test)]
 mod tests {
-    use cutout_core::{ValueQualityDto, ValueSourceDto, VerificationStatusDto};
+    use cutout_core::{Measured, ValueQuality, ValueSource, VerificationStatus, Voltage};
 
     use super::bms_groups_from_cell_voltages;
 
     #[test]
     fn cell_group_projection_preserves_indices_and_labels() {
         let groups = bms_groups_from_cell_voltages(
-            &[cutout_core::VoltageReadingDto {
-                value: 3_600,
-                source: ValueSourceDto::Reported,
-                quality: ValueQualityDto::Known,
-                verification: VerificationStatusDto::Unverified,
+            &[Measured {
+                value: Voltage::from_millivolts(3_600),
+                source: ValueSource::Reported,
+                quality: ValueQuality::Known,
+                verification: VerificationStatus::Unverified,
             }],
             Some(2),
         );
@@ -119,7 +118,7 @@ mod tests {
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].index, 3);
         assert_eq!(groups[0].label, "group 3");
-        assert_eq!(groups[0].voltage.value, 3_600);
-        assert_eq!(groups[0].voltage.source, ValueSourceDto::Reported);
+        assert_eq!(groups[0].voltage.value.as_millivolts(), 3_600);
+        assert_eq!(groups[0].voltage.source, ValueSource::Reported);
     }
 }

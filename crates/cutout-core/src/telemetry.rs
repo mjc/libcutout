@@ -1500,6 +1500,17 @@ impl TelemetrySnapshot {
             .get(TelemetryObservationClock::FootpadAdc2)
     }
 
+    /// Clears the retained footpad reading and all footpad observation clocks.
+    pub const fn clear_footpad(&mut self) {
+        self.footpad = None;
+        self.observation_timestamps
+            .set(TelemetryObservationClock::FootpadContact, None);
+        self.observation_timestamps
+            .set(TelemetryObservationClock::FootpadAdc1, None);
+        self.observation_timestamps
+            .set(TelemetryObservationClock::FootpadAdc2, None);
+    }
+
     /// Discards speed calculated from a configuration that no longer applies.
     /// Other values and their observation timestamps remain unchanged.
     pub fn invalidate_calculated_speed(&mut self) {

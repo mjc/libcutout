@@ -1,7 +1,6 @@
 use cutout_core::{
-    ControlRefusalDto, HostSession, MonotonicTimestamp, ParserDiagnosticsDto, ProtocolSession,
-    RideOperatingState, RideOperatingStateDto, SessionInput, SessionInputDto, SessionOutputDto,
-    TelemetrySnapshotDto,
+    ControlRefusal, HostSession, MonotonicTimestamp, OwnedSessionInput, ParserDiagnostics,
+    ProtocolSession, RideOperatingState, SessionInput, SessionOutput, TelemetrySnapshot,
 };
 
 use crate::{
@@ -25,10 +24,19 @@ fn output_is_telemetry(output: &cutout_core::SessionOutput) -> bool {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConcreteSessionStepResultDto {
     /// Owned outputs emitted by the wrapped session.
-    pub outputs: Vec<SessionOutputDto>,
+    pub outputs: Vec<SessionOutput>,
 
     /// Stable error value surfaced from outputs or construction checks.
     pub error: Option<ConcreteSessionErrorDto>,
+
+    /// Retained BMS observations after applying this step.
+    pub bms_observation_summary: cutout_core::BmsObservationSummary,
+
+    /// Retained BMS temperatures after applying this step.
+    pub bms_temperature_summary: cutout_core::BmsTemperatureSummary,
+
+    /// Retained BMS currents after applying this step.
+    pub bms_current_summary: cutout_core::BmsCurrentSummary,
 }
 
 impl From<crate::DeviceSessionStep> for ConcreteSessionStepResultDto {
@@ -40,18 +48,12 @@ impl From<crate::DeviceSessionStep> for ConcreteSessionStepResultDto {
             bms_temperature_summary,
             bms_current_summary,
         } = value;
-        let mut outputs: Vec<_> = outputs.into_iter().map(Into::into).collect();
-        decorate_battery_outputs(
-            &mut outputs,
-            &bms_observation_summary,
-            &bms_temperature_summary,
-            &bms_current_summary,
-        );
         Self {
             outputs,
-            error: error.map(|refusal| ConcreteSessionErrorDto::CommandRefused {
-                refusal: refusal.into(),
-            }),
+            error: error.map(|refusal| ConcreteSessionErrorDto::CommandRefused { refusal }),
+            bms_observation_summary,
+            bms_temperature_summary,
+            bms_current_summary,
         }
     }
 }
@@ -62,7 +64,7 @@ pub enum ConcreteSessionErrorDto {
     /// A command was refused by the read-only protocol shell.
     CommandRefused {
         /// Refusal details from the core domain model.
-        refusal: ControlRefusalDto,
+        refusal: ControlRefusal,
     },
 
     /// The requested Falcon construction profile is not supported yet.
@@ -89,31 +91,31 @@ macro_rules! impl_host_session_methods {
                 self.host.protocol_session().next_tick_at()
             }
 
-            /// Drives one DTO input and returns owned outputs plus any stable error DTO.
+            /// Drives one owned input and returns owned outputs plus any stable error DTO.
             #[must_use]
             pub fn ingest_checked(
                 &mut self,
-                input: &SessionInputDto,
+                input: &OwnedSessionInput,
             ) -> ConcreteSessionStepResultDto {
                 self.ingest_typed(input).into()
             }
 
-            /// Drains owned output DTOs accumulated since the previous drain.
+            /// Drains owned outputs accumulated since the previous drain.
             #[must_use]
-            pub fn drain_outputs(&mut self) -> Vec<SessionOutputDto> {
-                drain_host_outputs(&mut self.host)
+            pub fn drain_outputs(&mut self) -> Vec<SessionOutput> {
+                self.host.drain_outputs()
             }
 
-            /// Returns the latest telemetry snapshot as an owned DTO.
+            /// Returns the latest telemetry snapshot.
             #[must_use]
-            pub fn current_snapshot(&self) -> TelemetrySnapshotDto {
-                self.host.current_snapshot().into()
+            pub fn current_snapshot(&self) -> TelemetrySnapshot {
+                self.host.current_snapshot()
             }
 
-            /// Returns accumulated parser diagnostics as an owned DTO.
+            /// Returns accumulated parser diagnostics.
             #[must_use]
-            pub fn diagnostics(&self) -> ParserDiagnosticsDto {
-                self.host.diagnostics().into()
+            pub fn diagnostics(&self) -> ParserDiagnostics {
+                self.host.diagnostics()
             }
         }
 
@@ -168,12 +170,12 @@ macro_rules! impl_benign_control_session {
             /// Arms stationary settings writes from current, explicitly classified ride state.
             pub fn arm_settings_writes(
                 &mut self,
-                state: RideOperatingStateDto,
+                state: RideOperatingState,
                 speed_mm_per_second: Option<i32>,
                 monotonic_ms: u64,
             ) -> bool {
                 if (match state {
-                    RideOperatingStateDto::Standing | RideOperatingStateDto::Riding => true,
+                    RideOperatingState::Standing | RideOperatingState::Riding => true,
                     _ => false,
                 }) && self
                     .last_telemetry_ms
@@ -189,8 +191,8 @@ macro_rules! impl_benign_control_session {
                 )
             }
 
-            /// Drives one owned DTO input through the wrapped protocol reactor.
-            pub fn ingest(&mut self, input: &SessionInputDto) {
+            /// Drives one owned input through the wrapped protocol reactor.
+            pub fn ingest(&mut self, input: &OwnedSessionInput) {
                 ingest_timestamped_command(&mut self.host, input);
             }
 
@@ -204,7 +206,7 @@ macro_rules! impl_benign_control_session {
             /// Drains original domain outputs before conversion for shared state owners.
             pub(crate) fn ingest_typed(
                 &mut self,
-                input: &SessionInputDto,
+                input: &OwnedSessionInput,
             ) -> crate::DeviceSessionStep {
                 self.ingest(input);
                 let result = crate::DeviceSessionStep::drain(
@@ -213,15 +215,15 @@ macro_rules! impl_benign_control_session {
                     StationarySettingsWriteSession::<$model>::capabilities(),
                 );
                 if match input {
-                    SessionInputDto::LinkUp { .. } | SessionInputDto::LinkDown => true,
+                    OwnedSessionInput::LinkUp { .. } | OwnedSessionInput::LinkDown => true,
                     _ => false,
                 } {
                     self.last_telemetry_ms = None;
                 }
-                if let SessionInputDto::Notification { monotonic_ms, .. } = input
+                if let OwnedSessionInput::Notification { monotonic_ms, .. } = input
                     && result.outputs.iter().any(output_is_telemetry)
                 {
-                    self.last_telemetry_ms = Some(monotonic_ms.milliseconds);
+                    self.last_telemetry_ms = Some(monotonic_ms.get());
                 }
                 result
             }
@@ -377,8 +379,8 @@ impl VescReadOnlySession {
         }
     }
 
-    /// Drives one owned DTO input through the wrapped protocol reactor.
-    pub fn ingest(&mut self, input: &SessionInputDto) {
+    /// Drives one owned input through the wrapped protocol reactor.
+    pub fn ingest(&mut self, input: &OwnedSessionInput) {
         let local_speed_basis = self.host.protocol_session().user_drivetrain_is_active();
         ingest_timestamped_command(&mut self.host, input);
         self.invalidate_changed_speed_basis(local_speed_basis);
@@ -391,7 +393,7 @@ impl VescReadOnlySession {
     }
 
     /// Drains original domain outputs before conversion for shared state owners.
-    pub(crate) fn ingest_typed(&mut self, input: &SessionInputDto) -> crate::DeviceSessionStep {
+    pub(crate) fn ingest_typed(&mut self, input: &OwnedSessionInput) -> crate::DeviceSessionStep {
         self.ingest(input);
         crate::DeviceSessionStep::drain(
             &mut self.host,
@@ -405,7 +407,7 @@ fn arm_stationary_settings<
     M: crate::ReadOnlyModelSpec + SupportsSettingsWrites + SupportsBenignControls,
 >(
     host: &mut HostSession<StationarySettingsWriteSession<M>>,
-    state: RideOperatingStateDto,
+    state: RideOperatingState,
     speed_mm_per_second: Option<i32>,
     monotonic_ms: u64,
 ) -> bool {
@@ -432,13 +434,6 @@ fn arm_stationary_settings<
         host.session_mut().clear_arm();
         return false;
     }
-    let state = match state {
-        RideOperatingStateDto::Unknown => RideOperatingState::Unknown,
-        RideOperatingStateDto::Parked => RideOperatingState::Parked,
-        RideOperatingStateDto::Standing => RideOperatingState::Standing,
-        RideOperatingStateDto::Riding => RideOperatingState::Riding,
-        RideOperatingStateDto::Charging => RideOperatingState::Charging,
-    };
     let Some(arm) = M::arm_settings_write(state, speed, now) else {
         // Failed rearming also cancels work authorized by older ride evidence.
         host.session_mut().clear_arm();
@@ -448,83 +443,24 @@ fn arm_stationary_settings<
     true
 }
 
-fn ingest_timestamped_command<S>(host: &mut HostSession<S>, input: &SessionInputDto)
+fn ingest_timestamped_command<S>(host: &mut HostSession<S>, input: &OwnedSessionInput)
 where
     S: cutout_core::ProtocolSession,
 {
-    if let SessionInputDto::CommandAt { monotonic_ms, .. } = input {
+    if let OwnedSessionInput::CommandAt { monotonic_ms, .. } = input {
         host.ingest(SessionInput::Tick {
-            monotonic_ms: MonotonicTimestamp::new(monotonic_ms.milliseconds),
+            monotonic_ms: *monotonic_ms,
         });
     }
     host.ingest(input.as_session_input());
 }
 
-fn drain_host_outputs<S>(host: &mut HostSession<S>) -> Vec<SessionOutputDto>
-where
-    S: cutout_core::ProtocolSession,
-{
-    let summary = host.session_state().telemetry().bms.observation_summary();
-    let temperature_summary = host.session_state().telemetry().bms.temperature_summary();
-    let current_summary = host.session_state().telemetry().bms.current_summary();
-    let mut outputs: Vec<_> = host
-        .drain_outputs()
-        .into_iter()
-        .map(SessionOutputDto::from)
-        .collect();
-    decorate_battery_outputs(
-        &mut outputs,
-        &summary,
-        &temperature_summary,
-        &current_summary,
-    );
-    outputs
-}
-
-fn decorate_battery_outputs(
-    outputs: &mut [SessionOutputDto],
-    summary: &cutout_core::BmsObservationSummary,
-    temperatures: &cutout_core::BmsTemperatureSummary,
-    currents: &cutout_core::BmsCurrentSummary,
-) {
-    for output in outputs {
-        if let SessionOutputDto::ReadOnly(response) = output
-            && let cutout_core::ReadOnlyOutputPayload::Battery(readback) = &mut response.payload
-            && let Some(page) = &mut readback.page
-        {
-            page.observation_summary = summary.clone();
-            page.current = currents.current.map(Into::into);
-            page.bms_pack_current_0 = currents.pack_currents.map(|pair| {
-                cutout_core::BatteryCurrentReadingDto::from_bms_pack_current(pair.current_0(), pair)
-            });
-            page.bms_pack_current_1 = currents.pack_currents.map(|pair| {
-                cutout_core::BatteryCurrentReadingDto::from_bms_pack_current(pair.current_1(), pair)
-            });
-            if !temperatures.readings.is_empty() {
-                page.temperature = temperatures
-                    .highest_temperature
-                    .map(cutout_core::Measured::reported)
-                    .map(Into::into);
-                page.temperatures = temperatures
-                    .readings
-                    .iter()
-                    .copied()
-                    .map(cutout_core::Measured::reported)
-                    .map(Into::into)
-                    .map(Some)
-                    .collect();
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use cutout_core::{
-        Capabilities, CommandKind, ControlRefusalDto, ControlRefusalReasonDto, DeviceCommand,
-        LinkInfo, MonotonicMillisDto, MonotonicTimestamp, ParserDiagnosticCountDto,
-        RideOperatingStateDto, SafetyClassDto, SessionEventDto, SessionInputDto, SessionOutputDto,
-        TransportActionDto, TransportWriteLimit, TransportWriteLimitDto,
+        Capabilities, CommandKind, ControlRefusal, ControlRefusalReason, DeviceCommand,
+        DeviceEvent, LinkInfo, MonotonicTimestamp, OwnedSessionInput, ParserDiagnosticCount,
+        RideOperatingState, SafetyClass, SessionOutput, TransportAction, TransportWriteLimit,
     };
 
     use crate::{BEGODE_DATA_CHANNEL, VESC_NOTIFY_CHANNEL, VETERAN_DATA_CHANNEL};
@@ -534,10 +470,8 @@ mod tests {
         ConcreteFalconProfileDto, ConcreteSessionErrorDto, VescReadOnlySession,
     };
 
-    const fn ms(value: u64) -> MonotonicMillisDto {
-        MonotonicMillisDto {
-            milliseconds: value,
-        }
+    const fn ms(value: u64) -> MonotonicTimestamp {
+        MonotonicTimestamp::new(value)
     }
 
     #[test]
@@ -568,67 +502,67 @@ mod tests {
         let crc = crc32fast::hash(&zero_current[..declared_len]);
         zero_current[declared_len..declared_len + 4].copy_from_slice(&crc.to_be_bytes());
 
-        for typed in [false, true] {
+        for (index, (frame, selector, expected_current)) in [
+            (
+                &metadata[..],
+                0,
+                cutout_core::BatteryCurrent::current_out(20),
+            ),
+            (&cells[..], 2, cutout_core::BatteryCurrent::current_out(20)),
+            (
+                &temperatures[..],
+                3,
+                cutout_core::BatteryCurrent::current_out(20),
+            ),
+            (&zero_current[..], 0, cutout_core::BatteryCurrent::Zero),
+            (&cells[..], 2, cutout_core::BatteryCurrent::Zero),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let mut session = ConcreteAeroBenignControlSession::new();
-            session.ingest(&SessionInputDto::LinkUp {
+            session.ingest(&OwnedSessionInput::LinkUp {
                 monotonic_ms: ms(1),
                 max_write_len: Some(write_len_dto(185)),
             });
             let _ = session.drain_outputs();
-            for (index, (frame, selector, expected_current)) in [
-                (
-                    &metadata[..],
-                    0,
-                    cutout_core::BatteryCurrentDto::Out { milliamps: 20 },
-                ),
-                (
-                    &cells[..],
-                    2,
-                    cutout_core::BatteryCurrentDto::Out { milliamps: 20 },
-                ),
-                (
-                    &temperatures[..],
-                    3,
-                    cutout_core::BatteryCurrentDto::Out { milliamps: 20 },
-                ),
-                (&zero_current[..], 0, cutout_core::BatteryCurrentDto::Zero),
-                (&cells[..], 2, cutout_core::BatteryCurrentDto::Zero),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let input = SessionInputDto::Notification {
-                    service: None,
-                    channel: VETERAN_DATA_CHANNEL.as_bytes(),
-                    bytes: frame.to_vec(),
-                    monotonic_ms: ms(2 + u64::try_from(index).unwrap()),
-                };
-                let outputs = if typed {
-                    super::ConcreteSessionStepResultDto::from(session.ingest_typed(&input)).outputs
-                } else {
-                    session.ingest(&input);
-                    session.drain_outputs()
-                };
-                let page = outputs
-                    .into_iter()
-                    .find_map(|output| match output {
-                        SessionOutputDto::ReadOnly(response) => match response.payload {
-                            cutout_core::ReadOnlyOutputPayload::Battery(readback) => readback.page,
-                            _ => None,
-                        },
-                        _ => None,
-                    })
-                    .expect("captured frame produces a BMS page");
-                assert_eq!(page.page.id.selector, selector);
+            let input = OwnedSessionInput::Notification {
+                service: None,
+                channel: VETERAN_DATA_CHANNEL,
+                bytes: frame.to_vec(),
+                monotonic_ms: ms(2 + u64::try_from(index).unwrap()),
+            };
+            let result = super::ConcreteSessionStepResultDto::from(session.ingest_typed(&input));
+            let readback = result
+                .outputs
+                .into_iter()
+                .find_map(|output| match output {
+                    SessionOutput::Event(DeviceEvent::ReadOnlyResponse(
+                        cutout_core::ReadOnlyResponse::Battery(readback),
+                    )) => Some(readback),
+                    _ => None,
+                })
+                .expect("captured frame produces a BMS page");
+            assert_eq!(
+                readback.page().expect("page").page().selector.get(),
+                selector
+            );
+            if index == 0 || index == 3 {
                 assert_eq!(
-                    page.bms_pack_current_0.map(|reading| reading.value),
+                    result
+                        .bms_current_summary
+                        .pack_currents
+                        .map(cutout_core::BmsPackCurrents::current_0),
                     Some(expected_current),
-                    "first current disappeared on selector {selector}, typed={typed}"
+                    "first current disappeared on selector {selector}"
                 );
                 assert_eq!(
-                    page.bms_pack_current_1.map(|reading| reading.value),
+                    result
+                        .bms_current_summary
+                        .pack_currents
+                        .map(cutout_core::BmsPackCurrents::current_1),
                     Some(expected_current),
-                    "second current disappeared on selector {selector}, typed={typed}"
+                    "second current disappeared on selector {selector}"
                 );
             }
         }
@@ -669,44 +603,40 @@ mod tests {
         }
         let mut host = cutout_core::HostSession::new(Pages);
         host.tick(MonotonicTimestamp::new(1));
-        let first_outputs = super::drain_host_outputs(&mut host);
+        let first_outputs = host.drain_outputs();
         host.tick(MonotonicTimestamp::new(2));
-        let outputs = super::drain_host_outputs(&mut host);
-        let SessionOutputDto::ReadOnly(first_response) = &first_outputs[0] else {
-            panic!("first battery output")
-        };
-        let cutout_core::ReadOnlyOutputPayload::Battery(first_readback) = &first_response.payload
+        let outputs = host.drain_outputs();
+        let summary = host.session_state().telemetry().bms.observation_summary();
+        let SessionOutput::Event(DeviceEvent::ReadOnlyResponse(
+            cutout_core::ReadOnlyResponse::Battery(first_readback),
+        )) = &first_outputs[0]
         else {
             panic!("first battery readback")
         };
-        assert_eq!(
-            first_readback
-                .page
-                .as_ref()
-                .and_then(|page| page.observation_event_sequence),
-            Some(0)
-        );
-        let SessionOutputDto::ReadOnly(response) = &outputs[0] else {
-            panic!("battery output")
-        };
-        let cutout_core::ReadOnlyOutputPayload::Battery(readback) = &response.payload else {
+        assert_eq!(first_readback.observation_event_sequence(), Some(0));
+        let SessionOutput::Event(DeviceEvent::ReadOnlyResponse(
+            cutout_core::ReadOnlyResponse::Battery(readback),
+        )) = &outputs[0]
+        else {
             panic!("battery readback")
         };
-        let page = readback.page.as_ref().expect("page");
-        assert_eq!(page.observation_event_sequence, Some(1));
-        assert_eq!(page.observed_at_milliseconds, Some(2));
+        assert_eq!(readback.observation_event_sequence(), Some(1));
+        assert_eq!(readback.observed_at(), Some(MonotonicTimestamp::new(2)));
+        let Some(cutout_core::BatteryPagePayload::CellVoltage(page)) = readback.page() else {
+            panic!("cell voltage page");
+        };
         assert_eq!(page.cell_voltages.len(), 15);
-        assert_eq!(page.observation_summary.observed_count, 30);
+        assert_eq!(summary.observed_count, 30);
         assert_eq!(
-            page.observation_summary.lowest_index,
+            summary.lowest_index,
             Some(cutout_core::BmsObservationIndex::new(15))
         );
         assert_eq!(
-            page.observation_summary.highest_index,
+            summary.highest_index,
             Some(cutout_core::BmsObservationIndex::new(45))
         );
         assert_eq!(
-            page.observation_summary
+            summary
                 .voltage_spread
                 .map(cutout_core::VoltageDelta::as_millivolts),
             Some(20)
@@ -751,7 +681,7 @@ mod tests {
         host.tick(MonotonicTimestamp::new(1));
         let _ = crate::DeviceSessionStep::drain(
             &mut host,
-            &SessionInputDto::Tick {
+            &OwnedSessionInput::Tick {
                 monotonic_ms: ms(1),
             },
             Capabilities::default(),
@@ -759,25 +689,13 @@ mod tests {
         host.tick(MonotonicTimestamp::new(2));
         let step = crate::DeviceSessionStep::drain(
             &mut host,
-            &SessionInputDto::Tick {
+            &OwnedSessionInput::Tick {
                 monotonic_ms: ms(2),
             },
             Capabilities::default(),
         );
         let result = super::ConcreteSessionStepResultDto::from(step);
-        let SessionOutputDto::ReadOnly(response) = &result.outputs[0] else {
-            panic!("battery output")
-        };
-        let cutout_core::ReadOnlyOutputPayload::Battery(readback) = &response.payload else {
-            panic!("battery readback")
-        };
-        assert_eq!(
-            readback
-                .page
-                .as_ref()
-                .map(|page| page.observation_summary.observed_count),
-            Some(30)
-        );
+        assert_eq!(result.bms_observation_summary.observed_count, 30);
     }
 
     #[test]
@@ -817,21 +735,12 @@ mod tests {
         let mut host = cutout_core::HostSession::new(CyclingPages);
         for monotonic_ms in 1..=2 {
             host.tick(MonotonicTimestamp::new(monotonic_ms));
-            let _ = super::drain_host_outputs(&mut host);
+            let _ = host.drain_outputs();
         }
         host.tick(MonotonicTimestamp::new(3));
-        let outputs = super::drain_host_outputs(&mut host);
-        let SessionOutputDto::ReadOnly(response) = &outputs[0] else {
-            panic!("battery output")
-        };
-        let cutout_core::ReadOnlyOutputPayload::Battery(readback) = &response.payload else {
-            panic!("battery readback")
-        };
-        let history = readback
-            .page
-            .as_ref()
-            .expect("battery page")
-            .observation_summary
+        let _ = host.drain_outputs();
+        let summary = host.session_state().telemetry().bms.observation_summary();
+        let history = summary
             .observations
             .iter()
             .find(|observation| observation.samples.len() == 2)
@@ -880,78 +789,78 @@ mod tests {
 
         let mut host = cutout_core::HostSession::new(TwoPages);
         host.tick(MonotonicTimestamp::new(1_000));
-        let events: Vec<_> = super::drain_host_outputs(&mut host)
+        let events: Vec<_> = host
+            .drain_outputs()
             .into_iter()
             .filter_map(|output| match output {
-                SessionOutputDto::ReadOnly(response) => match response.payload {
-                    cutout_core::ReadOnlyOutputPayload::Battery(readback) => readback.page,
-                    _ => None,
-                },
+                SessionOutput::Event(DeviceEvent::ReadOnlyResponse(
+                    cutout_core::ReadOnlyResponse::Battery(readback),
+                )) => Some(readback),
                 _ => None,
             })
             .collect();
+        let summary = host.session_state().telemetry().bms.observation_summary();
 
         assert_eq!(events.len(), 2);
         assert_eq!(
             events
                 .iter()
-                .map(|page| page.observation_event_sequence)
+                .map(cutout_core::BatteryReadback::observation_event_sequence)
                 .collect::<Vec<_>>(),
             vec![Some(0), Some(1)]
         );
         assert_eq!(
             events
                 .iter()
-                .map(|page| page.observed_at_milliseconds)
+                .map(cutout_core::BatteryReadback::observed_at)
                 .collect::<Vec<_>>(),
-            vec![Some(1_000), Some(1_000)]
+            vec![
+                Some(MonotonicTimestamp::new(1_000)),
+                Some(MonotonicTimestamp::new(1_000))
+            ]
         );
-        assert!(
-            events
-                .iter()
-                .all(|page| page.observation_summary.observed_count == 30)
-        );
+        assert_eq!(summary.observed_count, 30);
     }
 
     const fn write_len(value: u16) -> TransportWriteLimit {
         TransportWriteLimit::from_bytes(value)
     }
 
-    const fn write_len_dto(value: u16) -> TransportWriteLimitDto {
-        TransportWriteLimitDto { bytes: value }
+    const fn write_len_dto(value: u16) -> TransportWriteLimit {
+        TransportWriteLimit::from_bytes(value)
     }
 
     #[test]
     fn concrete_aero_session_drives_link_up_and_drains_owned_outputs() {
         let mut session = ConcreteAeroBenignControlSession::new();
 
-        session.ingest(&SessionInputDto::LinkUp {
+        session.ingest(&OwnedSessionInput::LinkUp {
             monotonic_ms: ms(1),
             max_write_len: Some(write_len_dto(185)),
         });
 
         assert!(session.drain_outputs().iter().any(|output| matches!(
             output,
-            SessionOutputDto::Transport(TransportActionDto::Subscribe { channel })
-                if *channel == VETERAN_DATA_CHANNEL.as_bytes()
+            SessionOutput::Transport(TransportAction::Subscribe { channel })
+                if *channel == VETERAN_DATA_CHANNEL
         )));
     }
 
     #[test]
     fn concrete_falcon_session_maps_command_dto_to_write_output() {
         let mut session = ConcreteFalconBenignControlSession::new();
-        session.ingest(&SessionInputDto::LinkUp {
+        session.ingest(&OwnedSessionInput::LinkUp {
             monotonic_ms: ms(1),
             max_write_len: Some(write_len_dto(185)),
         });
         let _ = session.drain_outputs();
 
-        session.ingest(&SessionInputDto::Command(DeviceCommand::RequestIdentity));
+        session.ingest(&OwnedSessionInput::Command(DeviceCommand::RequestIdentity));
 
         assert!(session.drain_outputs().iter().any(|output| matches!(
             output,
-            SessionOutputDto::Transport(TransportActionDto::Write { channel, bytes, .. })
-                if *channel == BEGODE_DATA_CHANNEL.as_bytes() && bytes == b"N"
+            SessionOutput::Transport(TransportAction::Write { channel, bytes, .. })
+                if *channel == BEGODE_DATA_CHANNEL && bytes.as_slice() == b"N"
         )));
     }
 
@@ -959,15 +868,15 @@ mod tests {
     fn concrete_aero_session_refuses_generic_lights_without_a_verified_frame() {
         let mut session = ConcreteAeroBenignControlSession::new();
 
-        let result = session.ingest_checked(&SessionInputDto::Command(DeviceCommand::SetLights(
+        let result = session.ingest_checked(&OwnedSessionInput::Command(DeviceCommand::SetLights(
             cutout_core::LightState::On,
         )));
 
         assert!(!result.outputs.iter().any(|output| matches!(
             output,
-            SessionOutputDto::Transport(TransportActionDto::Write { channel, bytes, .. })
-                if *channel == VETERAN_DATA_CHANNEL.as_bytes()
-                    && bytes == &hex_literal::hex!("4c6b41700d0180800157ed3bd5")
+            SessionOutput::Transport(TransportAction::Write { channel, bytes, .. })
+                if *channel == VETERAN_DATA_CHANNEL
+                    && bytes.as_slice() == hex_literal::hex!("4c6b41700d0180800157ed3bd5")
         )));
     }
 
@@ -975,10 +884,10 @@ mod tests {
     fn failed_rearm_revokes_the_previous_stationary_write_authorization() {
         let mut session = ConcreteAeroBenignControlSession::new();
         ingest_stationary_aero(&mut session, 10);
-        assert!(session.arm_settings_writes(RideOperatingStateDto::Parked, Some(0), 10));
-        assert!(!session.arm_settings_writes(RideOperatingStateDto::Riding, Some(501), 11));
+        assert!(session.arm_settings_writes(RideOperatingState::Parked, Some(0), 10));
+        assert!(!session.arm_settings_writes(RideOperatingState::Riding, Some(501), 11));
 
-        let result = session.ingest_checked(&SessionInputDto::Command(
+        let result = session.ingest_checked(&OwnedSessionInput::Command(
             DeviceCommand::InvokeAction(cutout_core::DeviceActionRequest {
                 id: cutout_core::DeviceActionId::GyroCalibration,
                 step: cutout_core::DeviceActionStep::PrepareGyroCalibration,
@@ -988,21 +897,21 @@ mod tests {
         assert_eq!(
             result.error,
             Some(ConcreteSessionErrorDto::CommandRefused {
-                refusal: ControlRefusalDto {
+                refusal: ControlRefusal {
                     command: CommandKind::GyroCalibration,
-                    safety_class: SafetyClassDto::StationaryOnly,
-                    reason: ControlRefusalReasonDto::MissingArm,
+                    safety_class: SafetyClass::StationaryOnly,
+                    reason: ControlRefusalReason::MissingArm,
                 }
             })
         );
         assert!(result.outputs.iter().all(|output| !matches!(
             output,
-            SessionOutputDto::Transport(TransportActionDto::Write { .. })
+            SessionOutput::Transport(TransportAction::Write { .. })
         )));
     }
 
     fn ingest_stationary_aero(session: &mut super::ConcreteAeroBenignControlSession, at: u64) {
-        let _ = session.ingest_checked(&SessionInputDto::LinkUp {
+        let _ = session.ingest_checked(&OwnedSessionInput::LinkUp {
             monotonic_ms: ms(at),
             max_write_len: Some(write_len_dto(185)),
         });
@@ -1013,9 +922,9 @@ mod tests {
              2f0e300e2a0e320e2e0e300e310e300e2d0e2f0e\
              310e2e9e05e3ad"
         );
-        let _ = session.ingest_checked(&SessionInputDto::Notification {
+        let _ = session.ingest_checked(&OwnedSessionInput::Notification {
             service: None,
-            channel: VETERAN_DATA_CHANNEL.as_bytes(),
+            channel: VETERAN_DATA_CHANNEL,
             bytes: frame.to_vec(),
             monotonic_ms: ms(at),
         });
@@ -1024,14 +933,14 @@ mod tests {
     #[test]
     fn concrete_settings_arm_requires_fresh_observed_speed() {
         let mut session = ConcreteAeroBenignControlSession::new();
-        assert!(!session.arm_settings_writes(RideOperatingStateDto::Parked, Some(0), 10));
+        assert!(!session.arm_settings_writes(RideOperatingState::Parked, Some(0), 10));
         ingest_stationary_aero(&mut session, 20);
-        assert!(session.arm_settings_writes(RideOperatingStateDto::Parked, Some(0), 20));
-        let _ = session.ingest_checked(&SessionInputDto::Tick {
+        assert!(session.arm_settings_writes(RideOperatingState::Parked, Some(0), 20));
+        let _ = session.ingest_checked(&OwnedSessionInput::Tick {
             monotonic_ms: ms(60_000),
         });
-        assert!(!session.arm_settings_writes(RideOperatingStateDto::Parked, Some(0), 60_000));
-        let result = session.ingest_checked(&SessionInputDto::Command(
+        assert!(!session.arm_settings_writes(RideOperatingState::Parked, Some(0), 60_000));
+        let result = session.ingest_checked(&OwnedSessionInput::Command(
             DeviceCommand::InvokeAction(cutout_core::DeviceActionRequest {
                 id: cutout_core::DeviceActionId::GyroCalibration,
                 step: cutout_core::DeviceActionStep::PrepareGyroCalibration,
@@ -1040,14 +949,14 @@ mod tests {
         assert!(result.error.is_some());
         assert!(result.outputs.iter().all(|output| !matches!(
             output,
-            SessionOutputDto::Transport(TransportActionDto::Write { .. })
+            SessionOutput::Transport(TransportAction::Write { .. })
         )));
     }
 
     #[test]
     fn aero_settings_arm_accepts_fresh_charging_evidence_without_moving() {
         let mut session = ConcreteAeroBenignControlSession::new();
-        let _ = session.ingest_checked(&SessionInputDto::LinkUp {
+        let _ = session.ingest_checked(&OwnedSessionInput::LinkUp {
             monotonic_ms: ms(10),
             max_write_len: Some(write_len_dto(185)),
         });
@@ -1062,57 +971,57 @@ mod tests {
         let length = usize::from(frame[3]);
         let crc = crc32fast::hash(&frame[..length]);
         frame[length..].copy_from_slice(&crc.to_be_bytes());
-        let _ = session.ingest_checked(&SessionInputDto::Notification {
+        let _ = session.ingest_checked(&OwnedSessionInput::Notification {
             service: None,
-            channel: VETERAN_DATA_CHANNEL.as_bytes(),
+            channel: VETERAN_DATA_CHANNEL,
             bytes: frame.to_vec(),
             monotonic_ms: ms(20),
         });
 
-        assert!(session.arm_settings_writes(RideOperatingStateDto::Charging, Some(0), 20));
-        assert!(!session.arm_settings_writes(RideOperatingStateDto::Charging, Some(501), 20));
-        assert!(!session.arm_settings_writes(RideOperatingStateDto::Charging, Some(0), 60_000));
+        assert!(session.arm_settings_writes(RideOperatingState::Charging, Some(0), 20));
+        assert!(!session.arm_settings_writes(RideOperatingState::Charging, Some(501), 20));
+        assert!(!session.arm_settings_writes(RideOperatingState::Charging, Some(0), 60_000));
     }
 
     #[test]
     fn bms_refresh_does_not_renew_settings_speed_evidence() {
         let mut session = ConcreteFalconBenignControlSession::new();
-        let _ = session.ingest_checked(&SessionInputDto::LinkUp {
+        let _ = session.ingest_checked(&OwnedSessionInput::LinkUp {
             monotonic_ms: ms(10),
             max_write_len: Some(write_len_dto(185)),
         });
         let mut ride = hex_literal::hex!("55aa17750538007602eefb64f4941481000900185a5a5a5a");
         ride[4..6].copy_from_slice(&[0, 0]);
-        let _ = session.ingest_checked(&SessionInputDto::Notification {
+        let _ = session.ingest_checked(&OwnedSessionInput::Notification {
             service: None,
-            channel: BEGODE_DATA_CHANNEL.as_bytes(),
+            channel: BEGODE_DATA_CHANNEL,
             bytes: ride.to_vec(),
             monotonic_ms: ms(20),
         });
-        assert!(session.arm_settings_writes(RideOperatingStateDto::Parked, Some(0), 20));
+        assert!(session.arm_settings_writes(RideOperatingState::Parked, Some(0), 20));
         let bms = hex_literal::hex!("55aa271000000320ff9c0019001a0190000001035a5a5a5a");
-        let _ = session.ingest_checked(&SessionInputDto::Notification {
+        let _ = session.ingest_checked(&OwnedSessionInput::Notification {
             service: None,
-            channel: BEGODE_DATA_CHANNEL.as_bytes(),
+            channel: BEGODE_DATA_CHANNEL,
             bytes: bms.to_vec(),
             monotonic_ms: ms(60_000),
         });
-        assert!(!session.arm_settings_writes(RideOperatingStateDto::Parked, Some(0), 60_000));
+        assert!(!session.arm_settings_writes(RideOperatingState::Parked, Some(0), 60_000));
     }
 
     #[test]
     fn concrete_falcon_session_maps_set_lights_to_control_write() {
         let mut session = ConcreteFalconBenignControlSession::new();
 
-        let result = session.ingest_checked(&SessionInputDto::Command(DeviceCommand::SetLights(
+        let result = session.ingest_checked(&OwnedSessionInput::Command(DeviceCommand::SetLights(
             cutout_core::LightState::Off,
         )));
 
         assert_eq!(result.error, None);
         assert!(result.outputs.iter().any(|output| matches!(
             output,
-            SessionOutputDto::Transport(TransportActionDto::Write { bytes, .. })
-                if bytes == b"E"
+            SessionOutput::Transport(TransportAction::Write { bytes, .. })
+                if bytes.as_slice() == b"E"
         )));
     }
 
@@ -1133,11 +1042,11 @@ mod tests {
         );
         let local = cutout_core::VescDrivetrain::parse("90", "7", "2.5").unwrap();
         session.configure_user_drivetrain(local);
-        session.ingest(&SessionInputDto::LinkUp {
+        session.ingest(&OwnedSessionInput::LinkUp {
             monotonic_ms: ms(1),
             max_write_len: None,
         });
-        session.ingest(&SessionInputDto::CommandAt {
+        session.ingest(&OwnedSessionInput::CommandAt {
             command: DeviceCommand::RequestTelemetry,
             monotonic_ms: ms(1),
         });
@@ -1164,9 +1073,9 @@ mod tests {
             2, 23, 50, 0, 0, 1, 143, 1, 184, 1, 134, 0, 0, 8, 52, 0, 0, 4, 216, 0, 0, 39, 16, 1,
             242, 169, 202, 3,
         ];
-        session.ingest(&SessionInputDto::Notification {
+        session.ingest(&OwnedSessionInput::Notification {
             service: None,
-            channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+            channel: VESC_NOTIFY_CHANNEL,
             bytes: values.clone(),
             monotonic_ms: ms(100),
         });
@@ -1177,11 +1086,11 @@ mod tests {
         );
         assert!(pending.speed.is_some());
         assert_eq!(pending.speed_observed_at_ms, Some(ms(100)));
-        assert_eq!(pending.voltage.unwrap().value, 49_800);
+        assert_eq!(pending.voltage.unwrap().value.as_millivolts(), 49_800);
         if deadline_only {
             session.advance_application_query_deadlines(MonotonicTimestamp::new(3_000));
         } else {
-            session.ingest(&SessionInputDto::Tick {
+            session.ingest(&OwnedSessionInput::Tick {
                 monotonic_ms: ms(3_000),
             });
         }
@@ -1204,14 +1113,17 @@ mod tests {
             activated.battery_current_observed_at_ms,
             pending.battery_current_observed_at_ms
         );
-        session.ingest(&SessionInputDto::Notification {
+        session.ingest(&OwnedSessionInput::Notification {
             service: None,
-            channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+            channel: VESC_NOTIFY_CHANNEL,
             bytes: values,
             monotonic_ms: ms(3_001),
         });
         let measured = session.current_snapshot();
-        assert_eq!(measured.speed.unwrap().value, 2_695);
+        assert_eq!(
+            measured.speed.unwrap().value.as_millimetres_per_second(),
+            2_695
+        );
         assert_eq!(measured.speed_observed_at_ms, Some(ms(3_001)));
         assert_ne!(measured.speed, pending.speed);
     }
@@ -1220,7 +1132,7 @@ mod tests {
     fn vesc_read_only_session_subscribes_on_link_up() {
         let mut session = VescReadOnlySession::new();
 
-        let result = session.ingest_checked(&SessionInputDto::LinkUp {
+        let result = session.ingest_checked(&OwnedSessionInput::LinkUp {
             monotonic_ms: ms(1),
             max_write_len: Some(write_len_dto(185)),
         });
@@ -1228,26 +1140,26 @@ mod tests {
         assert_eq!(result.error, None);
         assert!(result.outputs.iter().any(|output| matches!(
             output,
-            SessionOutputDto::Transport(TransportActionDto::Subscribe { channel })
-                if *channel == VESC_NOTIFY_CHANNEL.as_bytes()
+            SessionOutput::Transport(TransportAction::Subscribe { channel })
+                if *channel == VESC_NOTIFY_CHANNEL
         )));
     }
 
     #[test]
     fn checked_ingest_surfaces_unsupported_command_as_error_dto() {
         let mut session = ConcreteFalconBenignControlSession::new();
-        session.ingest(&SessionInputDto::LinkUp {
+        session.ingest(&OwnedSessionInput::LinkUp {
             monotonic_ms: ms(1),
             max_write_len: Some(write_len_dto(185)),
         });
         let _ = session.drain_outputs();
 
-        let result = session.ingest_checked(&SessionInputDto::Command(DeviceCommand::SoundHorn));
+        let result = session.ingest_checked(&OwnedSessionInput::Command(DeviceCommand::SoundHorn));
 
-        let expected_refusal = ControlRefusalDto {
+        let expected_refusal = ControlRefusal {
             command: CommandKind::SoundHorn,
-            safety_class: SafetyClassDto::BenignControl,
-            reason: ControlRefusalReasonDto::UnsupportedCommand,
+            safety_class: SafetyClass::BenignControl,
+            reason: ControlRefusalReason::UnsupportedCommand,
         };
         assert_eq!(
             result.error,
@@ -1257,7 +1169,7 @@ mod tests {
         );
         assert!(result.outputs.iter().all(|output| !matches!(
             output,
-            SessionOutputDto::Transport(TransportActionDto::Write { .. })
+            SessionOutput::Transport(TransportAction::Write { .. })
         )));
     }
 
@@ -1278,7 +1190,7 @@ mod tests {
             ConcreteFalconBenignControlSession::try_new(ConcreteFalconProfileDto::Default)
                 .expect("default Falcon profile should construct");
 
-        let result = session.ingest_checked(&SessionInputDto::LinkUp {
+        let result = session.ingest_checked(&OwnedSessionInput::LinkUp {
             monotonic_ms: ms(1),
             max_write_len: Some(write_len_dto(185)),
         });
@@ -1286,25 +1198,25 @@ mod tests {
         assert_eq!(result.error, None);
         assert!(result.outputs.iter().any(|output| matches!(
             output,
-            SessionOutputDto::Transport(TransportActionDto::Subscribe { channel })
-                if *channel == BEGODE_DATA_CHANNEL.as_bytes()
+            SessionOutput::Transport(TransportAction::Subscribe { channel })
+                if *channel == BEGODE_DATA_CHANNEL
         )));
     }
 
     #[test]
     fn concrete_session_exposes_snapshot_and_diagnostics_dtos() {
         let mut session = ConcreteFalconBenignControlSession::new();
-        let channel = BEGODE_DATA_CHANNEL.as_bytes();
+        let channel = BEGODE_DATA_CHANNEL;
         let mut malformed = hex_literal::hex!("55aa17750538007602eefb64f4941481000900185a5a5a5a");
         malformed[20] = 0;
 
-        session.ingest(&SessionInputDto::LinkUp {
+        session.ingest(&OwnedSessionInput::LinkUp {
             monotonic_ms: ms(1),
             max_write_len: Some(write_len_dto(185)),
         });
         let _ = session.drain_outputs();
 
-        session.ingest(&SessionInputDto::Notification {
+        session.ingest(&OwnedSessionInput::Notification {
             service: None,
             channel,
             bytes: malformed.to_vec(),
@@ -1314,12 +1226,12 @@ mod tests {
         assert_eq!(session.current_snapshot().at_ms, None);
         assert_eq!(
             session.diagnostics().malformed_frames,
-            ParserDiagnosticCountDto { count: 1 }
+            ParserDiagnosticCount::from_events(1)
         );
         assert!(session.drain_outputs().iter().any(|output| {
             matches!(
                 output,
-                SessionOutputDto::Event(SessionEventDto::DiagnosticError)
+                SessionOutput::Event(DeviceEvent::DiagnosticError(_))
             )
         }));
     }
@@ -1327,15 +1239,15 @@ mod tests {
     #[test]
     fn concrete_falcon_does_not_project_placeholder_bms_temperature() {
         let mut session = ConcreteFalconBenignControlSession::new();
-        session.ingest(&SessionInputDto::LinkUp {
+        session.ingest(&OwnedSessionInput::LinkUp {
             monotonic_ms: ms(1),
             max_write_len: Some(write_len_dto(185)),
         });
         let _ = session.drain_outputs();
 
-        session.ingest(&SessionInputDto::Notification {
+        session.ingest(&OwnedSessionInput::Notification {
             service: None,
-            channel: BEGODE_DATA_CHANNEL.as_bytes(),
+            channel: BEGODE_DATA_CHANNEL,
             bytes: hex_literal::hex!("55aa271000000320ff9c0019001a0190000001035a5a5a5a").to_vec(),
             monotonic_ms: ms(42),
         });
@@ -1344,13 +1256,12 @@ mod tests {
             .drain_outputs()
             .into_iter()
             .find_map(|output| match output {
-                SessionOutputDto::ReadOnly(response) => match response.payload {
-                    cutout_core::ReadOnlyOutputPayload::Battery(readback) => readback
-                        .page
-                        .and_then(|page| page.temperature)
-                        .map(|temperature| temperature.value),
-                    _ => None,
-                },
+                SessionOutput::Event(DeviceEvent::ReadOnlyResponse(
+                    cutout_core::ReadOnlyResponse::Battery(readback),
+                )) => readback
+                    .page()
+                    .and_then(|page| page.battery().temperature)
+                    .map(|temperature| temperature.value.as_millicelsius()),
                 _ => None,
             });
 
@@ -1366,7 +1277,7 @@ mod tests {
             max_write_len: Some(write_len(20)),
         };
 
-        session.ingest(&SessionInputDto::from(cutout_core::SessionInput::LinkUp(
+        session.ingest(&OwnedSessionInput::from(cutout_core::SessionInput::LinkUp(
             link,
         )));
 

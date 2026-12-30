@@ -43,6 +43,126 @@ pub enum SessionInput<'a> {
     Command(DeviceCommand),
 }
 
+/// Owned session input for transport hosts and cross-boundary callers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum OwnedSessionInput {
+    /// The underlying transport link is available.
+    LinkUp {
+        /// Host monotonic connection timestamp.
+        monotonic_ms: MonotonicTimestamp,
+
+        /// Maximum write payload length reported by the host, when known.
+        max_write_len: Option<crate::TransportWriteLimit>,
+    },
+
+    /// The underlying transport link is no longer available.
+    LinkDown,
+
+    /// Notification bytes received from a transport endpoint.
+    Notification {
+        /// Transport endpoint that produced the bytes.
+        channel: GattChannel,
+
+        /// GATT service that produced the bytes, when the host reported one.
+        service: Option<GattChannel>,
+
+        /// Owned notification payload.
+        bytes: Vec<u8>,
+
+        /// Host monotonic receive timestamp.
+        monotonic_ms: MonotonicTimestamp,
+    },
+
+    /// Timer tick supplied by the host.
+    Tick {
+        /// Host monotonic tick timestamp.
+        monotonic_ms: MonotonicTimestamp,
+    },
+
+    /// Command requested by the host application.
+    Command(DeviceCommand),
+
+    /// Command requested by the host application at an explicit host timestamp.
+    CommandAt {
+        /// Typed command requested by the host application.
+        command: DeviceCommand,
+
+        /// Host monotonic command timestamp.
+        monotonic_ms: MonotonicTimestamp,
+    },
+}
+
+impl From<SessionInput<'_>> for OwnedSessionInput {
+    fn from(input: SessionInput<'_>) -> Self {
+        match input {
+            SessionInput::LinkUp(link) => Self::LinkUp {
+                monotonic_ms: link.monotonic_ms,
+                max_write_len: link.max_write_len,
+            },
+            SessionInput::LinkDown => Self::LinkDown,
+            SessionInput::Notification {
+                channel,
+                service,
+                bytes,
+                monotonic_ms,
+            } => Self::Notification {
+                channel,
+                service,
+                bytes: bytes.to_vec(),
+                monotonic_ms,
+            },
+            SessionInput::Tick { monotonic_ms } => Self::Tick { monotonic_ms },
+            SessionInput::Command(command) => Self::Command(command),
+        }
+    }
+}
+
+impl OwnedSessionInput {
+    /// Borrows this owned input as a core session input for immediate reactor use.
+    #[must_use]
+    pub fn as_session_input(&self) -> SessionInput<'_> {
+        match self {
+            Self::LinkUp {
+                monotonic_ms,
+                max_write_len,
+            } => SessionInput::LinkUp(LinkInfo {
+                monotonic_ms: *monotonic_ms,
+                max_write_len: *max_write_len,
+            }),
+            Self::LinkDown => SessionInput::LinkDown,
+            Self::Notification {
+                channel,
+                service,
+                bytes,
+                monotonic_ms,
+            } => SessionInput::Notification {
+                channel: *channel,
+                service: *service,
+                bytes: bytes.as_slice(),
+                monotonic_ms: *monotonic_ms,
+            },
+            Self::Tick { monotonic_ms } => SessionInput::Tick {
+                monotonic_ms: *monotonic_ms,
+            },
+            Self::Command(command) | Self::CommandAt { command, .. } => {
+                SessionInput::Command(*command)
+            }
+        }
+    }
+
+    /// Returns the host monotonic timestamp carried by this input, if any.
+    #[must_use]
+    pub const fn monotonic_ms(&self) -> Option<MonotonicTimestamp> {
+        match self {
+            Self::LinkUp { monotonic_ms, .. }
+            | Self::Tick { monotonic_ms }
+            | Self::Notification { monotonic_ms, .. }
+            | Self::CommandAt { monotonic_ms, .. } => Some(*monotonic_ms),
+            Self::Command(_) | Self::LinkDown => None,
+        }
+    }
+}
+
 /// Identity of one read-only application-discovery query within a connection attempt.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ApplicationQueryId(u64);

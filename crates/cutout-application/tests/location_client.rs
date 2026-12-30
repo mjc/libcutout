@@ -1,5 +1,5 @@
 use cutout_application::location::{PhoneLocationSample, PhoneLocationState};
-use cutout_core::{ValueSourceDto, VerificationStatusDto};
+use cutout_core::{ValueSource, VerificationStatus};
 use cutout_ride_maps::{TELEMETRY_FRESHNESS_MILLISECONDS, TelemetryFreshness};
 
 fn sample() -> PhoneLocationSample {
@@ -23,9 +23,9 @@ fn receipt_clock_controls_freshness_and_clear_removes_old_capture_context() {
     let location = PhoneLocationState::default();
     let snapshot = location.ingest(sample(), Some(100));
     let speed = snapshot.gps_speed.unwrap();
-    assert_eq!(speed.value, 2_500);
-    assert_eq!(speed.source, ValueSourceDto::Reported);
-    assert_eq!(speed.verification, VerificationStatusDto::SourceVerified);
+    assert_eq!(speed.value.as_millimetres_per_second(), 2_500);
+    assert_eq!(speed.source, ValueSource::Reported);
+    assert_eq!(speed.verification, VerificationStatus::SourceVerified);
     assert_eq!(
         location
             .current_readback_at(100 + TELEMETRY_FRESHNESS_MILLISECONDS)

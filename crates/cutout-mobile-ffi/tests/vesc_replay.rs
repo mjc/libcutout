@@ -1,46 +1,46 @@
 #![cfg_attr(test, allow(clippy::disallowed_macros))]
 
 use cutout_core::{
-    MonotonicMillisDto, NotificationEvidenceDto, NotificationIngestOutcomeDto, SessionEventDto,
-    SessionInputDto, SessionOutputDto, TransportWriteLimitDto,
+    DeviceEvent, GattChannel, MonotonicTimestamp, NotificationEvidence, NotificationIngestOutcome,
+    OwnedSessionInput, SessionOutput, TransportWriteLimit,
 };
 use cutout_protocols::VescReadOnlySession;
 use serde_json::Value;
 
 fn classify_ingest(
-    ingest: &NotificationIngestOutcomeDto,
-) -> (&'static str, Option<&NotificationEvidenceDto>) {
+    ingest: &NotificationIngestOutcome,
+) -> (&'static str, Option<&NotificationEvidence>) {
     match ingest {
-        NotificationIngestOutcomeDto::SemanticEvents { notification, .. } => {
+        NotificationIngestOutcome::SemanticEvents { notification, .. } => {
             ("SemanticEvents", Some(notification))
         }
-        NotificationIngestOutcomeDto::BufferedFragment(notification) => {
+        NotificationIngestOutcome::BufferedFragment(notification) => {
             ("BufferedFragment", Some(notification))
         }
-        NotificationIngestOutcomeDto::ParserDiagnostic { notification, .. } => {
+        NotificationIngestOutcome::ParserDiagnostic { notification, .. } => {
             ("ParserDiagnostic", Some(notification))
         }
-        NotificationIngestOutcomeDto::KnownReserved { notification, .. } => {
+        NotificationIngestOutcome::KnownReserved { notification, .. } => {
             ("KnownReserved", Some(notification))
         }
-        NotificationIngestOutcomeDto::ParserGap { notification, .. } => {
+        NotificationIngestOutcome::ParserGap { notification, .. } => {
             ("ParserGap", Some(notification))
         }
-        NotificationIngestOutcomeDto::Ignored { .. } => ("Ignored", None),
+        NotificationIngestOutcome::Ignored { .. } => ("Ignored", None),
     }
 }
 
-fn channel_array(bytes: &[u8]) -> [u8; 16] {
-    bytes.try_into().expect("16-byte GATT channel UUID")
+fn channel_uuid(bytes: &[u8]) -> GattChannel {
+    GattChannel::from_bytes(bytes.try_into().expect("16-byte GATT channel UUID"))
 }
 
-fn fresh_refloat_event_count(outputs: &[SessionOutputDto]) -> usize {
+fn fresh_refloat_event_count(outputs: &[SessionOutput]) -> usize {
     outputs
         .iter()
         .filter(|output| {
             matches!(
                 output,
-                SessionOutputDto::Event(SessionEventDto::Telemetry(delta))
+                SessionOutput::Event(DeviceEvent::Telemetry(delta))
                     if delta.operating_state.is_some()
                         && delta.operating_mode.is_some()
                         && delta.footpad.is_some()
@@ -54,9 +54,9 @@ fn shared_vesc_fixture_replays_through_protocols_session() {
     let fixture = load_fixture();
     assert_eq!(fixture["version"], 1);
     let mut session = VescReadOnlySession::new();
-    let link = session.ingest_checked(&SessionInputDto::LinkUp {
-        monotonic_ms: MonotonicMillisDto { milliseconds: 0 },
-        max_write_len: Some(TransportWriteLimitDto { bytes: 20 }),
+    let link = session.ingest_checked(&OwnedSessionInput::LinkUp {
+        monotonic_ms: MonotonicTimestamp::new(0),
+        max_write_len: Some(TransportWriteLimit::from_bytes(20)),
     });
     assert_eq!(link.error, None);
     let mut previous_time = 0;
@@ -69,18 +69,18 @@ fn shared_vesc_fixture_replays_through_protocols_session() {
         previous_time = at;
         let bytes = byte_array(&notification["bytes"]);
         assert!(bytes.len() <= 1024);
-        let channel = channel_array(&byte_array(&notification["channel"]));
-        let step = session.ingest_checked(&SessionInputDto::Notification {
+        let channel = channel_uuid(&byte_array(&notification["channel"]));
+        let step = session.ingest_checked(&OwnedSessionInput::Notification {
             channel,
             service: None,
             bytes: bytes.clone(),
-            monotonic_ms: MonotonicMillisDto { milliseconds: at },
+            monotonic_ms: MonotonicTimestamp::new(at),
         });
         assert_eq!(step.error, None, "{}", notification["name"]);
         assert_eq!(
             step.outputs
                 .iter()
-                .filter(|output| matches!(output, SessionOutputDto::NotificationIngest(_)))
+                .filter(|output| matches!(output, SessionOutput::NotificationIngest(_)))
                 .count() as u64,
             notification["ingest_count"].as_u64().expect("ingest count"),
             "{}: every coalesced reply crosses the session boundary",
@@ -90,7 +90,7 @@ fn shared_vesc_fixture_replays_through_protocols_session() {
             .outputs
             .iter()
             .find_map(|output| match output {
-                SessionOutputDto::NotificationIngest(outcome) => Some(outcome),
+                SessionOutput::NotificationIngest(outcome) => Some(outcome),
                 _ => None,
             })
             .unwrap_or_else(|| {
@@ -122,20 +122,24 @@ fn shared_vesc_fixture_replays_through_protocols_session() {
         if let Some(evidence) = notification_evidence {
             assert_eq!(evidence.channel, channel);
             assert!(
-                evidence.len.bytes <= bytes.len(),
+                evidence.len.as_bytes() <= bytes.len(),
                 "frame-level ingest evidence cannot exceed its source notification"
             );
-            assert_eq!(evidence.monotonic_ms.milliseconds, at);
+            assert_eq!(evidence.monotonic_ms.get(), at);
         }
         let snapshot = session.current_snapshot();
         assert_eq!(
-            snapshot.voltage.map(|reading| i64::from(reading.value)),
+            snapshot
+                .voltage
+                .map(|reading| i64::from(reading.value.as_millivolts())),
             notification["voltage_mv"].as_i64(),
             "{}",
             notification["name"]
         );
         assert_eq!(
-            snapshot.speed.map(|reading| i64::from(reading.value)),
+            snapshot
+                .speed
+                .map(|reading| i64::from(reading.value.as_millimetres_per_second())),
             notification["speed_mmps"].as_i64(),
             "{}",
             notification["name"]
@@ -160,13 +164,13 @@ fn complete_refloat_descriptor_survives_every_notification_split() {
     let descriptor_bytes = byte_array(&descriptor["bytes"]);
     let realtime_bytes = byte_array(&realtime["bytes"]);
     assert_eq!(descriptor_bytes.len(), 393);
-    let channel = channel_array(&byte_array(&descriptor["channel"]));
+    let channel = channel_uuid(&byte_array(&descriptor["channel"]));
 
     for split in 1..descriptor_bytes.len() {
         let mut session = VescReadOnlySession::new();
-        let link = session.ingest_checked(&SessionInputDto::LinkUp {
-            monotonic_ms: MonotonicMillisDto { milliseconds: 0 },
-            max_write_len: Some(TransportWriteLimitDto { bytes: 20 }),
+        let link = session.ingest_checked(&OwnedSessionInput::LinkUp {
+            monotonic_ms: MonotonicTimestamp::new(0),
+            max_write_len: Some(TransportWriteLimit::from_bytes(20)),
         });
         assert_eq!(link.error, None);
         for (index, bytes) in [
@@ -177,19 +181,29 @@ fn complete_refloat_descriptor_survives_every_notification_split() {
         .into_iter()
         .enumerate()
         {
-            let step = session.ingest_checked(&SessionInputDto::Notification {
+            let step = session.ingest_checked(&OwnedSessionInput::Notification {
                 channel,
                 service: None,
                 bytes,
-                monotonic_ms: MonotonicMillisDto {
-                    milliseconds: u64::try_from(index + 1).expect("small split index"),
-                },
+                monotonic_ms: MonotonicTimestamp::new(
+                    u64::try_from(index + 1).expect("small split index"),
+                ),
             });
             assert_eq!(step.error, None, "split {split}, part {index}");
         }
         let snapshot = session.current_snapshot();
-        assert_eq!(snapshot.speed.map(|reading| reading.value), Some(10_000));
-        assert_eq!(snapshot.voltage.map(|reading| reading.value), Some(75_500));
+        assert_eq!(
+            snapshot
+                .speed
+                .map(|reading| reading.value.as_millimetres_per_second()),
+            Some(10_000)
+        );
+        assert_eq!(
+            snapshot
+                .voltage
+                .map(|reading| reading.value.as_millivolts()),
+            Some(75_500)
+        );
     }
 }
 

@@ -531,10 +531,6 @@ fn assert_vesc_battery_projection(
         snapshot.battery_level_reported,
         before.battery_level_reported
     );
-    assert_eq!(
-        cutout_core::TelemetrySnapshotDto::from(*snapshot).battery_level_estimated,
-        snapshot.battery_level_estimated.map(Into::into)
-    );
 }
 
 #[test]
@@ -1299,8 +1295,6 @@ fn falcon_snapshot_distinguishes_omitted_invalid_and_valid_pwm() {
             expected
         );
         assert_eq!(snapshot.at_ms, Some(delta.at_ms));
-        let projected = cutout_core::TelemetryDeltaDto::from(delta);
-        assert_eq!(projected.pwm, delta.pwm.map(Into::into));
     }
 }
 

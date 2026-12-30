@@ -96,11 +96,9 @@ impl DeviceConnectionSession {
         let step = self
             .ingest_validated(
                 token,
-                &cutout_core::SessionInputDto::CommandAt {
+                &cutout_core::OwnedSessionInput::CommandAt {
                     command,
-                    monotonic_ms: cutout_core::MonotonicMillisDto {
-                        milliseconds: at.get(),
-                    },
+                    monotonic_ms: at,
                 },
             )
             .ok_or(DeviceActionSubmissionError::ConnectionUnavailable)?;
@@ -116,7 +114,7 @@ impl DeviceConnectionSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cutout_core::{DeviceActionStatus, SessionInputDto, SessionOutput, TransportAction};
+    use cutout_core::{DeviceActionStatus, OwnedSessionInput, SessionOutput, TransportAction};
 
     #[test]
     fn action_catalog_publishes_initial_next_step_without_a_request() {
@@ -166,7 +164,7 @@ mod tests {
         );
     }
 
-    fn gyro_readback(phase: u8, at: u64) -> SessionInputDto {
+    fn gyro_readback(phase: u8, at: u64) -> OwnedSessionInput {
         let mut frame = vec![0_u8; 75];
         frame[..4].copy_from_slice(&[0xdc, 0x5a, 0x5c, 71]);
         frame[28..30].copy_from_slice(&43_000_u16.to_be_bytes());
@@ -174,11 +172,11 @@ mod tests {
         frame[56] = phase;
         let checksum = crc32fast::hash(&frame[..71]);
         frame[71..].copy_from_slice(&checksum.to_be_bytes());
-        SessionInputDto::Notification {
+        OwnedSessionInput::Notification {
             service: None,
-            channel: crate::VETERAN_DATA_CHANNEL.as_bytes(),
+            channel: crate::VETERAN_DATA_CHANNEL,
             bytes: frame,
-            monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: at },
+            monotonic_ms: cutout_core::MonotonicTimestamp::new(at),
         }
     }
 
@@ -296,11 +294,11 @@ mod tests {
                     owner
                         .ingest(
                             &token,
-                            &SessionInputDto::Notification {
+                            &OwnedSessionInput::Notification {
                                 service: None,
-                                channel: crate::VETERAN_DATA_CHANNEL.as_bytes(),
+                                channel: crate::VETERAN_DATA_CHANNEL,
                                 bytes: frame,
-                                monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 10 },
+                                monotonic_ms: cutout_core::MonotonicTimestamp::new(10),
                             },
                         )
                         .unwrap();
@@ -330,11 +328,11 @@ mod tests {
         frame[28..30].copy_from_slice(&43_000_u16.to_be_bytes());
         let _ = owner.ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: crate::VETERAN_DATA_CHANNEL.as_bytes(),
+                channel: crate::VETERAN_DATA_CHANNEL,
                 bytes: frame,
-                monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 2 },
+                monotonic_ms: cutout_core::MonotonicTimestamp::new(2),
             },
         );
         assert!(!owner.validation_authorized());

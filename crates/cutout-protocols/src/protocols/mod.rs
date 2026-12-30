@@ -49,10 +49,9 @@ use core::fmt;
 use cutout_core::{
     BatteryCurrent, BatteryReadback, Capabilities, CommandKind, ControlRefusal,
     ControlRefusalReason, DeviceEvent, FaultHistoryReadback, GattChannel, GattFingerprint,
-    HostSession, LinkInfo, Measured, MonotonicTimestamp, ParserDiagnosticsDto, ProtocolSession,
-    ReadOnlyResponse, SafetyClass, SessionInput, SessionInputDto, SessionOutput, SettingsReadback,
-    TelemetrySnapshotDto, TransportAction, ValueQuality, ValueSource, VehicleKind,
-    VerificationStatus,
+    HostSession, LinkInfo, Measured, MonotonicTimestamp, OwnedSessionInput, ParserDiagnostics,
+    ProtocolSession, ReadOnlyResponse, SafetyClass, SessionInput, SessionOutput, SettingsReadback,
+    TelemetrySnapshot, TransportAction, ValueQuality, ValueSource, VehicleKind, VerificationStatus,
 };
 use thiserror::Error;
 
@@ -646,11 +645,9 @@ impl CatalogProtocolSession {
 
     /// Drives one typed input through `HostSession`, returning outputs, refusal, and BMS summaries.
     #[must_use]
-    pub fn ingest_typed(&mut self, input: &SessionInputDto) -> DeviceSessionStep {
-        if let SessionInputDto::CommandAt { monotonic_ms, .. } = input {
-            self.host
-                .session_mut()
-                .observe_host_time(MonotonicTimestamp::new(monotonic_ms.milliseconds));
+    pub fn ingest_typed(&mut self, input: &OwnedSessionInput) -> DeviceSessionStep {
+        if let OwnedSessionInput::CommandAt { monotonic_ms, .. } = input {
+            self.host.session_mut().observe_host_time(*monotonic_ms);
         }
         let capabilities = self.metadata.capabilities;
         self.host.ingest(input.as_session_input());
@@ -659,20 +656,20 @@ impl CatalogProtocolSession {
 
     /// Drives one typed input and projects the step into the FFI-ready result DTO.
     #[must_use]
-    pub fn ingest_checked(&mut self, input: &SessionInputDto) -> ConcreteSessionStepResultDto {
+    pub fn ingest_checked(&mut self, input: &OwnedSessionInput) -> ConcreteSessionStepResultDto {
         self.ingest_typed(input).into()
     }
 
     /// Returns the latest projected telemetry snapshot.
     #[must_use]
-    pub fn current_snapshot(&self) -> TelemetrySnapshotDto {
-        self.host.current_snapshot().into()
+    pub fn current_snapshot(&self) -> TelemetrySnapshot {
+        self.host.current_snapshot()
     }
 
     /// Returns parser diagnostics for this session.
     #[must_use]
-    pub fn diagnostics(&self) -> ParserDiagnosticsDto {
-        self.host.diagnostics().into()
+    pub fn diagnostics(&self) -> ParserDiagnostics {
+        self.host.diagnostics()
     }
 }
 

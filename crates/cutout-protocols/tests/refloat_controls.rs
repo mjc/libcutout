@@ -5,9 +5,8 @@
 //! layouts with an independent CRC-16/XMODEM implementation.
 
 use cutout_core::{
-    DeviceCommand, DeviceSettingValue, MonotonicMillisDto, MonotonicTimestamp, ProtocolFamily,
-    SessionInputDto, SessionOutput, SettingCommandStatus, SettingId, SettingTransportStatus,
-    TransportAction,
+    DeviceCommand, DeviceSettingValue, MonotonicTimestamp, OwnedSessionInput, ProtocolFamily,
+    SessionOutput, SettingCommandStatus, SettingId, SettingTransportStatus, TransportAction,
 };
 use cutout_protocols::{DeviceConnectionSession, DeviceDetectionEvent, VESC_NOTIFY_CHANNEL};
 
@@ -94,11 +93,11 @@ fn notification(
 ) {
     if let Some(step) = owner.ingest(
         token,
-        &SessionInputDto::Notification {
+        &OwnedSessionInput::Notification {
             service: None,
-            channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+            channel: VESC_NOTIFY_CHANNEL,
             bytes,
-            monotonic_ms: MonotonicMillisDto { milliseconds: at },
+            monotonic_ms: MonotonicTimestamp::new(at),
         },
     ) {
         assert!(
@@ -163,8 +162,8 @@ fn vesc_session_with_startup() -> (
     let startup = owner
         .ingest(
             &token,
-            &SessionInputDto::LinkUp {
-                monotonic_ms: MonotonicMillisDto { milliseconds: 2 },
+            &OwnedSessionInput::LinkUp {
+                monotonic_ms: MonotonicTimestamp::new(2),
                 max_write_len: None,
             },
         )
@@ -249,7 +248,7 @@ fn vesc_application_discovery_requires_valid_info_and_resets_with_the_connection
             owner.snapshot().identity.unwrap().vesc_application,
             Some(expected)
         );
-        owner.ingest(&token, &SessionInputDto::LinkDown).unwrap();
+        owner.ingest(&token, &OwnedSessionInput::LinkDown).unwrap();
         assert_eq!(
             owner.snapshot().identity.unwrap().vesc_application,
             Some(VescApplicationDiscovery::Pending)
@@ -441,11 +440,11 @@ fn firmware_configurations_keep_their_own_preflight_receipts_and_full_image_read
         let unrelated = owner
             .ingest(
                 &token,
-                &SessionInputDto::Notification {
+                &OwnedSessionInput::Notification {
                     service: None,
-                    channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                    channel: VESC_NOTIFY_CHANNEL,
                     bytes: vesc_frame(&unrelated),
-                    monotonic_ms: MonotonicMillisDto { milliseconds: 24 },
+                    monotonic_ms: MonotonicTimestamp::new(24),
                 },
             )
             .unwrap();
@@ -454,11 +453,11 @@ fn firmware_configurations_keep_their_own_preflight_receipts_and_full_image_read
         let prepared = owner
             .ingest(
                 &token,
-                &SessionInputDto::Notification {
+                &OwnedSessionInput::Notification {
                     service: None,
-                    channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                    channel: VESC_NOTIFY_CHANNEL,
                     bytes: firmware_config_reply(get, baseline),
-                    monotonic_ms: MonotonicMillisDto { milliseconds: 25 },
+                    monotonic_ms: MonotonicTimestamp::new(25),
                 },
             )
             .unwrap();
@@ -595,11 +594,11 @@ fn newly_observed_configuration_change_revokes_a_queued_whole_image_mutation() {
     let prepared = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_frame(&preflight),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 24 },
+                monotonic_ms: MonotonicTimestamp::new(24),
             },
         )
         .unwrap();
@@ -638,9 +637,9 @@ fn explicit_settings_read_requests_only_config_without_mutating_it() {
     let step = owner
         .ingest(
             &token,
-            &SessionInputDto::CommandAt {
+            &OwnedSessionInput::CommandAt {
                 command: DeviceCommand::RequestSettings,
-                monotonic_ms: MonotonicMillisDto { milliseconds: 14 },
+                monotonic_ms: MonotonicTimestamp::new(14),
             },
         )
         .expect("settings request is a supported read-only command");
@@ -676,11 +675,11 @@ fn automatic_motor_config_probe_is_owned_and_unlocks_later_supported_settings() 
     let qualified = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_controller_7_values_reply(),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 3 },
+                monotonic_ms: MonotonicTimestamp::new(3),
             },
         )
         .expect("supported firmware and controller facts qualify configuration inventory");
@@ -704,8 +703,8 @@ fn automatic_motor_config_probe_is_owned_and_unlocks_later_supported_settings() 
     let tick = owner
         .ingest(
             &token,
-            &SessionInputDto::Tick {
-                monotonic_ms: MonotonicMillisDto { milliseconds: 102 },
+            &OwnedSessionInput::Tick {
+                monotonic_ms: MonotonicTimestamp::new(102),
             },
         )
         .expect("connected VESC session accepts timer ticks");
@@ -766,11 +765,11 @@ fn automatic_motor_config_probe_is_owned_and_unlocks_later_supported_settings() 
     let firmware = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_firmware_reply(7, 0),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 106 },
+                monotonic_ms: MonotonicTimestamp::new(106),
             },
         )
         .expect("supported firmware facts complete the firmware identity");
@@ -833,11 +832,11 @@ fn automatic_motor_config_probe_is_owned_and_unlocks_later_supported_settings() 
     let prepared = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: firmware_config_reply(14, MOTOR_DEFAULT),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 113 },
+                monotonic_ms: MonotonicTimestamp::new(113),
             },
         )
         .expect("the owned preflight read returns the complete motor image");
@@ -885,11 +884,11 @@ fn initial_config_read_cancellation_releases_slot_but_submitted_read_waits_for_r
     let initial = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_controller_7_values_reply(),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 14 },
+                monotonic_ms: MonotonicTimestamp::new(14),
             },
         )
         .unwrap();
@@ -908,9 +907,9 @@ fn initial_config_read_cancellation_releases_slot_but_submitted_read_waits_for_r
     let retry = owner
         .ingest(
             &token,
-            &SessionInputDto::CommandAt {
+            &OwnedSessionInput::CommandAt {
                 command: DeviceCommand::RequestSettings,
-                monotonic_ms: MonotonicMillisDto { milliseconds: 16 },
+                monotonic_ms: MonotonicTimestamp::new(16),
             },
         )
         .unwrap();
@@ -930,9 +929,9 @@ fn initial_config_read_cancellation_releases_slot_but_submitted_read_waits_for_r
     let blocked = owner
         .ingest(
             &token,
-            &SessionInputDto::CommandAt {
+            &OwnedSessionInput::CommandAt {
                 command: DeviceCommand::RequestSettings,
-                monotonic_ms: MonotonicMillisDto { milliseconds: 18 },
+                monotonic_ms: MonotonicTimestamp::new(18),
             },
         )
         .unwrap();
@@ -970,11 +969,11 @@ fn submitted_procedure_read_timeout_keeps_config_slot_until_reply() {
     let queued = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_frame(&preflight),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 24 },
+                monotonic_ms: MonotonicTimestamp::new(24),
             },
         )
         .unwrap();
@@ -997,10 +996,8 @@ fn submitted_procedure_read_timeout_keeps_config_slot_until_reply() {
     let expired = owner
         .ingest(
             &token,
-            &SessionInputDto::Tick {
-                monotonic_ms: MonotonicMillisDto {
-                    milliseconds: 2_023,
-                },
+            &OwnedSessionInput::Tick {
+                monotonic_ms: MonotonicTimestamp::new(2_023),
             },
         )
         .unwrap();
@@ -1012,11 +1009,9 @@ fn submitted_procedure_read_timeout_keeps_config_slot_until_reply() {
     let blocked = owner
         .ingest(
             &token,
-            &SessionInputDto::CommandAt {
+            &OwnedSessionInput::CommandAt {
                 command: DeviceCommand::RequestSettings,
-                monotonic_ms: MonotonicMillisDto {
-                    milliseconds: 2_024,
-                },
+                monotonic_ms: MonotonicTimestamp::new(2_024),
             },
         )
         .unwrap();
@@ -1039,11 +1034,9 @@ fn submitted_procedure_read_timeout_keeps_config_slot_until_reply() {
     let allowed = owner
         .ingest(
             &token,
-            &SessionInputDto::CommandAt {
+            &OwnedSessionInput::CommandAt {
                 command: DeviceCommand::RequestSettings,
-                monotonic_ms: MonotonicMillisDto {
-                    milliseconds: 2_026,
-                },
+                monotonic_ms: MonotonicTimestamp::new(2_026),
             },
         )
         .unwrap();
@@ -1061,11 +1054,11 @@ fn queued_initial_config_read_is_invalidated_by_controller_replacement() {
     let initial = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_controller_7_values_reply(),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 14 },
+                monotonic_ms: MonotonicTimestamp::new(14),
             },
         )
         .unwrap();
@@ -1218,11 +1211,11 @@ fn parked_setting_write_requires_preflight_and_matching_fresh_readback() {
     let step = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_frame(&preflight),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 24 },
+                monotonic_ms: MonotonicTimestamp::new(24),
             },
         )
         .expect("verified connection accepts the preflight response");
@@ -1253,11 +1246,11 @@ fn parked_setting_write_requires_preflight_and_matching_fresh_readback() {
     let ack = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_frame(&acknowledged),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 26 },
+                monotonic_ms: MonotonicTimestamp::new(26),
             },
         )
         .expect("verified connection accepts firmware dispatch ACK");
@@ -1276,11 +1269,11 @@ fn parked_setting_write_requires_preflight_and_matching_fresh_readback() {
     readback.extend_from_slice(&expected);
     let _ = owner.ingest(
         &token,
-        &SessionInputDto::Notification {
+        &OwnedSessionInput::Notification {
             service: None,
-            channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+            channel: VESC_NOTIFY_CHANNEL,
             bytes: vesc_frame(&readback),
-            monotonic_ms: MonotonicMillisDto { milliseconds: 27 },
+            monotonic_ms: MonotonicTimestamp::new(27),
         },
     );
     let setting = owner
@@ -1301,9 +1294,9 @@ fn outstanding_config_refresh_blocks_mutation_and_missing_reads_are_not_retried(
     let read = owner
         .ingest(
             &token,
-            &SessionInputDto::CommandAt {
+            &OwnedSessionInput::CommandAt {
                 command: DeviceCommand::RequestSettings,
-                monotonic_ms: MonotonicMillisDto { milliseconds: 22 },
+                monotonic_ms: MonotonicTimestamp::new(22),
             },
         )
         .unwrap();
@@ -1350,8 +1343,8 @@ fn outstanding_config_refresh_blocks_mutation_and_missing_reads_are_not_retried(
         let step = silent
             .ingest(
                 &token,
-                &SessionInputDto::Tick {
-                    monotonic_ms: MonotonicMillisDto { milliseconds: at },
+                &OwnedSessionInput::Tick {
+                    monotonic_ms: MonotonicTimestamp::new(at),
                 },
             )
             .unwrap();
@@ -1414,11 +1407,11 @@ fn matching_config_before_all_host_receipts_does_not_retire_queued_writes() {
         let step = owner
             .ingest(
                 &token,
-                &SessionInputDto::Notification {
+                &OwnedSessionInput::Notification {
                     service: None,
-                    channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                    channel: VESC_NOTIFY_CHANNEL,
                     bytes: vesc_frame(&response),
-                    monotonic_ms: MonotonicMillisDto { milliseconds: 24 },
+                    monotonic_ms: MonotonicTimestamp::new(24),
                 },
             )
             .unwrap();
@@ -1486,11 +1479,11 @@ fn same_millisecond_preflight_readback_is_accepted_after_its_host_receipt() {
     let step = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_frame(&preflight),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 24 },
+                monotonic_ms: MonotonicTimestamp::new(24),
             },
         )
         .unwrap();
@@ -1534,11 +1527,11 @@ fn same_timestamp_config_generation_accepts_new_identical_reply_once() {
     let preflight = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_frame(&fresh_config),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 24 },
+                monotonic_ms: MonotonicTimestamp::new(24),
             },
         )
         .unwrap();
@@ -1573,11 +1566,11 @@ fn failed_final_read_receipt_preserves_submitted_mutation_and_fails_procedure() 
     let mutation_and_read = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_frame(&preflight),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 24 },
+                monotonic_ms: MonotonicTimestamp::new(24),
             },
         )
         .unwrap();
@@ -1634,11 +1627,11 @@ fn tick_cancellation_after_mutation_preserves_submission() {
     let mutation_and_read = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_frame(&preflight),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 24 },
+                monotonic_ms: MonotonicTimestamp::new(24),
             },
         )
         .unwrap();
@@ -1689,11 +1682,11 @@ fn protocol_tick_expiry_after_mutation_preserves_submission() {
     let next = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_frame(&preflight),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 24 },
+                monotonic_ms: MonotonicTimestamp::new(24),
             },
         )
         .unwrap();
@@ -1708,10 +1701,8 @@ fn protocol_tick_expiry_after_mutation_preserves_submission() {
     let _ = owner
         .ingest(
             &token,
-            &SessionInputDto::Tick {
-                monotonic_ms: MonotonicMillisDto {
-                    milliseconds: 2_023,
-                },
+            &OwnedSessionInput::Tick {
+                monotonic_ms: MonotonicTimestamp::new(2_023),
             },
         )
         .unwrap();
@@ -1753,11 +1744,11 @@ fn controller_replacement_after_mutation_preserves_submission() {
     let next = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_frame(&preflight),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 24 },
+                monotonic_ms: MonotonicTimestamp::new(24),
             },
         )
         .unwrap();
@@ -1810,11 +1801,11 @@ fn queued_verification_read_wakeup_uses_operation_deadline_after_arm_expires() {
     let next = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_frame(&preflight),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 24 },
+                monotonic_ms: MonotonicTimestamp::new(24),
             },
         )
         .unwrap();
@@ -1880,11 +1871,11 @@ fn complete_submission_survives_100ms_polling_until_readback() {
     let mutation_and_read = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_frame(&preflight),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 24 },
+                monotonic_ms: MonotonicTimestamp::new(24),
             },
         )
         .unwrap();
@@ -1978,11 +1969,11 @@ fn mode_change_after_preflight_submission_cancels_before_config_write() {
     let step = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_frame(&preflight),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 26 },
+                monotonic_ms: MonotonicTimestamp::new(26),
             },
         )
         .expect("verified connection accepts the preflight response");
@@ -2025,11 +2016,11 @@ fn whole_config_mismatch_fails_even_when_requested_field_matches() {
     preflight.extend_from_slice(baseline);
     let _ = owner.ingest(
         &token,
-        &SessionInputDto::Notification {
+        &OwnedSessionInput::Notification {
             service: None,
-            channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+            channel: VESC_NOTIFY_CHANNEL,
             bytes: vesc_frame(&preflight),
-            monotonic_ms: MonotonicMillisDto { milliseconds: 24 },
+            monotonic_ms: MonotonicTimestamp::new(24),
         },
     );
     assert!(owner.mark_setting_transport(
@@ -2056,11 +2047,11 @@ fn whole_config_mismatch_fails_even_when_requested_field_matches() {
     readback.extend_from_slice(&mismatched);
     let _ = owner.ingest(
         &token,
-        &SessionInputDto::Notification {
+        &OwnedSessionInput::Notification {
             service: None,
-            channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+            channel: VESC_NOTIFY_CHANNEL,
             bytes: vesc_frame(&readback),
-            monotonic_ms: MonotonicMillisDto { milliseconds: 26 },
+            monotonic_ms: MonotonicTimestamp::new(26),
         },
     );
     let setting = owner
@@ -2105,11 +2096,11 @@ fn preflight_transport_rejection_cancels_delayed_config_write() {
     let step = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_frame(&preflight),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 24 },
+                monotonic_ms: MonotonicTimestamp::new(24),
             },
         )
         .expect("verified connection accepts the preflight response");
@@ -2186,11 +2177,11 @@ fn changed_preflight_baseline_cancels_without_sending_a_config_write() {
     let step = owner
         .ingest(
             &token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes: vesc_frame(&response),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 24 },
+                monotonic_ms: MonotonicTimestamp::new(24),
             },
         )
         .expect("verified connection accepts changed preflight config");

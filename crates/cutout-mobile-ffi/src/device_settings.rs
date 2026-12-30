@@ -510,9 +510,7 @@ impl From<DeviceSettingSnapshot> for MobileSettingSnapshotDto {
             status: value.status.into(),
             transport: value.transport.map(Into::into),
             age_ms: value.age.map(cutout_core::Quantity::as_milliseconds),
-            refusal: value
-                .refusal
-                .map(|reason| cutout_core::ControlRefusalReasonDto::from(reason).into()),
+            refusal: value.refusal.map(Into::into),
         }
     }
 }
@@ -1868,18 +1866,18 @@ mod tests {
         handle.resolve_device_session(token.clone(), false, 1);
         let _ = handle.lock_inner().ingest(
             &token.clone().into(),
-            &cutout_core::SessionInputDto::LinkUp {
-                monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 1 },
+            &cutout_core::OwnedSessionInput::LinkUp {
+                monotonic_ms: cutout_core::MonotonicTimestamp::new(1),
                 max_write_len: None,
             },
         );
         let _ = handle.lock_inner().ingest(
             &token.clone().into(),
-            &cutout_core::SessionInputDto::Notification {
+            &cutout_core::OwnedSessionInput::Notification {
                 service: None,
-                channel: cutout_protocols::VETERAN_DATA_CHANNEL.as_bytes(),
+                channel: cutout_protocols::VETERAN_DATA_CHANNEL,
                 bytes: frame,
-                monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 1 },
+                monotonic_ms: cutout_core::MonotonicTimestamp::new(1),
             },
         );
         let descriptors = handle.settings_descriptors();

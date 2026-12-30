@@ -2,8 +2,8 @@
 
 use cutout_core::{
     Capabilities, ControlRefusal, ControlRefusalReason, DeviceCommand, DeviceEvent, HostSession,
-    ModelRegistryEntry, MonotonicTimestamp, ParserDiagnosticsDto, ProtocolFamily, ProtocolSession,
-    RideOperatingStateDto, SafetyClass, SessionInputDto, SessionOutput, TelemetrySnapshotDto,
+    ModelRegistryEntry, MonotonicTimestamp, OwnedSessionInput, ParserDiagnostics, ProtocolFamily,
+    ProtocolSession, RideOperatingState, SafetyClass, SessionOutput, TelemetrySnapshot,
 };
 
 use crate::vesc_settings_session::VescSettingsSession;
@@ -33,7 +33,7 @@ pub struct DeviceSessionStep {
 impl DeviceSessionStep {
     pub(crate) fn drain<S: ProtocolSession>(
         host: &mut HostSession<S>,
-        input: &SessionInputDto,
+        input: &OwnedSessionInput,
         capabilities: Capabilities,
     ) -> Self {
         let outputs = host.drain_outputs();
@@ -44,8 +44,8 @@ impl DeviceSessionStep {
                 _ => None,
             })
             .or_else(|| {
-                let (SessionInputDto::Command(command)
-                | SessionInputDto::CommandAt { command, .. }) = input
+                let (OwnedSessionInput::Command(command)
+                | OwnedSessionInput::CommandAt { command, .. }) = input
                 else {
                     return None;
                 };
@@ -92,16 +92,16 @@ impl DeviceSessionIdentity {
 
 fn append_vesc_startup_reads(
     session: &mut VescSettingsSession,
-    monotonic_ms: cutout_core::MonotonicMillisDto,
+    monotonic_ms: MonotonicTimestamp,
     step: &mut DeviceSessionStep,
 ) {
-    let firmware = session.ingest_typed(&SessionInputDto::CommandAt {
+    let firmware = session.ingest_typed(&OwnedSessionInput::CommandAt {
         command: DeviceCommand::RequestFirmwareInfo,
         monotonic_ms,
     });
     step.outputs.extend(firmware.outputs);
     step.error = step.error.or(firmware.error);
-    let startup = session.ingest_typed(&SessionInputDto::CommandAt {
+    let startup = session.ingest_typed(&OwnedSessionInput::CommandAt {
         command: DeviceCommand::RequestTelemetry,
         monotonic_ms,
     });
@@ -115,11 +115,11 @@ fn append_vesc_startup_reads(
 /// them and leaves capture link-up to the verified session.
 #[must_use]
 pub fn vesc_identification_requests(
-    monotonic_ms: cutout_core::MonotonicMillisDto,
-    max_write_len: Option<cutout_core::TransportWriteLimitDto>,
+    monotonic_ms: MonotonicTimestamp,
+    max_write_len: Option<cutout_core::TransportWriteLimit>,
 ) -> DeviceSessionStep {
     let mut session = VescSettingsSession::new(None);
-    let mut step = session.ingest_typed(&SessionInputDto::LinkUp {
+    let mut step = session.ingest_typed(&OwnedSessionInput::LinkUp {
         monotonic_ms,
         max_write_len,
     });
@@ -526,16 +526,16 @@ impl DeviceSession {
 
     /// Drives a typed input through the selected existing protocol implementation.
     #[must_use]
-    pub fn ingest_checked(&mut self, input: &SessionInputDto) -> ConcreteSessionStepResultDto {
+    pub fn ingest_checked(&mut self, input: &OwnedSessionInput) -> ConcreteSessionStepResultDto {
         self.ingest_typed(input).into()
     }
 
     /// Preserves measured domain outputs for the shared device state owner.
     #[must_use]
-    pub fn ingest_typed(&mut self, input: &SessionInputDto) -> DeviceSessionStep {
+    pub fn ingest_typed(&mut self, input: &OwnedSessionInput) -> DeviceSessionStep {
         if self.identity.model.is_none()
-            && let SessionInputDto::Command(command) | SessionInputDto::CommandAt { command, .. } =
-                input
+            && let OwnedSessionInput::Command(command)
+            | OwnedSessionInput::CommandAt { command, .. } = input
             && self.control_profile().descriptors(false).is_empty()
             && command.safety_class() != SafetyClass::ReadOnly
         {
@@ -557,7 +557,7 @@ impl DeviceSession {
             DeviceSessionEngine::Begode(session) => session.ingest_typed(input),
             DeviceSessionEngine::Vesc(session) => {
                 let mut step = session.ingest_typed(input);
-                if let SessionInputDto::LinkUp { monotonic_ms, .. } = input {
+                if let OwnedSessionInput::LinkUp { monotonic_ms, .. } = input {
                     append_vesc_startup_reads(session, *monotonic_ms, &mut step);
                 }
                 step
@@ -569,7 +569,7 @@ impl DeviceSession {
 
     /// Projects normalized telemetry without exposing the protocol implementation.
     #[must_use]
-    pub fn current_snapshot(&self) -> TelemetrySnapshotDto {
+    pub fn current_snapshot(&self) -> TelemetrySnapshot {
         match &self.engine {
             DeviceSessionEngine::Veteran(session) => session.current_snapshot(),
             DeviceSessionEngine::Begode(session) => session.current_snapshot(),
@@ -578,13 +578,10 @@ impl DeviceSession {
                 // Filter at the shared session boundary before Ride, recording and
                 // phone alarms consume a controller's generic telemetry.
                 if !cutout_core::ride_supports_footpad(self.identity().vehicle_kind()) {
-                    snapshot.footpad = None;
-                    snapshot.footpad_contact_observed_at_ms = None;
-                    snapshot.footpad_adc1_observed_at_ms = None;
-                    snapshot.footpad_adc2_observed_at_ms = None;
+                    snapshot.clear_footpad();
                     if let Some(
-                        cutout_core::RideStopReasonDto::SwitchHalf
-                        | cutout_core::RideStopReasonDto::SwitchFull,
+                        cutout_core::RideStopReason::SwitchHalf
+                        | cutout_core::RideStopReason::SwitchFull,
                     ) = snapshot.ride_stop_reason
                     {
                         snapshot.ride_stop_reason = None;
@@ -615,7 +612,7 @@ impl DeviceSession {
 
     /// Returns parser diagnostics for the active protocol.
     #[must_use]
-    pub fn diagnostics(&self) -> ParserDiagnosticsDto {
+    pub fn diagnostics(&self) -> ParserDiagnostics {
         match &self.engine {
             DeviceSessionEngine::Veteran(session) => session.diagnostics(),
             DeviceSessionEngine::Begode(session) => session.diagnostics(),
@@ -676,7 +673,7 @@ impl DeviceSession {
     /// Arms the existing stationary policy only for an exactly identified model.
     pub fn arm_settings_writes(
         &mut self,
-        state: RideOperatingStateDto,
+        state: RideOperatingState,
         speed: Option<i32>,
         at_ms: u64,
     ) -> bool {
@@ -698,7 +695,7 @@ impl DeviceSession {
 
 #[cfg(test)]
 mod tests {
-    use cutout_core::{CutoutSessionState, SessionOutputDto};
+    use cutout_core::CutoutSessionState;
 
     use crate::{DeviceDetectionEvent, DeviceDetectionSession};
 
@@ -757,7 +754,7 @@ mod tests {
         let mut session =
             DeviceSession::from_detection(&resolution).expect("validated family remains readable");
         assert_eq!(session.identity().model, None);
-        let result = session.ingest_checked(&SessionInputDto::Command(
+        let result = session.ingest_checked(&OwnedSessionInput::Command(
             DeviceCommand::InvokeAction(cutout_core::DeviceActionRequest {
                 id: cutout_core::DeviceActionId::ResetTripMeter,
                 step: cutout_core::DeviceActionStep::Invoke,
@@ -768,9 +765,9 @@ mod tests {
             result
                 .outputs
                 .iter()
-                .all(|output| !matches!(output, SessionOutputDto::Transport(_)))
+                .all(|output| !matches!(output, SessionOutput::Transport(_)))
         );
-        assert!(!session.arm_settings_writes(RideOperatingStateDto::Parked, Some(0), 1));
+        assert!(!session.arm_settings_writes(RideOperatingState::Parked, Some(0), 1));
         assert_eq!(session.control_profile().descriptors(true).len(), 0);
     }
 
@@ -815,15 +812,15 @@ mod tests {
             DeviceDetectionEvent::Notification { bytes: &frame },
         );
         let mut session = DeviceSession::from_detection(&resolution).unwrap();
-        let _ = session.ingest_typed(&SessionInputDto::LinkUp {
-            monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 0 },
+        let _ = session.ingest_typed(&OwnedSessionInput::LinkUp {
+            monotonic_ms: MonotonicTimestamp::new(0),
             max_write_len: None,
         });
-        let _ = session.ingest_typed(&SessionInputDto::Notification {
+        let _ = session.ingest_typed(&OwnedSessionInput::Notification {
             service: None,
-            channel: crate::VETERAN_DATA_CHANNEL.as_bytes(),
+            channel: crate::VETERAN_DATA_CHANNEL,
             bytes: frame,
-            monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 1 },
+            monotonic_ms: MonotonicTimestamp::new(1),
         });
         let mut settings = vec![0x80; 58];
         settings[..4].copy_from_slice(&[0xdc, 0x5a, 0x5c, 54]);
@@ -832,11 +829,11 @@ mod tests {
         settings[53] = 20;
         let checksum = crc32fast::hash(&settings[..54]);
         settings[54..].copy_from_slice(&checksum.to_be_bytes());
-        let step = session.ingest_typed(&SessionInputDto::Notification {
+        let step = session.ingest_typed(&OwnedSessionInput::Notification {
             service: None,
-            channel: crate::VETERAN_DATA_CHANNEL.as_bytes(),
+            channel: crate::VETERAN_DATA_CHANNEL,
             bytes: settings,
-            monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 2 },
+            monotonic_ms: MonotonicTimestamp::new(2),
         });
         let entry = step
             .outputs
@@ -866,8 +863,8 @@ mod tests {
 
     #[test]
     fn silent_vesc_identification_requests_match_verified_link_up() {
-        let monotonic_ms = cutout_core::MonotonicMillisDto { milliseconds: 1 };
-        let max_write_len = Some(cutout_core::TransportWriteLimitDto { bytes: 20 });
+        let monotonic_ms = MonotonicTimestamp::new(1);
+        let max_write_len = Some(cutout_core::TransportWriteLimit::from_bytes(20));
         let identification = vesc_identification_requests(monotonic_ms, max_write_len);
         let mut state = CutoutSessionState::default();
         let mut detector = DeviceDetectionSession::default();
@@ -881,7 +878,7 @@ mod tests {
         );
         let mut session =
             DeviceSession::from_detection(&resolution).expect("validated VESC is supported");
-        let verified = session.ingest_typed(&SessionInputDto::LinkUp {
+        let verified = session.ingest_typed(&OwnedSessionInput::LinkUp {
             monotonic_ms,
             max_write_len,
         });
@@ -930,8 +927,8 @@ mod tests {
             crate::NotificationBufferState::Empty
         );
 
-        let link = session.ingest_typed(&SessionInputDto::LinkUp {
-            monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 10 },
+        let link = session.ingest_typed(&OwnedSessionInput::LinkUp {
+            monotonic_ms: MonotonicTimestamp::new(10),
             max_write_len: None,
         });
         assert!(
@@ -944,17 +941,20 @@ mod tests {
             0xaf, 0x00, 0x19, 0x01, 0x02, 0x30, 0x00, 0x00, 0x00, 0x00, 0x01, 0x70, 0x00, 0x00,
             0x18, 0x00, 0x01, 0x10, 0x00, 0x01, 0x10, 0x0c, 0x02, 0x06, 0x0c,
         ];
-        let step = session.ingest_typed(&SessionInputDto::Notification {
-            channel: crate::protocols::zydtech::ZYDTECH_NOTIFY_CHANNEL.as_bytes(),
-            service: Some(crate::protocols::zydtech::ZYDTECH_SERVICE_CHANNEL.as_bytes()),
+        let step = session.ingest_typed(&OwnedSessionInput::Notification {
+            channel: crate::protocols::zydtech::ZYDTECH_NOTIFY_CHANNEL,
+            service: Some(crate::protocols::zydtech::ZYDTECH_SERVICE_CHANNEL),
             bytes: golden.to_vec(),
-            monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 20 },
+            monotonic_ms: MonotonicTimestamp::new(20),
         });
         assert_eq!(step.error, None);
         assert_eq!(
-            session.current_snapshot().voltage.map(|v| v.value),
+            session
+                .current_snapshot()
+                .voltage
+                .map(|v| v.value.as_millivolts()),
             Some(36_800)
         );
-        assert!(!session.arm_settings_writes(RideOperatingStateDto::Parked, Some(0), 25));
+        assert!(!session.arm_settings_writes(RideOperatingState::Parked, Some(0), 25));
     }
 }

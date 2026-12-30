@@ -543,8 +543,8 @@ mod tests {
     use std::collections::HashSet;
 
     use cutout_core::{
-        ControlRefusalReason, DeviceCommand, DeviceEvent, LightState, MonotonicMillisDto,
-        SessionInput, SessionInputDto, SessionOutput,
+        ControlRefusalReason, DeviceCommand, DeviceEvent, LightState, MonotonicTimestamp,
+        OwnedSessionInput, SessionInput, SessionOutput,
     };
 
     use super::*;
@@ -614,8 +614,8 @@ mod tests {
             // HostSession-backed CatalogProtocolSession emits LinkUp and refuses writes via DeviceSessionStep.
             let mut hosted = desc.open_session();
             assert_eq!(hosted.protocol_id(), desc.id);
-            let link_step = hosted.ingest_typed(&SessionInputDto::LinkUp {
-                monotonic_ms: MonotonicMillisDto { milliseconds: 10 },
+            let link_step = hosted.ingest_typed(&OwnedSessionInput::LinkUp {
+                monotonic_ms: MonotonicTimestamp::new(10),
                 max_write_len: None,
             });
             assert!(
@@ -625,7 +625,7 @@ mod tests {
                     .any(|o| matches!(o, SessionOutput::Event(DeviceEvent::LinkUp(_)))),
                 "catalog session {id_str} must emit DeviceEvent::LinkUp matching ReadOnlySession"
             );
-            let cmd_step = hosted.ingest_typed(&SessionInputDto::Command(
+            let cmd_step = hosted.ingest_typed(&OwnedSessionInput::Command(
                 DeviceCommand::SetLights(LightState::On),
             ));
             assert!(

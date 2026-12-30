@@ -3,7 +3,7 @@
 
 use cutout_core::{
     ConnectionReadiness, CutoutSessionState, GattChannel, GattFingerprint, GattRoles,
-    MonotonicMillisDto, MonotonicTimestamp, ProtocolFamily, ProtocolId, SessionInputDto,
+    MonotonicTimestamp, OwnedSessionInput, ProtocolFamily, ProtocolId,
     VehicleClassificationRequirement, VehicleKind, VerificationStatus,
 };
 use cutout_protocols::{
@@ -225,8 +225,8 @@ fn kingsong_split_ble_chunks_resolve_through_connection_session_into_live_teleme
     let link_step = connection
         .ingest(
             &token,
-            &SessionInputDto::LinkUp {
-                monotonic_ms: MonotonicMillisDto { milliseconds: 130 },
+            &OwnedSessionInput::LinkUp {
+                monotonic_ms: MonotonicTimestamp::new(130),
                 max_write_len: None,
             },
         )
@@ -237,17 +237,17 @@ fn kingsong_split_ble_chunks_resolve_through_connection_session_into_live_teleme
     let step = connection
         .ingest(
             &token,
-            &SessionInputDto::Notification {
-                channel: KINGSONG_DATA_CHANNEL.as_bytes(),
-                service: Some(KINGSONG_SERVICE_CHANNEL.as_bytes()),
+            &OwnedSessionInput::Notification {
+                channel: KINGSONG_DATA_CHANNEL,
+                service: Some(KINGSONG_SERVICE_CHANNEL),
                 bytes: frame[10..].to_vec(),
-                monotonic_ms: MonotonicMillisDto { milliseconds: 140 },
+                monotonic_ms: MonotonicTimestamp::new(140),
             },
         )
         .expect("verified session step");
     assert_eq!(
         step.telemetry.voltage.as_ref().map(|v| v.value),
-        Some(67_200)
+        Some(cutout_core::Voltage::from_millivolts(67_200))
     );
 }
 
@@ -671,15 +671,15 @@ fn xbot_catalog_session_decodes_variant3_xor_frames_and_tuya_subscribes_both_cha
     let xor_bytes: Vec<u8> = raw.iter().map(|&b| b ^ XBOT_VARIANT3_XOR_KEY).collect();
 
     let mut session = CatalogProtocolSession::by_id("xbot-v3").expect("xbot catalog session");
-    let _ = session.ingest_checked(&SessionInputDto::Notification {
-        channel: XBOT_NOTIFY_CHANNEL.as_bytes(),
-        service: Some(XBOT_SERVICE_CHANNEL.as_bytes()),
+    let _ = session.ingest_checked(&OwnedSessionInput::Notification {
+        channel: XBOT_NOTIFY_CHANNEL,
+        service: Some(XBOT_SERVICE_CHANNEL),
         bytes: xor_bytes,
-        monotonic_ms: MonotonicMillisDto { milliseconds: 50 },
+        monotonic_ms: MonotonicTimestamp::new(50),
     });
     assert_eq!(
         session.current_snapshot().voltage.map(|v| v.value),
-        Some(41_200)
+        Some(cutout_core::Voltage::from_millivolts(41_200))
     );
 
     let tuya = TuyaBleTransportCodec::default();
@@ -754,8 +754,8 @@ fn paired_gatt_bindings_coexistence_and_link_up_filtering_work_without_conflicts
     let link_step = ble_conn
         .ingest(
             &csc_token,
-            &SessionInputDto::LinkUp {
-                monotonic_ms: MonotonicMillisDto { milliseconds: 30 },
+            &OwnedSessionInput::LinkUp {
+                monotonic_ms: MonotonicTimestamp::new(30),
                 max_write_len: None,
             },
         )
@@ -981,8 +981,8 @@ fn fardriver_ffe0_ffec_resolves_without_conflicts() {
 #[test]
 fn fardriver_catalog_session_decodes_read_only_telemetry_and_refuses_writes() {
     use cutout_core::{
-        BatteryCurrentDto, ControlRefusalReason, DeviceCommand, DeviceEvent, LightState,
-        SessionOutput, ValueSourceDto,
+        BatteryCurrent, ControlRefusalReason, DeviceCommand, DeviceEvent, LightState,
+        SessionOutput, ValueSource,
     };
     use cutout_protocols::protocols::fardriver::{
         FARDRIVER_DATA_CHANNEL, FARDRIVER_SERVICE_CHANNEL,
@@ -992,60 +992,87 @@ fn fardriver_catalog_session_decodes_read_only_telemetry_and_refuses_writes() {
 
     let mut session =
         CatalogProtocolSession::by_id("fardriver").expect("fardriver catalog session");
-    let _ = session.ingest_checked(&SessionInputDto::Notification {
-        channel: FARDRIVER_DATA_CHANNEL.as_bytes(),
-        service: Some(FARDRIVER_SERVICE_CHANNEL.as_bytes()),
+    let _ = session.ingest_checked(&OwnedSessionInput::Notification {
+        channel: FARDRIVER_DATA_CHANNEL,
+        service: Some(FARDRIVER_SERVICE_CHANNEL),
         bytes: frames.e8_discharge.to_vec(),
-        monotonic_ms: MonotonicMillisDto { milliseconds: 10 },
+        monotonic_ms: MonotonicTimestamp::new(10),
     });
     let discharge_snap = session.current_snapshot();
-    assert_eq!(discharge_snap.voltage.map(|v| v.value), Some(72_400));
+    assert_eq!(
+        discharge_snap.voltage.map(|v| v.value.as_millivolts()),
+        Some(72_400)
+    );
     assert_eq!(
         discharge_snap.battery_current.map(|c| c.value),
-        Some(BatteryCurrentDto::Out { milliamps: 40_000 })
+        Some(BatteryCurrent::current_out(40_000))
     );
-    assert_eq!(discharge_snap.power.map(|p| p.value), Some(2_896_000));
+    assert_eq!(
+        discharge_snap.power.map(|p| p.value.as_milliwatts()),
+        Some(2_896_000)
+    );
     assert_eq!(
         discharge_snap.power.map(|p| p.source),
-        Some(ValueSourceDto::Calculated)
+        Some(ValueSource::Calculated)
     );
 
-    let _ = session.ingest_checked(&SessionInputDto::Notification {
-        channel: FARDRIVER_DATA_CHANNEL.as_bytes(),
-        service: Some(FARDRIVER_SERVICE_CHANNEL.as_bytes()),
+    let _ = session.ingest_checked(&OwnedSessionInput::Notification {
+        channel: FARDRIVER_DATA_CHANNEL,
+        service: Some(FARDRIVER_SERVICE_CHANNEL),
         bytes: frames.e8_regen.to_vec(),
-        monotonic_ms: MonotonicMillisDto { milliseconds: 20 },
+        monotonic_ms: MonotonicTimestamp::new(20),
     });
     let regen_snap = session.current_snapshot();
-    assert_eq!(regen_snap.voltage.map(|v| v.value), Some(72_000));
+    assert_eq!(
+        regen_snap.voltage.map(|v| v.value.as_millivolts()),
+        Some(72_000)
+    );
     assert_eq!(
         regen_snap.battery_current.map(|c| c.value),
-        Some(BatteryCurrentDto::In { milliamps: 20_000 })
+        Some(BatteryCurrent::current_in(20_000))
     );
-    assert_eq!(regen_snap.power.map(|p| p.value), Some(-1_440_000));
+    assert_eq!(
+        regen_snap.power.map(|p| p.value.as_milliwatts()),
+        Some(-1_440_000)
+    );
 
     for (ms, frame) in [
         (30, frames.ee_phase),
         (40, frames.d6_temp),
         (50, frames.f4_motor_soc),
     ] {
-        let _ = session.ingest_checked(&SessionInputDto::Notification {
-            channel: FARDRIVER_DATA_CHANNEL.as_bytes(),
-            service: Some(FARDRIVER_SERVICE_CHANNEL.as_bytes()),
+        let _ = session.ingest_checked(&OwnedSessionInput::Notification {
+            channel: FARDRIVER_DATA_CHANNEL,
+            service: Some(FARDRIVER_SERVICE_CHANNEL),
             bytes: frame.to_vec(),
-            monotonic_ms: MonotonicMillisDto { milliseconds: ms },
+            monotonic_ms: MonotonicTimestamp::new(ms),
         });
     }
     let full_snap = session.current_snapshot();
-    assert_eq!(full_snap.motor_current.map(|c| c.value), Some(78_125));
     assert_eq!(
-        full_snap.controller_temperature.map(|t| t.value),
+        full_snap.motor_current.map(|c| c.value.as_milliamps()),
+        Some(78_125)
+    );
+    assert_eq!(
+        full_snap
+            .controller_temperature
+            .map(|t| t.value.as_millicelsius()),
         Some(47_000)
     );
-    assert_eq!(full_snap.motor_temperature.map(|t| t.value), Some(68_000));
-    assert_eq!(full_snap.battery_level_reported.map(|b| b.value), Some(84));
+    assert_eq!(
+        full_snap
+            .motor_temperature
+            .map(|t| t.value.as_millicelsius()),
+        Some(68_000)
+    );
+    assert_eq!(
+        full_snap
+            .battery_level_reported
+            .map(|b| b.value.as_percent()),
+        Some(84)
+    );
 
-    let cmd_step = session.ingest_typed(&SessionInputDto::Command(DeviceCommand::SetLights(
+    let cmd_step = session.ingest_typed(&OwnedSessionInput::Command(DeviceCommand::SetLights(
         LightState::On,
     )));
     assert!(cmd_step.error.is_some());

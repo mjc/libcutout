@@ -242,7 +242,7 @@ impl From<cutout_protocols::CaptureResearchCatalog> for MobileCaptureResearchCat
             profile_id: catalog.profile_id.into(),
             model: catalog.model.into(),
             pev_category: catalog.pev_category.into(),
-            protocol: cutout_core::ProtocolFamilyDto::from(catalog.protocol).into(),
+            protocol: catalog.protocol.into(),
             fields: catalog
                 .fields
                 .into_iter()

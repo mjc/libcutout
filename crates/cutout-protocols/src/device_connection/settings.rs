@@ -455,11 +455,9 @@ impl DeviceConnectionSession {
         let mut step = self
             .ingest_validated(
                 token,
-                &cutout_core::SessionInputDto::CommandAt {
+                &cutout_core::OwnedSessionInput::CommandAt {
                     command,
-                    monotonic_ms: cutout_core::MonotonicMillisDto {
-                        milliseconds: at.get(),
-                    },
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(at.get()),
                 },
             )
             .ok_or(DeviceSettingRequestError::ConnectionUnavailable)?;
@@ -549,8 +547,8 @@ mod tests {
         owner
             .ingest(
                 &token,
-                &cutout_core::SessionInputDto::LinkUp {
-                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 1 },
+                &cutout_core::OwnedSessionInput::LinkUp {
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(1),
                     max_write_len: None,
                 },
             )
@@ -568,11 +566,11 @@ mod tests {
             owner
                 .ingest(
                     token,
-                    &cutout_core::SessionInputDto::Notification {
+                    &cutout_core::OwnedSessionInput::Notification {
                         service: None,
-                        channel: crate::VETERAN_DATA_CHANNEL.as_bytes(),
+                        channel: crate::VETERAN_DATA_CHANNEL,
                         bytes: bytes.clone(),
-                        monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: at },
+                        monotonic_ms: cutout_core::MonotonicTimestamp::new(at),
                     },
                 )
                 .unwrap();
@@ -739,8 +737,8 @@ mod tests {
             let tick = owner
                 .ingest(
                     &token,
-                    &cutout_core::SessionInputDto::Tick {
-                        monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: at },
+                    &cutout_core::OwnedSessionInput::Tick {
+                        monotonic_ms: cutout_core::MonotonicTimestamp::new(at),
                     },
                 )
                 .unwrap();
@@ -817,8 +815,8 @@ mod tests {
         owner
             .ingest(
                 &token,
-                &cutout_core::SessionInputDto::LinkUp {
-                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 1 },
+                &cutout_core::OwnedSessionInput::LinkUp {
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(1),
                     max_write_len: None,
                 },
             )
@@ -826,10 +824,10 @@ mod tests {
         owner
             .ingest(
                 &token,
-                &cutout_core::SessionInputDto::Notification {
+                &cutout_core::OwnedSessionInput::Notification {
                     service: None,
-                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 2 },
-                    channel: crate::VETERAN_DATA_CHANNEL.as_bytes(),
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(2),
+                    channel: crate::VETERAN_DATA_CHANNEL,
                     bytes: frame.to_vec(),
                 },
             )
@@ -991,8 +989,8 @@ mod tests {
                 let tick = owner
                     .ingest(
                         &token,
-                        &cutout_core::SessionInputDto::Tick {
-                            monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds },
+                        &cutout_core::OwnedSessionInput::Tick {
+                            monotonic_ms: cutout_core::MonotonicTimestamp::new(milliseconds),
                         },
                     )
                     .unwrap();
@@ -1076,16 +1074,16 @@ mod tests {
         ] {
             assert!(
                 owner
-                    .ingest(&token, &cutout_core::SessionInputDto::Command(command))
+                    .ingest(&token, &cutout_core::OwnedSessionInput::Command(command))
                     .is_none()
             );
             assert!(
                 owner
                     .ingest(
                         &token,
-                        &cutout_core::SessionInputDto::CommandAt {
+                        &cutout_core::OwnedSessionInput::CommandAt {
                             command,
-                            monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 2 },
+                            monotonic_ms: cutout_core::MonotonicTimestamp::new(2),
                         }
                     )
                     .is_none()
@@ -1096,7 +1094,7 @@ mod tests {
             owner
                 .ingest(
                     &token,
-                    &cutout_core::SessionInputDto::Command(
+                    &cutout_core::OwnedSessionInput::Command(
                         cutout_core::DeviceCommand::RequestTelemetry
                     )
                 )
@@ -1209,11 +1207,11 @@ mod tests {
                     owner
                         .ingest(
                             &token,
-                            &cutout_core::SessionInputDto::Notification {
+                            &cutout_core::OwnedSessionInput::Notification {
                                 service: None,
-                                channel: crate::VETERAN_DATA_CHANNEL.as_bytes(),
+                                channel: crate::VETERAN_DATA_CHANNEL,
                                 bytes: frame,
-                                monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 10 },
+                                monotonic_ms: cutout_core::MonotonicTimestamp::new(10),
                             },
                         )
                         .unwrap();
@@ -1227,8 +1225,8 @@ mod tests {
                     let follow_up = owner
                         .ingest(
                             &token,
-                            &cutout_core::SessionInputDto::Tick {
-                                monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 11 },
+                            &cutout_core::OwnedSessionInput::Tick {
+                                monotonic_ms: cutout_core::MonotonicTimestamp::new(11),
                             },
                         )
                         .unwrap();
@@ -1342,11 +1340,11 @@ mod tests {
         frame[28..30].copy_from_slice(&43_000_u16.to_be_bytes());
         let _ = owner.ingest(
             &token,
-            &cutout_core::SessionInputDto::Notification {
+            &cutout_core::OwnedSessionInput::Notification {
                 service: None,
-                channel: crate::VETERAN_DATA_CHANNEL.as_bytes(),
+                channel: crate::VETERAN_DATA_CHANNEL,
                 bytes: frame,
-                monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 10 },
+                monotonic_ms: cutout_core::MonotonicTimestamp::new(10),
             },
         );
         let accepted = owner

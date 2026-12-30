@@ -343,10 +343,10 @@ impl ApplicationDeviceSession {
     pub fn ingest(
         &mut self,
         token: &ConnectionAttemptToken,
-        input: &cutout_core::SessionInputDto,
+        input: &cutout_core::OwnedSessionInput,
     ) -> Option<DeviceConnectionStep> {
         let mut step = self.protocol.ingest(token, input)?;
-        let telemetry = TelemetrySnapshot::from(step.telemetry);
+        let telemetry = step.telemetry;
         let is_verified = self.protocol.session_state().connection.is_verified(token);
         let observed_at = input_monotonic_timestamp(input);
         if is_verified && telemetry != TelemetrySnapshot::default() {
@@ -355,7 +355,7 @@ impl ApplicationDeviceSession {
         } else {
             self.refresh_cockpit_identity();
         }
-        if let cutout_core::SessionInputDto::LinkDown = input
+        if let cutout_core::OwnedSessionInput::LinkDown = input
             && self.cockpit_attempt.as_ref() == Some(token)
         {
             self.retire_cockpit();
@@ -602,7 +602,7 @@ impl ApplicationDeviceSession {
 
     /// Latest protocol telemetry snapshot.
     #[must_use]
-    pub fn telemetry_snapshot(&self) -> Option<cutout_core::TelemetrySnapshotDto> {
+    pub fn telemetry_snapshot(&self) -> Option<TelemetrySnapshot> {
         self.protocol.telemetry_snapshot()
     }
 
@@ -1281,23 +1281,14 @@ impl ApplicationDeviceSession {
     }
 }
 
-fn input_monotonic_timestamp(input: &cutout_core::SessionInputDto) -> MonotonicTimestamp {
-    input_step_monotonic_timestamp(input).unwrap_or_default()
+fn input_monotonic_timestamp(input: &cutout_core::OwnedSessionInput) -> MonotonicTimestamp {
+    input.monotonic_ms().unwrap_or_default()
 }
 
 fn input_step_monotonic_timestamp(
-    input: &cutout_core::SessionInputDto,
+    input: &cutout_core::OwnedSessionInput,
 ) -> Option<MonotonicTimestamp> {
-    use cutout_core::SessionInputDto;
-    match input {
-        SessionInputDto::LinkUp { monotonic_ms, .. }
-        | SessionInputDto::Tick { monotonic_ms }
-        | SessionInputDto::Notification { monotonic_ms, .. }
-        | SessionInputDto::CommandAt { monotonic_ms, .. } => {
-            Some(MonotonicTimestamp::new(monotonic_ms.milliseconds))
-        }
-        SessionInputDto::Command(_) | SessionInputDto::LinkDown => None,
-    }
+    input.monotonic_ms()
 }
 
 #[cfg(test)]
@@ -1452,8 +1443,8 @@ mod tests {
         let startup = session
             .ingest(
                 &token,
-                &cutout_core::SessionInputDto::LinkUp {
-                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 10 },
+                &cutout_core::OwnedSessionInput::LinkUp {
+                    monotonic_ms: MonotonicTimestamp::new(10),
                     max_write_len: None,
                 },
             )

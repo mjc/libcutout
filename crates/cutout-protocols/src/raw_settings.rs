@@ -96,9 +96,8 @@ mod tests {
         VeteranNotificationDecoder,
     };
     use cutout_core::{
-        ConnectionAttemptToken, MonotonicMillisDto, ProtocolFamily, SessionInputDto,
-        SettingCommandStatus, SettingCompletionStrategy, SettingId, SettingSubmissionOutcome,
-        SettingTransportStatus,
+        ConnectionAttemptToken, OwnedSessionInput, ProtocolFamily, SettingCommandStatus,
+        SettingCompletionStrategy, SettingId, SettingSubmissionOutcome, SettingTransportStatus,
     };
 
     // Independent hardware capture, never round-tripped through the command encoder.
@@ -228,8 +227,8 @@ mod tests {
         owner
             .ingest(
                 &token,
-                &SessionInputDto::LinkUp {
-                    monotonic_ms: MonotonicMillisDto { milliseconds: 1 },
+                &OwnedSessionInput::LinkUp {
+                    monotonic_ms: MonotonicTimestamp::new(1),
                     max_write_len: None,
                 },
             )
@@ -246,11 +245,11 @@ mod tests {
         owner
             .ingest(
                 token,
-                &SessionInputDto::Notification {
+                &OwnedSessionInput::Notification {
                     service: None,
-                    channel: VETERAN_DATA_CHANNEL.as_bytes(),
+                    channel: VETERAN_DATA_CHANNEL,
                     bytes: bytes.to_vec(),
-                    monotonic_ms: MonotonicMillisDto { milliseconds: at },
+                    monotonic_ms: MonotonicTimestamp::new(at),
                 },
             )
             .unwrap();
@@ -331,8 +330,8 @@ mod tests {
             owner
                 .ingest(
                     &token,
-                    &SessionInputDto::Tick {
-                        monotonic_ms: MonotonicMillisDto { milliseconds: 201 }
+                    &OwnedSessionInput::Tick {
+                        monotonic_ms: MonotonicTimestamp::new(201),
                     }
                 )
                 .is_none()

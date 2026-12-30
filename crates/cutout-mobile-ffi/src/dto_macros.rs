@@ -75,6 +75,18 @@ macro_rules! __mirror_field_expr {
 }
 
 macro_rules! mirror_unit_enum {
+    ($src:ty => $dst:ty { $( $variant:ident ),+ , _ => $fallback:ident $(,)? }) => {
+        impl From<$src> for $dst {
+            fn from(value: $src) -> Self {
+                type Src = $src;
+                type Dst = $dst;
+                match value {
+                    $( Src::$variant => Dst::$variant, )+
+                    _ => Dst::$fallback,
+                }
+            }
+        }
+    };
     ($src:ty => $dst:ty { $( $variant:ident ),+ $(,)? }) => {
         impl From<$src> for $dst {
             fn from(value: $src) -> Self {

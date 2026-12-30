@@ -9,9 +9,7 @@ fn ms(milliseconds: u64) -> MobileMonotonicMillisDto {
 }
 
 fn stationary_snapshot(at: u64) -> MobileTelemetrySnapshotDto {
-    let mut snapshot = MobileTelemetrySnapshotDto::from(TelemetrySnapshotDto::from(
-        cutout_core::TelemetrySnapshot::default(),
-    ));
+    let mut snapshot = MobileTelemetrySnapshotDto::from(TelemetrySnapshot::default());
     snapshot.at_ms = Some(ms(at));
     snapshot.speed_observed_at_ms = Some(ms(at));
     snapshot.speed = Some(SpeedReading {

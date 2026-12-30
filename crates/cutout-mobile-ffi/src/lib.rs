@@ -107,13 +107,10 @@ use persistence::{
 #[cfg(test)]
 use persistence::{CaptureMetadata, CaptureWriter};
 
-#[cfg(test)]
-use cutout_core::RideOperatingStateDto;
 use cutout_core::{
-    ActivityProjectionState as CoreActivityProjectionState, AngleReadingDto,
-    BatteryCurrent as CoreBatteryCurrent, BatteryCurrentDto, BatteryCurrentReadingDto,
-    BatteryInfoDto, BatteryLevel as CoreBatteryLevel, BatteryLevelReadingDto, BatteryPageKindDto,
-    BatteryReadbackAvailabilityDto, BatteryReadbackDto,
+    ActivityProjectionState as CoreActivityProjectionState, Angle as CoreAngle,
+    BatteryCurrent as CoreBatteryCurrent, BatteryLevel as CoreBatteryLevel,
+    BatteryPageKind as CoreBatteryPageKind, BatteryReadback, BatteryReadbackAvailability,
     BluetoothServiceUuid as CoreBluetoothServiceUuid,
     CameraClockUncertainty as CoreCameraClockUncertainty,
     CameraDiscoveryToken as CoreCameraDiscoveryToken,
@@ -123,43 +120,38 @@ use cutout_core::{
     CameraOnboardRecordingState as CoreCameraOnboardRecordingState,
     CameraPreviewState as CoreCameraPreviewState, CameraPreviewToken as CoreCameraPreviewToken,
     CameraSessionToken as CoreCameraSessionToken, CameraSourceKind as CoreCameraSourceKind,
-    Capacity, ChargeMode, ChargeModeDto, ChargeModeReadingDto, ChargeProfileIdentity,
-    ControlRefusalReasonDto, DeviceConnectionIntent as CoreDeviceConnectionIntent,
-    DiscoveryCandidateSnapshot, DiscoveryCandidateSupport as CoreDiscoveryCandidateSupport,
+    Capacity, ChargeMode, ChargeProfileIdentity, ControlRefusalReason,
+    DeviceConnectionIntent as CoreDeviceConnectionIntent, DeviceEvent, DiscoveryCandidateSnapshot,
+    DiscoveryCandidateSupport as CoreDiscoveryCandidateSupport,
     DiscoveryConnectionRoute as CoreDiscoveryConnectionRoute,
     DiscoveryElectricUnicycleModel as CoreDiscoveryElectricUnicycleModel,
     DiscoveryManufacturerDataSummary as CoreDiscoveryManufacturerDataSummary,
-    DiscoveryObservation as CoreDiscoveryObservation, DistanceReadingDto,
-    DutyCycle as CoreDutyCycle, DutyCycleReadingDto, EbikeAssistLevelReadingDto, FaultCode,
-    FaultCodeDto, FaultHistoryAvailability, FaultHistoryAvailabilityDto, FaultHistoryEntry,
-    FaultHistoryEntryDto, FaultHistoryReadback, FaultHistoryReadbackDto, FootpadContactStateDto,
-    FootpadTelemetryDto, GattChannel, GattFingerprint, GattRoles, IgnoredNotificationEvidenceDto,
-    IgnoredNotificationReasonDto, Measured, ModelRegistryEntry, MonotonicMillisDto,
-    MonotonicTimestamp, NotificationByteLenDto, NotificationEvidenceDto,
-    NotificationIngestOutcomeDto, ParserDiagnosticCountDto, ParserDiagnosticsDto,
-    ParserDroppedBytesDto, ParserErrorDto, ParserFrameLenDto, ParserGapEvidenceDto,
-    PayloadBodyLenDto, PevcapEncoding as CorePevcapEncoding, PevcapLocationSample,
+    DiscoveryObservation as CoreDiscoveryObservation, Distance as CoreDistance,
+    DutyCycle as CoreDutyCycle, EbikeAssistLevel as CoreEbikeAssistLevel, FaultCode,
+    FaultHistoryAvailability, FaultHistoryEntry, FaultHistoryReadback, FootpadContactState,
+    FootpadTelemetry, GattChannel, GattFingerprint, GattRoles, IgnoredNotificationEvidence,
+    IgnoredNotificationReason, Measured, ModelRegistryEntry, MonotonicTimestamp,
+    NotificationByteLen, NotificationEvidence, NotificationIngestOutcome, OwnedSessionInput,
+    ParserDiagnosticCount, ParserDiagnostics, ParserDroppedBytes, ParserError, ParserFrameLen,
+    ParserGapEvidence, PayloadBodyLen, PevcapEncoding as CorePevcapEncoding, PevcapLocationSample,
     PevcapPhoneLocation, PevcapRecord, PevcapResolvedIdentity, PevcapSemanticTelemetry,
-    PevcapTelemetryProvenance, PhaseCurrentReadingDto, PhoneAlarmManager as CorePhoneAlarmManager,
-    PhoneAlarmPreferences as CorePhoneAlarmPreferences,
-    PowerFlowDirection as CorePowerFlowDirection, PowerReadingDto, ProtocolFamily,
-    ProtocolFamilyDto, RIDE_SESSION_STALE_AFTER, RawFieldValue, RawFieldValueDto,
-    RawTelemetryReadback, RawTelemetryReadbackDto, ReadOnlyOutputPayload,
-    ReservedPayloadEvidenceDto, RideOperatingModeDto, RideOperatingState as CoreRideOperatingState,
+    PevcapTelemetryProvenance, PhaseCurrent as CorePhaseCurrent,
+    PhoneAlarmManager as CorePhoneAlarmManager, PhoneAlarmPreferences as CorePhoneAlarmPreferences,
+    Power as CorePower, PowerFlowDirection as CorePowerFlowDirection, ProtocolFamily,
+    RIDE_SESSION_STALE_AFTER, RawFieldValue, RawTelemetryReadback, ReadOnlyResponse,
+    ReservedPayloadEvidence, RideOperatingMode as CoreRideOperatingMode,
+    RideOperatingState as CoreRideOperatingState,
     RideSessionAppPresence as CoreRideSessionAppPresence,
     RideSessionDecision as CoreRideSessionDecision, RideSessionEffect as CoreRideSessionEffect,
     RideSessionEndReason as CoreRideSessionEndReason,
     RideSessionIdentity as CoreRideSessionIdentity, RideSessionInput as CoreRideSessionInput,
     RideSessionLifecycle as CoreRideSessionLifecycle, RideSessionMarker as CoreRideSessionMarker,
     RideSessionMarkerError as CoreRideSessionMarkerError, RideSessionPhase as CoreRideSessionPhase,
-    RideStopReasonDto, RideWarning as CoreRideWarning, RideWarningDto, SemanticEventCountDto,
-    SeriesCount, SessionEventDto, SessionInputDto, SessionOutputDto,
-    SettingValueSource as CoreSettingValueSource, SpeedReadingDto, TelemetrySnapshotDto,
-    TemperatureReadingDto, TransportActionDto, TransportWriteLimit, TransportWriteLimitDto,
-    UsablePackCapacity, ValueQuality, ValueQuality as CoreValueQuality, ValueQualityDto,
-    ValueSource, ValueSource as CoreValueSource, ValueSourceDto, VerificationStatus,
-    VerificationStatusDto, VerifiedValue, Voltage as CoreVoltage, VoltageReadingDto,
-    WallClockUnixTimestamp, WriteMode, calibrate_location_source_offset_ms,
+    SemanticEventCount, SeriesCount, SessionOutput, SettingValueSource as CoreSettingValueSource,
+    Speed as CoreSpeed, TelemetrySnapshot, Temperature as CoreTemperature, TransportAction,
+    TransportWriteLimit, UsablePackCapacity, ValueQuality, ValueQuality as CoreValueQuality,
+    ValueSource, ValueSource as CoreValueSource, VerificationStatus, VerifiedValue,
+    Voltage as CoreVoltage, WallClockUnixTimestamp, WriteMode, calibrate_location_source_offset_ms,
     horizon_ride_warning_severity,
 };
 use cutout_music::{
@@ -484,30 +476,11 @@ pub struct MobileCameraPreviewSession {
     generation: AtomicU64,
 }
 
-impl From<CoreCameraPreviewState> for MobileCameraPreviewStateDto {
-    fn from(state: CoreCameraPreviewState) -> Self {
-        match state {
-            CoreCameraPreviewState::Stopped => Self::Stopped,
-            CoreCameraPreviewState::Buffering => Self::Buffering,
-            CoreCameraPreviewState::Live => Self::Live,
-            CoreCameraPreviewState::Stale => Self::Stale,
-            CoreCameraPreviewState::Interrupted => Self::Interrupted,
-            _ => Self::Unavailable,
-        }
-    }
-}
+mirror_unit_enum!(CoreCameraPreviewState => MobileCameraPreviewStateDto { Stopped, Buffering, Live, Stale, Interrupted, _ => Unavailable });
 
 mirror_unit_enum!(MobileCameraPreviewStateDto => CoreCameraPreviewState { Stopped, Buffering, Live, Stale, Interrupted, Unavailable });
 
-impl From<CoreCameraOnboardRecordingState> for MobileCameraOnboardRecordingStateDto {
-    fn from(state: CoreCameraOnboardRecordingState) -> Self {
-        match state {
-            CoreCameraOnboardRecordingState::Stopped => Self::Stopped,
-            CoreCameraOnboardRecordingState::Recording => Self::Recording,
-            _ => Self::Unknown,
-        }
-    }
-}
+mirror_unit_enum!(CoreCameraOnboardRecordingState => MobileCameraOnboardRecordingStateDto { Stopped, Recording, _ => Unknown });
 
 mirror_unit_enum!(MobileCameraOnboardRecordingStateDto => CoreCameraOnboardRecordingState { Unknown, Stopped, Recording });
 
@@ -563,21 +536,13 @@ impl From<&CoreCameraMediaProvenance> for MobileCameraMediaProvenanceDto {
     }
 }
 
-impl From<CoreCameraMediaProvenanceError> for MobileCameraMediaProvenanceError {
-    fn from(error: CoreCameraMediaProvenanceError) -> Self {
-        match error {
-            CoreCameraMediaProvenanceError::EmptyCameraPath => Self::EmptyCameraPath,
-            CoreCameraMediaProvenanceError::CameraPathTooLong => Self::CameraPathTooLong,
-            CoreCameraMediaProvenanceError::CameraTimeTooLong => Self::CameraTimeTooLong,
-            CoreCameraMediaProvenanceError::EmptyRideCaptureFileName => {
-                Self::EmptyRideCaptureFileName
-            }
-            CoreCameraMediaProvenanceError::RideCaptureFileNameTooLong => {
-                Self::RideCaptureFileNameTooLong
-            }
-        }
-    }
-}
+mirror_unit_enum!(CoreCameraMediaProvenanceError => MobileCameraMediaProvenanceError {
+    EmptyCameraPath,
+    CameraPathTooLong,
+    CameraTimeTooLong,
+    EmptyRideCaptureFileName,
+    RideCaptureFileNameTooLong,
+});
 
 impl MobileCameraMediaProvenanceInput {
     fn into_core(self) -> Result<CoreCameraMediaProvenance, MobileCameraMediaProvenanceError> {
@@ -2190,31 +2155,13 @@ mirror_unit_enum_bi!(
         StillCapture
     }
 );
-impl From<cutout_application::camera::CameraCommandAuthorizationError>
-    for MobileNovatekCommandAuthorizationError
-{
-    fn from(value: cutout_application::camera::CameraCommandAuthorizationError) -> Self {
-        match value {
-            cutout_application::camera::CameraCommandAuthorizationError::Unsupported => {
-                Self::Unsupported
-            }
-            cutout_application::camera::CameraCommandAuthorizationError::OriginMismatch => {
-                Self::OriginMismatch
-            }
-        }
-    }
-}
-impl From<cutout_application::camera::CameraCommandCompletionError>
-    for MobileNovatekCommandCompletionError
-{
-    fn from(value: cutout_application::camera::CameraCommandCompletionError) -> Self {
-        match value {
-            cutout_application::camera::CameraCommandCompletionError::StaleSession => {
-                Self::StaleSession
-            }
-        }
-    }
-}
+mirror_unit_enum!(cutout_application::camera::CameraCommandAuthorizationError => MobileNovatekCommandAuthorizationError {
+    Unsupported,
+    OriginMismatch,
+});
+mirror_unit_enum!(cutout_application::camera::CameraCommandCompletionError => MobileNovatekCommandCompletionError {
+    StaleSession,
+});
 mirror_unit_enum!(cutout_application::camera::CameraCommandOutcome => MobileNovatekCommandOutcomeDto { Acknowledged, Refused, Unknown });
 mirror_unit_enum!(cutout_application::camera::CameraMediaDownloadAuthorizationError => MobileNovatekMediaDownloadAuthorizationError { SessionUnavailable, MediaNotRetained, InvalidPath, OperationIdExhausted });
 mirror_enum!(cutout_application::camera::CameraMediaDownloadCompletionError => MobileNovatekMediaDownloadCompletionError {
@@ -2223,23 +2170,11 @@ mirror_enum!(cutout_application::camera::CameraMediaDownloadCompletionError => M
     StaleCaptureGeneration,
     InvalidProvenance,
 });
-impl From<cutout_application::camera::CameraThumbnailTargetError>
-    for MobileNovatekThumbnailTargetError
-{
-    fn from(value: cutout_application::camera::CameraThumbnailTargetError) -> Self {
-        match value {
-            cutout_application::camera::CameraThumbnailTargetError::CapabilityNotAdvertised => {
-                Self::CapabilityNotAdvertised
-            }
-            cutout_application::camera::CameraThumbnailTargetError::MediaNotCurrent => {
-                Self::MediaNotCurrent
-            }
-            cutout_application::camera::CameraThumbnailTargetError::InvalidPath => {
-                Self::InvalidPath
-            }
-        }
-    }
-}
+mirror_unit_enum!(cutout_application::camera::CameraThumbnailTargetError => MobileNovatekThumbnailTargetError {
+    CapabilityNotAdvertised,
+    MediaNotCurrent,
+    InvalidPath,
+});
 
 #[derive(Debug, Default)]
 struct MobilePhoneAlarmState {
@@ -3471,21 +3406,17 @@ impl CutoutSessionStateHandle {
     fn apply_phone_alarm_step(
         &self,
         input: &MobileSessionInputDto,
-        snapshot: &TelemetrySnapshotDto,
+        snapshot: &TelemetrySnapshot,
         include_controller_conditions: bool,
     ) {
         let mut state = self.lock_phone_alarm();
         let observation = cutout_application::alarms::PhoneAlarmObservation {
             link_down: input.kind == MobileSessionInputKindDto::LinkDown,
             now: input.monotonic_ms.into_core(),
-            observed_at: snapshot
-                .at_ms
-                .map(|at| MonotonicTimestamp::new(at.milliseconds)),
-            pwm_duty: snapshot
-                .pwm
-                .map(|duty| CoreDutyCycle::from_permille(duty.value)),
-            controller_warning: snapshot.ride_warning.map(Into::into),
-            controller_stop: snapshot.ride_stop_reason.map(Into::into),
+            observed_at: snapshot.at_ms,
+            pwm_duty: snapshot.pwm.map(|duty| duty.value),
+            controller_warning: snapshot.ride_warning,
+            controller_stop: snapshot.ride_stop_reason,
         };
         let capability = cutout_application::alarms::PhoneAlarmDeliveryCapability {
             can_schedule: state.capability.can_schedule,
@@ -4772,19 +4703,13 @@ pub struct MobileMonotonicMillisDto {
 }
 
 impl MobileMonotonicMillisDto {
-    const fn from_core_ffi_timestamp(timestamp: MonotonicMillisDto) -> Self {
+    const fn from_core(timestamp: MonotonicTimestamp) -> Self {
         Self {
-            milliseconds: timestamp.milliseconds,
+            milliseconds: timestamp.get(),
         }
     }
 
-    fn into_core_ffi(self) -> MonotonicMillisDto {
-        MonotonicMillisDto {
-            milliseconds: self.milliseconds,
-        }
-    }
-
-    fn into_core(self) -> MonotonicTimestamp {
+    const fn into_core(self) -> MonotonicTimestamp {
         MonotonicTimestamp::new(self.milliseconds)
     }
 }
@@ -4810,14 +4735,16 @@ pub struct MobileTransportWriteLimitDto {
 }
 
 impl MobileTransportWriteLimitDto {
-    const fn into_core_ffi(self) -> TransportWriteLimitDto {
-        TransportWriteLimitDto { bytes: self.bytes }
+    const fn into_core(self) -> TransportWriteLimit {
+        TransportWriteLimit::from_bytes(self.bytes)
     }
 }
 
-mirror_struct_from!(TransportWriteLimitDto => MobileTransportWriteLimitDto {
-    bytes,
-});
+impl From<TransportWriteLimit> for MobileTransportWriteLimitDto {
+    fn from(value: TransportWriteLimit) -> Self {
+        Self { bytes: value.get() }
+    }
+}
 
 macro_rules! mobile_scalar_record {
     (
@@ -4839,7 +4766,7 @@ macro_rules! mobile_scalar_record {
         impl From<$core> for $mobile {
             fn from(value: $core) -> Self {
                 Self {
-                    $field: $convert(value.$field),
+                    $field: $convert(value),
                 }
             }
         }
@@ -4852,57 +4779,57 @@ fn usize_to_u64(value: usize) -> u64 {
 
 mobile_scalar_record!(
     MobileNotificationByteLenDto,
-    NotificationByteLenDto,
+    NotificationByteLen,
     "Mobile notification payload length.",
     "Length in bytes.",
     bytes,
     u64,
-    usize_to_u64
+    |value: NotificationByteLen| usize_to_u64(value.as_bytes())
 );
 mobile_scalar_record!(
     MobilePayloadBodyLenDto,
-    PayloadBodyLenDto,
+    PayloadBodyLen,
     "Mobile protocol payload body length.",
     "Length in bytes.",
     bytes,
     u64,
-    usize_to_u64
+    |value: PayloadBodyLen| usize_to_u64(value.as_bytes())
 );
 mobile_scalar_record!(
     MobileSemanticEventCountDto,
-    SemanticEventCountDto,
+    SemanticEventCount,
     "Mobile semantic event count.",
     "Count of emitted semantic events.",
     count,
     u64,
-    usize_to_u64
+    |value: SemanticEventCount| usize_to_u64(value.as_events())
 );
 mobile_scalar_record!(
     MobileParserDroppedBytesDto,
-    ParserDroppedBytesDto,
+    ParserDroppedBytes,
     "Mobile dropped parser byte count.",
     "Count of dropped bytes.",
     bytes,
     u64,
-    core::convert::identity
+    ParserDroppedBytes::as_bytes
 );
 mobile_scalar_record!(
     MobileParserDiagnosticCountDto,
-    ParserDiagnosticCountDto,
+    ParserDiagnosticCount,
     "Mobile parser diagnostic event count.",
     "Count of parser diagnostic events.",
     count,
     u64,
-    core::convert::identity
+    ParserDiagnosticCount::as_events
 );
 mobile_scalar_record!(
     MobileParserFrameLenDto,
-    ParserFrameLenDto,
+    ParserFrameLen,
     "Mobile parser frame length DTO.",
     "Length in bytes.",
     bytes,
     u64,
-    usize_to_u64
+    |value: ParserFrameLen| usize_to_u64(value.as_bytes())
 );
 
 /// Mobile output kind.
@@ -5859,18 +5786,12 @@ pub struct MobileMusicHistoryDto {
     pub events: Vec<MobileMusicRideEventDto>,
 }
 
+mirror_unit_enum!(persistence::MusicHistoryStatus => MobileMusicHistoryStatusDto { Missing, Disabled, Redacted, Available, Deleted });
+
 impl From<persistence::MusicHistory> for MobileMusicHistoryDto {
     fn from(history: persistence::MusicHistory) -> Self {
         Self {
-            status: match history.status {
-                persistence::MusicHistoryStatus::Missing => MobileMusicHistoryStatusDto::Missing,
-                persistence::MusicHistoryStatus::Disabled => MobileMusicHistoryStatusDto::Disabled,
-                persistence::MusicHistoryStatus::Redacted => MobileMusicHistoryStatusDto::Redacted,
-                persistence::MusicHistoryStatus::Available => {
-                    MobileMusicHistoryStatusDto::Available
-                }
-                persistence::MusicHistoryStatus::Deleted => MobileMusicHistoryStatusDto::Deleted,
-            },
+            status: history.status.into(),
             events: mobile_music_event_dtos(history.events),
         }
     }
@@ -6309,30 +6230,22 @@ pub enum MobileRideMapTelemetryObservationDto {
     Unknown,
 }
 
-impl From<ride_maps::TelemetryObservation> for MobileRideMapTelemetryObservationDto {
-    fn from(observation: ride_maps::TelemetryObservation) -> Self {
-        match observation {
-            ride_maps::TelemetryObservation::Observed => Self::Observed,
-            ride_maps::TelemetryObservation::AlreadyObserved => Self::AlreadyObserved,
-            ride_maps::TelemetryObservation::NotAssociated => Self::NotAssociated,
-            ride_maps::TelemetryObservation::TimestampOutOfOrder => Self::TimestampOutOfOrder,
-            ride_maps::TelemetryObservation::RideNotOpen => Self::RideNotOpen,
-            _ => Self::Unknown,
-        }
-    }
-}
+mirror_unit_enum!(ride_maps::TelemetryObservation => MobileRideMapTelemetryObservationDto {
+    Observed,
+    AlreadyObserved,
+    NotAssociated,
+    TimestampOutOfOrder,
+    RideNotOpen,
+    _ => Unknown,
+});
 
-impl From<ride_maps::RouteTelemetryState> for MobileRideMapCoreTelemetryStateDto {
-    fn from(state: ride_maps::RouteTelemetryState) -> Self {
-        match state {
-            ride_maps::RouteTelemetryState::GpsOnly => Self::GpsOnly,
-            ride_maps::RouteTelemetryState::AssociatedNoTelemetry => Self::AssociatedNoTelemetry,
-            ride_maps::RouteTelemetryState::AssociatedFresh => Self::AssociatedFresh,
-            ride_maps::RouteTelemetryState::AssociatedStale => Self::AssociatedStale,
-            _ => Self::Unknown,
-        }
-    }
-}
+mirror_unit_enum!(ride_maps::RouteTelemetryState => MobileRideMapCoreTelemetryStateDto {
+    GpsOnly,
+    AssociatedNoTelemetry,
+    AssociatedFresh,
+    AssociatedStale,
+    _ => Unknown,
+});
 
 /// One Rust-owned live route point.
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
@@ -6594,90 +6507,58 @@ pub enum MobileRideMapAvailabilityDto {
     TemporarilyUnavailable,
 }
 
-impl From<MobileRideMapLocationEnvironmentDto> for persistence::LocationEnvironment {
-    fn from(environment: MobileRideMapLocationEnvironmentDto) -> Self {
-        Self {
-            authorization: match environment.authorization {
-                MobileRideMapLocationAuthorizationDto::NotDetermined => {
-                    persistence::LocationAuthorization::NotDetermined
-                }
-                MobileRideMapLocationAuthorizationDto::Denied => {
-                    persistence::LocationAuthorization::Denied
-                }
-                MobileRideMapLocationAuthorizationDto::Restricted => {
-                    persistence::LocationAuthorization::Restricted
-                }
-                MobileRideMapLocationAuthorizationDto::WhenInUse => {
-                    persistence::LocationAuthorization::WhenInUse
-                }
-                MobileRideMapLocationAuthorizationDto::Always => {
-                    persistence::LocationAuthorization::Always
-                }
-            },
-            services_enabled: environment.services_enabled,
-            temporarily_unavailable: environment.temporarily_unavailable,
-        }
-    }
-}
+mirror_unit_enum!(MobileRideMapLocationAuthorizationDto => persistence::LocationAuthorization {
+    NotDetermined,
+    Denied,
+    Restricted,
+    WhenInUse,
+    Always,
+});
 
-impl From<persistence::LocationAcquisition> for MobileRideMapLocationAcquisitionDto {
-    fn from(acquisition: persistence::LocationAcquisition) -> Self {
-        Self {
-            revision: acquisition.revision,
-            availability: match acquisition.availability {
-                persistence::LocationAvailability::Checking => {
-                    MobileRideMapAvailabilityDto::Checking
-                }
-                persistence::LocationAvailability::Ready => MobileRideMapAvailabilityDto::Ready,
-                persistence::LocationAvailability::PermissionRequired => {
-                    MobileRideMapAvailabilityDto::PermissionRequired
-                }
-                persistence::LocationAvailability::Denied => MobileRideMapAvailabilityDto::Denied,
-                persistence::LocationAvailability::Restricted => {
-                    MobileRideMapAvailabilityDto::Restricted
-                }
-                persistence::LocationAvailability::ServicesDisabled => {
-                    MobileRideMapAvailabilityDto::ServicesDisabled
-                }
-                persistence::LocationAvailability::TemporarilyUnavailable => {
-                    MobileRideMapAvailabilityDto::TemporarilyUnavailable
-                }
-            },
-            demand: match acquisition.demand {
-                persistence::LocationDemand::Idle => MobileRideMapLocationDemandDto::Idle,
-                persistence::LocationDemand::RequestPermission => {
-                    MobileRideMapLocationDemandDto::RequestPermission
-                }
-                persistence::LocationDemand::Record => MobileRideMapLocationDemandDto::Record,
-            },
-            recovery_action: match acquisition.recovery_action {
-                persistence::LocationRecoveryAction::None => {
-                    MobileRideMapLocationRecoveryActionDto::None
-                }
-                persistence::LocationRecoveryAction::RequestPermission => {
-                    MobileRideMapLocationRecoveryActionDto::RequestPermission
-                }
-                persistence::LocationRecoveryAction::OpenSettings => {
-                    MobileRideMapLocationRecoveryActionDto::OpenSettings
-                }
-            },
-        }
-    }
-}
+mirror_struct_from!(MobileRideMapLocationEnvironmentDto => persistence::LocationEnvironment {
+    authorization: into,
+    services_enabled,
+    temporarily_unavailable,
+});
 
-impl From<persistence::RecordingSpeed> for MobileRideMapSpeedDto {
-    fn from(speed: persistence::RecordingSpeed) -> Self {
-        Self {
-            millimetres_per_second: speed.millimetres_per_second,
-            source: match speed.source {
-                persistence::RecordingSpeedSource::Vehicle => MobileRideMapSpeedSourceDto::Vehicle,
-                persistence::RecordingSpeedSource::PhoneGps => {
-                    MobileRideMapSpeedSourceDto::PhoneGps
-                }
-            },
-        }
-    }
-}
+mirror_unit_enum!(persistence::LocationAvailability => MobileRideMapAvailabilityDto {
+    Checking,
+    Ready,
+    PermissionRequired,
+    Denied,
+    Restricted,
+    ServicesDisabled,
+    TemporarilyUnavailable,
+});
+
+mirror_unit_enum!(persistence::LocationDemand => MobileRideMapLocationDemandDto {
+    Idle,
+    RequestPermission,
+    Record,
+});
+
+mirror_unit_enum!(persistence::LocationRecoveryAction => MobileRideMapLocationRecoveryActionDto {
+    None,
+    RequestPermission,
+    OpenSettings,
+});
+
+mirror_struct_from!(persistence::LocationAcquisition => MobileRideMapLocationAcquisitionDto {
+    revision,
+    availability: into,
+    demand: into,
+    recovery_action: into,
+});
+
+mirror_unit_enum!(persistence::RecordingSpeedSource => MobileRideMapSpeedSourceDto {
+    Vehicle,
+    PhoneGps,
+});
+
+mirror_struct_from!(persistence::RecordingSpeed => MobileRideMapSpeedDto {
+    millimetres_per_second,
+    source: into,
+});
 
 /// Immutable snapshot of the Rust-owned recording.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -6807,19 +6688,15 @@ pub enum MobileRideMapCoreAssociationDto {
     Unknown,
 }
 
-impl From<ride_maps::VehicleAssociation> for MobileRideMapCoreAssociationDto {
-    fn from(association: ride_maps::VehicleAssociation) -> Self {
-        match association {
-            ride_maps::VehicleAssociation::Associated => Self::Associated,
-            ride_maps::VehicleAssociation::AlreadyAssociated => Self::AlreadyAssociated,
-            ride_maps::VehicleAssociation::CandidateMissing => Self::CandidateMissing,
-            ride_maps::VehicleAssociation::IdentityMismatch => Self::IdentityMismatch,
-            ride_maps::VehicleAssociation::TimestampOutOfOrder => Self::TimestampOutOfOrder,
-            ride_maps::VehicleAssociation::RideNotOpen => Self::RideNotOpen,
-            _ => Self::Unknown,
-        }
-    }
-}
+mirror_unit_enum!(ride_maps::VehicleAssociation => MobileRideMapCoreAssociationDto {
+    Associated,
+    AlreadyAssociated,
+    CandidateMissing,
+    IdentityMismatch,
+    TimestampOutOfOrder,
+    RideNotOpen,
+    _ => Unknown,
+});
 
 /// Result of admitting one Core Location sample into the live recording.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -13037,7 +12914,7 @@ pub enum MobileVescRideOperatingModeDto {
     Flywheel,
 }
 
-mirror_unit_enum!(RideOperatingModeDto => MobileVescRideOperatingModeDto { Unknown, Normal, Darkride, Handtest, Flywheel });
+mirror_unit_enum!(CoreRideOperatingMode => MobileVescRideOperatingModeDto { Unknown, Normal, Darkride, Handtest, Flywheel });
 
 /// VESC ride warning state for mobile UI.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum, serde::Serialize)]
@@ -13096,10 +12973,6 @@ pub enum MobileVescRideStopReasonDto {
     /// Quick-stop logic caused the stop.
     QuickStop,
 }
-
-mirror_unit_enum!(RideStopReasonDto => MobileVescRideStopReasonDto { None, Pitch, Roll, SwitchHalf, SwitchFull, Reverse, QuickStop });
-
-mirror_unit_enum!(RideWarningDto => MobileVescRideWarningDto { None, LowVoltage, HighVoltage, MosfetTemperature, MotorTemperature, Current, DutyPushback, SpeedPushback, TemperaturePushback, Wheelslip, Sensors, LowBattery, Error, BmsConnection, Unknown });
 
 /// Confidence level for BMS topology mapping.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -13310,72 +13183,126 @@ pub struct MobileBmsRawVoltageObservationDto {
     pub voltage: Voltage,
 }
 
-impl From<BatteryInfoDto> for MobileBmsSnapshotDto {
-    fn from(battery: BatteryInfoDto) -> Self {
-        Self::from_page(MobileReadbackAvailabilityDto::Available, battery)
-    }
-}
-
-impl From<BatteryReadbackDto> for MobileBmsSnapshotDto {
-    fn from(readback: BatteryReadbackDto) -> Self {
-        let availability = readback.availability.into();
-        match (availability, readback.page) {
-            (MobileReadbackAvailabilityDto::Available, Some(page)) => {
-                Self::from_page(availability, page)
-            }
-            _ => Self::empty_readback(availability),
-        }
+impl From<BatteryReadback> for MobileBmsSnapshotDto {
+    fn from(readback: BatteryReadback) -> Self {
+        let observation_summary =
+            cutout_core::BmsObservationSummary::from_readbacks(std::slice::from_ref(&readback));
+        let temperature_summary =
+            cutout_core::BmsTemperatureSummary::from_readbacks(std::slice::from_ref(&readback));
+        let current_summary =
+            cutout_core::BmsCurrentSummary::from_readbacks(std::slice::from_ref(&readback));
+        Self::from_readback_with_summaries(
+            &readback,
+            &observation_summary,
+            &temperature_summary,
+            &current_summary,
+        )
     }
 }
 
 impl MobileBmsSnapshotDto {
-    fn from_page(availability: MobileReadbackAvailabilityDto, battery: BatteryInfoDto) -> Self {
-        let raw_observations = bms_raw_observations(&battery);
-        let groups = if battery.observation_summary.observations.is_empty() {
-            bms_groups_from_cell_voltages(&battery.cell_voltages, battery.first_observation_index)
+    fn from_readback_with_summaries(
+        readback: &BatteryReadback,
+        observation_summary: &cutout_core::BmsObservationSummary,
+        temperature_summary: &cutout_core::BmsTemperatureSummary,
+        current_summary: &cutout_core::BmsCurrentSummary,
+    ) -> Self {
+        let availability = readback.availability().into();
+        match (availability, readback.page()) {
+            (MobileReadbackAvailabilityDto::Available, Some(payload)) => {
+                Self::from_payload_with_summaries(
+                    availability,
+                    readback,
+                    payload,
+                    observation_summary,
+                    temperature_summary,
+                    current_summary,
+                )
+            }
+            _ => Self::empty_readback(availability),
+        }
+    }
+
+    fn from_payload_with_summaries(
+        availability: MobileReadbackAvailabilityDto,
+        readback: &BatteryReadback,
+        payload: &cutout_core::BatteryPagePayload,
+        observation_summary: &cutout_core::BmsObservationSummary,
+        temperature_summary: &cutout_core::BmsTemperatureSummary,
+        current_summary: &cutout_core::BmsCurrentSummary,
+    ) -> Self {
+        let first_observation_index = readback
+            .first_observation_index()
+            .map(cutout_core::BmsObservationIndex::get);
+        let page_meta = payload.page();
+        let battery = payload.battery();
+        let cell_voltages = bms_cell_voltages(payload);
+        let raw_observations = bms_raw_observations(
+            &cell_voltages,
+            first_observation_index,
+            readback.observed_at().map(MonotonicTimestamp::get),
+            readback.observation_event_sequence(),
+            readback
+                .observation_pack_index()
+                .map(|index| u16::from(index.get())),
+            readback
+                .first_pack_observation_index()
+                .map(cutout_core::BmsCellIndex::get),
+        );
+        let groups = if observation_summary.observations.is_empty() {
+            bms_groups_from_cell_voltages(&cell_voltages, first_observation_index)
         } else {
-            bms_groups_from_observations(&battery.observation_summary.observations)
+            bms_groups_from_observations(&observation_summary.observations)
         };
-        let temperatures = bms_temperatures(&battery.temperatures);
+        let temperatures = bms_summary_temperatures(payload, temperature_summary);
+        let highest_temp_source = if temperature_summary.readings.is_empty() {
+            battery.temperature
+        } else {
+            temperature_summary
+                .highest_temperature
+                .map(Measured::reported)
+        };
+        let pack_currents = current_summary
+            .pack_currents
+            .or_else(|| payload.bms_pack_currents());
+        let current = current_summary.current.or(battery.current);
+        let mobile_temperatures = bms_temperatures(&temperatures);
         Self {
             availability,
             topology: MobileBmsTopologyDto::from_observed_groups(&groups),
-            observed_group_count: battery.observation_summary.observed_count,
-            highest_group_index: battery
-                .observation_summary
+            observed_group_count: observation_summary.observed_count,
+            highest_group_index: observation_summary
                 .highest_index
                 .and_then(|index| index.get().checked_add(1)),
-            page_selector: Some(battery.page.id.selector),
-            page_tag: battery.page.id.namespace.map(|namespace| namespace.value),
-            page_kind: Some(bms_page_kind_label(battery.page.kind).to_owned()),
-            page_verification: Some(battery.page.verification.into()),
+            page_selector: Some(page_meta.selector.get()),
+            page_tag: page_meta.tag.map(cutout_core::ProtocolTag::get),
+            page_kind: Some(bms_page_kind_label(page_meta.kind).to_owned()),
+            page_verification: Some(page_meta.verification.into()),
             energy_percent: battery
                 .level_reported
                 .or(battery.level_estimated)
                 .map(Into::into),
             voltage: battery.voltage.map(Into::into),
-            current: battery.current.map(Into::into),
-            bms_pack_current_0: battery.bms_pack_current_0.map(Into::into),
-            bms_pack_current_1: battery.bms_pack_current_1.map(Into::into),
-            cell_delta: battery.observation_summary.voltage_spread.map(|spread| {
-                VoltageDeltaReading {
+            current: current.map(Into::into),
+            bms_pack_current_0: pack_currents
+                .map(|pair| measured_bms_pack_current(pair.current_0(), pair).into()),
+            bms_pack_current_1: pack_currents
+                .map(|pair| measured_bms_pack_current(pair.current_1(), pair).into()),
+            cell_delta: observation_summary
+                .voltage_spread
+                .map(|spread| VoltageDeltaReading {
                     value: VoltageDelta {
                         value: spread.as_millivolts(),
                     },
                     source: MobileValueSourceDto::Calculated,
                     quality: MobileValueQualityDto::Known,
                     verification: MobileVerificationStatusDto::Unverified,
-                }
-            }),
-            lowest_group_index: battery
-                .observation_summary
+                }),
+            lowest_group_index: observation_summary
                 .lowest_index
                 .and_then(|index| index.get().checked_add(1)),
-            highest_temperature: highest_battery_temperature(
-                battery.temperature,
-                battery.temperatures,
-            ),
-            temperatures,
+            highest_temperature: highest_battery_temperature(highest_temp_source, temperatures),
+            temperatures: mobile_temperatures,
             highest_temperature_label: None,
             balancing_summary: None,
             balancing_detail: None,
@@ -13422,17 +13349,69 @@ impl MobileBmsSnapshotDto {
     }
 }
 
-fn bms_raw_observations(battery: &BatteryInfoDto) -> Vec<MobileBmsRawVoltageObservationDto> {
+fn bms_cell_voltages(payload: &cutout_core::BatteryPagePayload) -> Vec<Measured<CoreVoltage>> {
+    match payload {
+        cutout_core::BatteryPagePayload::CellVoltage(page) => page
+            .cell_voltages
+            .iter()
+            .copied()
+            .map(Measured::reported)
+            .collect(),
+        cutout_core::BatteryPagePayload::Temperature(_)
+        | cutout_core::BatteryPagePayload::Raw(_) => Vec::new(),
+    }
+}
+
+fn bms_summary_temperatures(
+    payload: &cutout_core::BatteryPagePayload,
+    temperature_summary: &cutout_core::BmsTemperatureSummary,
+) -> Vec<Option<Measured<CoreTemperature>>> {
+    if temperature_summary.readings.is_empty() {
+        payload
+            .temperatures()
+            .into_iter()
+            .map(|temp| temp.map(|m| m.map_value(CoreTemperature::from_millicelsius)))
+            .collect()
+    } else {
+        temperature_summary
+            .readings
+            .iter()
+            .copied()
+            .map(Measured::reported)
+            .map(Some)
+            .collect()
+    }
+}
+
+fn measured_bms_pack_current(
+    current: CoreBatteryCurrent,
+    currents: cutout_core::BmsPackCurrents,
+) -> Measured<CoreBatteryCurrent> {
+    Measured {
+        value: current,
+        source: currents.source,
+        quality: currents.quality,
+        verification: currents.verification,
+    }
+}
+
+fn bms_raw_observations(
+    cell_voltages: &[Measured<CoreVoltage>],
+    first_observation_index: Option<u16>,
+    observed_at_milliseconds: Option<u64>,
+    observation_event_sequence: Option<u64>,
+    observation_pack_index: Option<u16>,
+    first_pack_observation_index: Option<u16>,
+) -> Vec<MobileBmsRawVoltageObservationDto> {
     let (Some(event_sequence), Some(observed_at_milliseconds), Some(first_observation_index)) = (
-        battery.observation_event_sequence,
-        battery.observed_at_milliseconds,
-        battery.first_observation_index,
+        observation_event_sequence,
+        observed_at_milliseconds,
+        first_observation_index,
     ) else {
         return Vec::new();
     };
 
-    battery
-        .cell_voltages
+    cell_voltages
         .iter()
         .enumerate()
         .filter_map(|(offset, voltage)| {
@@ -13441,24 +13420,23 @@ fn bms_raw_observations(battery: &BatteryInfoDto) -> Vec<MobileBmsRawVoltageObse
                 event_sequence,
                 observed_at_milliseconds,
                 observation_index: first_observation_index.checked_add(offset)?,
-                pack_index: battery.observation_pack_index,
-                pack_observation_index: battery
-                    .first_pack_observation_index
+                pack_index: observation_pack_index,
+                pack_observation_index: first_pack_observation_index
                     .and_then(|index| index.checked_add(offset)),
                 voltage: Voltage {
-                    value: voltage.value,
+                    value: voltage.value.as_millivolts(),
                 },
             })
         })
         .collect()
 }
 
-fn bms_page_kind_label(kind: BatteryPageKindDto) -> &'static str {
+fn bms_page_kind_label(kind: CoreBatteryPageKind) -> &'static str {
     match kind {
-        BatteryPageKindDto::Metadata => "metadata",
-        BatteryPageKindDto::CellVoltage => "cell voltage",
-        BatteryPageKindDto::Temperature => "temperature",
-        BatteryPageKindDto::Raw => "raw",
+        CoreBatteryPageKind::Metadata => "metadata",
+        CoreBatteryPageKind::CellVoltage => "cell voltage",
+        CoreBatteryPageKind::Temperature => "temperature",
+        CoreBatteryPageKind::Raw => "raw",
     }
 }
 
@@ -13491,7 +13469,7 @@ impl From<cutout_protocols::BmsGroupProjection> for MobileBmsGroupSnapshotDto {
 }
 
 fn bms_groups_from_cell_voltages(
-    cell_voltages: &[VoltageReadingDto],
+    cell_voltages: &[Measured<CoreVoltage>],
     first_observation_index: Option<u16>,
 ) -> Vec<MobileBmsGroupSnapshotDto> {
     cutout_protocols::bms_groups_from_cell_voltages(cell_voltages, first_observation_index)
@@ -13509,7 +13487,7 @@ fn bms_groups_from_observations(
         .collect()
 }
 
-fn bms_temperatures(temperatures: &[Option<TemperatureReadingDto>]) -> Vec<TemperatureReading> {
+fn bms_temperatures(temperatures: &[Option<Measured<CoreTemperature>>]) -> Vec<TemperatureReading> {
     temperatures
         .iter()
         .flatten()
@@ -13658,32 +13636,31 @@ pub struct BatteryCurrentReading {
     pub verification: MobileVerificationStatusDto,
 }
 
-impl From<BatteryCurrentDto> for BatteryCurrent {
-    fn from(value: BatteryCurrentDto) -> Self {
-        match BatteryCurrentDto::from(CoreBatteryCurrent::from(value)) {
-            BatteryCurrentDto::Zero => Self::Zero,
-            BatteryCurrentDto::In { milliamps } => Self::CurrentIn { milliamps },
-            BatteryCurrentDto::Out { milliamps } => Self::CurrentOut { milliamps },
-            BatteryCurrentDto::Unknown { milliamps } => Self::Unknown { milliamps },
-        }
-    }
-}
-
 impl From<CoreBatteryCurrent> for BatteryCurrent {
     fn from(value: CoreBatteryCurrent) -> Self {
-        BatteryCurrentDto::from(value).into()
+        match value {
+            CoreBatteryCurrent::Zero => Self::Zero,
+            CoreBatteryCurrent::In(magnitude) => Self::CurrentIn {
+                milliamps: magnitude.as_milliamps(),
+            },
+            CoreBatteryCurrent::Out(magnitude) => Self::CurrentOut {
+                milliamps: magnitude.as_milliamps(),
+            },
+            CoreBatteryCurrent::Unknown(magnitude) => Self::Unknown {
+                milliamps: magnitude.as_milliamps(),
+            },
+        }
     }
 }
 
 impl From<BatteryCurrent> for CoreBatteryCurrent {
     fn from(value: BatteryCurrent) -> Self {
         match value {
-            BatteryCurrent::Zero => BatteryCurrentDto::Zero,
-            BatteryCurrent::CurrentIn { milliamps } => BatteryCurrentDto::In { milliamps },
-            BatteryCurrent::CurrentOut { milliamps } => BatteryCurrentDto::Out { milliamps },
-            BatteryCurrent::Unknown { milliamps } => BatteryCurrentDto::Unknown { milliamps },
+            BatteryCurrent::Zero => Self::Zero,
+            BatteryCurrent::CurrentIn { milliamps } => Self::current_in(milliamps),
+            BatteryCurrent::CurrentOut { milliamps } => Self::current_out(milliamps),
+            BatteryCurrent::Unknown { milliamps } => Self::unknown(milliamps),
         }
-        .into()
     }
 }
 mobile_quantity!(
@@ -14069,17 +14046,11 @@ pub enum MobileCaptureIntegrityDto {
     Unknown,
 }
 
-impl From<LiveCaptureIntegrity> for MobileCaptureIntegrityDto {
-    fn from(integrity: LiveCaptureIntegrity) -> Self {
-        match integrity {
-            LiveCaptureIntegrity::Complete => Self::Complete,
-            LiveCaptureIntegrity::Incomplete { dropped_messages } => {
-                Self::Incomplete { dropped_messages }
-            }
-            LiveCaptureIntegrity::Unknown => Self::Unknown,
-        }
-    }
-}
+mirror_enum!(LiveCaptureIntegrity => MobileCaptureIntegrityDto {
+    Complete,
+    Incomplete { dropped_messages },
+    Unknown,
+});
 
 /// Optional file export outcome after a canonical SQLite capture is finalized.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -14203,17 +14174,11 @@ pub enum MobileCaptureWriteOutcomeDto {
     Failed,
 }
 
-impl From<CaptureWriteOutcome> for MobileCaptureWriteOutcomeDto {
-    fn from(outcome: CaptureWriteOutcome) -> Self {
-        match outcome {
-            CaptureWriteOutcome::Accepted => Self::Accepted,
-            CaptureWriteOutcome::AdmissionLost { dropped_messages } => {
-                Self::AdmissionLost { dropped_messages }
-            }
-            CaptureWriteOutcome::Failed => Self::Failed,
-        }
-    }
-}
+mirror_enum!(CaptureWriteOutcome => MobileCaptureWriteOutcomeDto {
+    Accepted,
+    AdmissionLost { dropped_messages },
+    Failed,
+});
 
 mirror_struct_from!(CaptureWriterStatus => MobileCaptureWriterStatusDto {
     queued_messages, peak_queued_messages, dropped_messages, bytes_written, physical_bytes_written, failed, last_error,
@@ -14961,54 +14926,46 @@ impl MobilePevcapCaptureBuilder {
     }
 }
 
-impl From<ProtocolFamilyDto> for MobileProtocolFamilyDto {
-    fn from(family: ProtocolFamilyDto) -> Self {
+impl From<ProtocolFamily> for MobileProtocolFamilyDto {
+    fn from(family: ProtocolFamily) -> Self {
         match family {
-            ProtocolFamilyDto::VeteranLeaperkimNosfet => Self::VeteranLeaperkimNosfet,
-            ProtocolFamilyDto::BegodeGotway => Self::BegodeGotway,
-            ProtocolFamilyDto::Vesc => Self::Vesc,
-            ProtocolFamilyDto::Backfire => Self::Backfire,
-            ProtocolFamilyDto::Catalog(_) => Self::Catalog,
+            ProtocolFamily::VeteranLeaperkimNosfet => Self::VeteranLeaperkimNosfet,
+            ProtocolFamily::BegodeGotway => Self::BegodeGotway,
+            ProtocolFamily::Vesc => Self::Vesc,
+            ProtocolFamily::Backfire => Self::Backfire,
+            ProtocolFamily::Catalog(_) => Self::Catalog,
         }
     }
 }
 
-mirror_unit_enum!(ValueSourceDto => MobileValueSourceDto { Reported, Calculated, Estimated });
-
-mirror_unit_enum!(ValueSource => MobileValueSourceDto { Reported, Calculated, Estimated });
-
-mirror_unit_enum!(ValueQualityDto => MobileValueQualityDto { Known, Inferred });
-
-mirror_unit_enum!(ValueQuality => MobileValueQualityDto { Known, Inferred });
-
-mirror_unit_enum!(VerificationStatusDto => MobileVerificationStatusDto { Unverified, Inferred, SourceVerified, HardwareVerified, SourceAndHardwareVerified });
-
-mirror_unit_enum!(VerificationStatus => MobileVerificationStatusDto { Unverified, Inferred, SourceVerified, HardwareVerified, SourceAndHardwareVerified });
-
-impl From<MobileVerificationStatusDto> for VerificationStatus {
-    fn from(status: MobileVerificationStatusDto) -> Self {
-        match status {
-            MobileVerificationStatusDto::Unverified => Self::Unverified,
-            MobileVerificationStatusDto::Inferred => Self::Inferred,
-            MobileVerificationStatusDto::SourceVerified => Self::SourceVerified,
-            MobileVerificationStatusDto::HardwareVerified => Self::HardwareVerified,
-            MobileVerificationStatusDto::SourceAndHardwareVerified => {
-                Self::SourceAndHardwareVerified
-            }
-        }
+mirror_unit_enum_bi!(
+    ValueSource,
+    MobileValueSourceDto {
+        Reported,
+        Calculated,
+        Estimated
     }
-}
+);
+
+mirror_unit_enum_bi!(ValueQuality, MobileValueQualityDto { Known, Inferred });
+
+mirror_unit_enum_bi!(
+    VerificationStatus,
+    MobileVerificationStatusDto {
+        Unverified,
+        Inferred,
+        SourceVerified,
+        HardwareVerified,
+        SourceAndHardwareVerified
+    }
+);
 
 mirror_struct_from!(RawFieldValue => MobileRawFieldValueDto {
     id, value,
 });
 
-mirror_struct_from!(RawFieldValueDto => MobileRawFieldValueDto {
-    id, value,
-});
-
-impl From<RawTelemetryReadbackDto> for MobileRawTelemetryReadbackDto {
-    fn from(raw: RawTelemetryReadbackDto) -> Self {
+impl From<RawTelemetryReadback> for MobileRawTelemetryReadbackDto {
+    fn from(raw: RawTelemetryReadback) -> Self {
         Self {
             fields: raw.fields.into_iter().map(Into::into).collect(),
             float_fields: raw
@@ -15055,20 +15012,10 @@ fn raw_telemetry_from_mobile(value: MobileRawTelemetryReadbackDto) -> RawTelemet
 
 mirror_unit_enum!(FaultHistoryAvailability => MobileReadbackAvailabilityDto { Available, Unavailable, Unsupported });
 
-mirror_unit_enum!(FaultHistoryAvailabilityDto => MobileReadbackAvailabilityDto { Available, Unavailable, Unsupported });
-
-mirror_unit_enum!(BatteryReadbackAvailabilityDto => MobileReadbackAvailabilityDto { Available, Unavailable, Unsupported });
+mirror_unit_enum!(BatteryReadbackAvailability => MobileReadbackAvailabilityDto { Available, Unavailable, Unsupported });
 
 mirror_struct_from!(FaultHistoryEntry => MobileFaultHistoryEntryDto {
     code: into, source: into, quality: into, verification: into,
-});
-
-mirror_struct_from!(FaultHistoryEntryDto => MobileFaultHistoryEntryDto {
-    code: into, source: into, quality: into, verification: into,
-});
-
-mirror_struct_from!(FaultCodeDto => MobileFaultCodeDto {
-    raw: into,
 });
 
 mirror_struct_from!(FaultCode => MobileFaultCodeDto {
@@ -15077,25 +15024,12 @@ mirror_struct_from!(FaultCode => MobileFaultCodeDto {
 
 impl From<FaultHistoryReadback> for MobileFaultHistoryReadbackDto {
     fn from(readback: FaultHistoryReadback) -> Self {
-        Self {
-            availability: readback.availability().into(),
-            last_fault: readback.last_fault().map(Into::into),
-            since_distance: readback
-                .since_distance()
-                .map(DistanceReadingDto::from)
-                .map(Into::into),
-        }
-    }
-}
-
-impl From<FaultHistoryReadbackDto> for MobileFaultHistoryReadbackDto {
-    fn from(readback: FaultHistoryReadbackDto) -> Self {
-        let availability = readback.availability.into();
+        let availability = readback.availability().into();
         let (last_fault, since_distance) =
             if availability == MobileReadbackAvailabilityDto::Available {
                 (
-                    readback.last_fault.map(Into::into),
-                    readback.since_distance.map(Into::into),
+                    readback.last_fault().map(Into::into),
+                    readback.since_distance().map(Into::into),
                 )
             } else {
                 (None, None)
@@ -15188,30 +15122,32 @@ fn mobile_gatt_channel(channel: &[u8]) -> GattChannel {
     GattChannel::from_bytes(mobile_channel_bytes(channel))
 }
 
-impl From<MobileSessionInputDto> for SessionInputDto {
+impl From<MobileSessionInputDto> for OwnedSessionInput {
     fn from(input: MobileSessionInputDto) -> Self {
         Self::from(&input)
     }
 }
 
-impl From<&MobileSessionInputDto> for SessionInputDto {
+impl From<&MobileSessionInputDto> for OwnedSessionInput {
     fn from(input: &MobileSessionInputDto) -> Self {
         match input.kind {
             MobileSessionInputKindDto::LinkUp => Self::LinkUp {
-                monotonic_ms: input.monotonic_ms.into_core_ffi(),
+                monotonic_ms: input.monotonic_ms.into_core(),
                 max_write_len: input
                     .max_write_len
-                    .map(MobileTransportWriteLimitDto::into_core_ffi),
+                    .map(MobileTransportWriteLimitDto::into_core),
             },
             MobileSessionInputKindDto::LinkDown => Self::LinkDown,
             MobileSessionInputKindDto::Notification => Self::Notification {
-                channel: mobile_channel_bytes(&input.channel),
-                service: <[u8; 16]>::try_from(input.service.as_slice()).ok(),
+                channel: mobile_gatt_channel(&input.channel),
+                service: <[u8; 16]>::try_from(input.service.as_slice())
+                    .ok()
+                    .map(GattChannel::from_bytes),
                 bytes: input.bytes.clone(),
-                monotonic_ms: input.monotonic_ms.into_core_ffi(),
+                monotonic_ms: input.monotonic_ms.into_core(),
             },
             MobileSessionInputKindDto::Tick => Self::Tick {
-                monotonic_ms: input.monotonic_ms.into_core_ffi(),
+                monotonic_ms: input.monotonic_ms.into_core(),
             },
         }
     }
@@ -15250,72 +15186,89 @@ impl MobileSessionOutputDto {
         output
     }
 
-    fn read_only(payload: ReadOnlyOutputPayload) -> Self {
+    fn read_only(
+        response: ReadOnlyResponse,
+        bms_summaries: Option<(
+            &cutout_core::BmsObservationSummary,
+            &cutout_core::BmsTemperatureSummary,
+            &cutout_core::BmsCurrentSummary,
+        )>,
+    ) -> Self {
         let mut output = Self::empty(MobileSessionOutputKindDto::Event);
-        match payload {
-            ReadOnlyOutputPayload::Settings
-            | ReadOnlyOutputPayload::Firmware
-            | ReadOnlyOutputPayload::Diagnostics => {}
-            ReadOnlyOutputPayload::FaultHistory(fault_history) => {
+        match response {
+            ReadOnlyResponse::Settings(_)
+            | ReadOnlyResponse::Firmware(_)
+            | ReadOnlyResponse::Diagnostics(_) => {}
+            ReadOnlyResponse::FaultHistory(fault_history) => {
                 output.kind = MobileSessionOutputKindDto::FaultHistoryReadback;
                 output.fault_history_readback = Some(fault_history.into());
             }
-            ReadOnlyOutputPayload::Battery(battery) => {
+            ReadOnlyResponse::Battery(battery) => {
                 output.kind = MobileSessionOutputKindDto::BmsSnapshot;
-                output.bms_snapshot = Some(battery.into());
+                output.bms_snapshot = Some(match bms_summaries {
+                    Some((obs, temp, curr)) => MobileBmsSnapshotDto::from_readback_with_summaries(
+                        &battery, obs, temp, curr,
+                    ),
+                    None => battery.into(),
+                });
             }
-            ReadOnlyOutputPayload::RawTelemetry(raw) => {
+            ReadOnlyResponse::RawTelemetry(raw) => {
                 output.raw_telemetry = Some(raw.into());
             }
         }
         output
     }
-}
 
-impl From<SessionOutputDto> for MobileSessionOutputDto {
-    fn from(output: SessionOutputDto) -> Self {
+    fn from_session_output(
+        output: SessionOutput,
+        bms_summaries: Option<(
+            &cutout_core::BmsObservationSummary,
+            &cutout_core::BmsTemperatureSummary,
+            &cutout_core::BmsCurrentSummary,
+        )>,
+    ) -> Self {
         match output {
-            SessionOutputDto::Transport(TransportActionDto::Subscribe { channel }) => {
-                Self::transport(
-                    MobileSessionOutputKindDto::Subscribe,
-                    channel.to_vec(),
-                    Vec::new(),
-                )
-            }
-            SessionOutputDto::Transport(TransportActionDto::Write {
+            SessionOutput::Transport(TransportAction::Subscribe { channel }) => Self::transport(
+                MobileSessionOutputKindDto::Subscribe,
+                channel.as_bytes().to_vec(),
+                Vec::new(),
+            ),
+            SessionOutput::Transport(TransportAction::Write {
                 channel,
                 bytes,
                 mode,
-                operation_id,
-                application_query,
-                phone_drive,
             }) => {
-                let mut output =
-                    Self::transport(MobileSessionOutputKindDto::Write, channel.to_vec(), bytes);
+                let mut output = Self::transport(
+                    MobileSessionOutputKindDto::Write,
+                    channel.as_bytes().to_vec(),
+                    bytes.as_slice().to_vec(),
+                );
                 output.write_mode = Some(match mode {
-                    cutout_core::WriteModeDto::WithResponse => MobileWriteModeDto::WithResponse,
-                    cutout_core::WriteModeDto::WithoutResponse => {
-                        MobileWriteModeDto::WithoutResponse
-                    }
+                    WriteMode::WithResponse => MobileWriteModeDto::WithResponse,
+                    WriteMode::WithoutResponse => MobileWriteModeDto::WithoutResponse,
                 });
-                output.operation_id = operation_id;
-                output.application_query = application_query.map(Into::into);
-                output.phone_drive = phone_drive.map(Into::into);
+                output.operation_id = bytes
+                    .operation_id()
+                    .map(cutout_core::TransportOperationId::get);
+                output.application_query = bytes.application_query().map(Into::into);
+                output.phone_drive = bytes.phone_drive().map(Into::into);
                 output
             }
-            SessionOutputDto::Transport(TransportActionDto::Disconnect) => {
+            SessionOutput::Transport(TransportAction::Disconnect) => {
                 Self::empty(MobileSessionOutputKindDto::Disconnect)
             }
-            SessionOutputDto::ReadOnly(response) => Self::read_only(response.payload),
-            SessionOutputDto::Event(SessionEventDto::Telemetry(delta)) => {
+            SessionOutput::Event(DeviceEvent::ReadOnlyResponse(response)) => {
+                Self::read_only(response, bms_summaries)
+            }
+            SessionOutput::Event(DeviceEvent::Telemetry(delta)) => {
                 let mut output = Self::empty(MobileSessionOutputKindDto::Event);
                 output.vesc_realtime_telemetry = delta.operating_state.is_some()
                     && delta.operating_mode.is_some()
                     && delta.footpad.is_some();
                 output
             }
-            SessionOutputDto::Event(_) => Self::empty(MobileSessionOutputKindDto::Event),
-            SessionOutputDto::NotificationIngest(outcome) => {
+            SessionOutput::Event(_) => Self::empty(MobileSessionOutputKindDto::Event),
+            SessionOutput::NotificationIngest(outcome) => {
                 let mut output = Self::empty(MobileSessionOutputKindDto::NotificationIngest);
                 output.ingest = Some(outcome.into());
                 output
@@ -15323,40 +15276,45 @@ impl From<SessionOutputDto> for MobileSessionOutputDto {
         }
     }
 }
-impl From<NotificationIngestOutcomeDto> for MobileNotificationIngestOutcomeDto {
-    fn from(outcome: NotificationIngestOutcomeDto) -> Self {
+
+impl From<SessionOutput> for MobileSessionOutputDto {
+    fn from(output: SessionOutput) -> Self {
+        Self::from_session_output(output, None)
+    }
+}
+
+impl From<NotificationIngestOutcome> for MobileNotificationIngestOutcomeDto {
+    fn from(outcome: NotificationIngestOutcome) -> Self {
         match outcome {
-            NotificationIngestOutcomeDto::SemanticEvents {
+            NotificationIngestOutcome::SemanticEvents {
                 notification,
                 event_count,
             } => Self::SemanticEvents {
                 notification: notification.into(),
                 event_count: event_count.into(),
             },
-            NotificationIngestOutcomeDto::BufferedFragment(notification) => {
-                Self::BufferedFragment {
-                    notification: notification.into(),
-                }
-            }
-            NotificationIngestOutcomeDto::ParserDiagnostic {
+            NotificationIngestOutcome::BufferedFragment(notification) => Self::BufferedFragment {
+                notification: notification.into(),
+            },
+            NotificationIngestOutcome::ParserDiagnostic {
                 notification,
                 error,
             } => Self::ParserDiagnostic {
                 notification: notification.into(),
                 parser_error: error.into(),
             },
-            NotificationIngestOutcomeDto::KnownReserved {
+            NotificationIngestOutcome::KnownReserved {
                 notification,
                 payload,
             } => Self::KnownReserved {
                 notification: notification.into(),
                 reserved: payload.into(),
             },
-            NotificationIngestOutcomeDto::ParserGap { notification, gap } => Self::ParserGap {
+            NotificationIngestOutcome::ParserGap { notification, gap } => Self::ParserGap {
                 notification: notification.into(),
                 gap: gap.into(),
             },
-            NotificationIngestOutcomeDto::Ignored { evidence, reason } => Self::Ignored {
+            NotificationIngestOutcome::Ignored { evidence, reason } => Self::Ignored {
                 ignored: evidence.into(),
                 ignored_reason: reason.into(),
             },
@@ -15364,21 +15322,13 @@ impl From<NotificationIngestOutcomeDto> for MobileNotificationIngestOutcomeDto {
     }
 }
 
-impl From<DutyCycleReadingDto> for DutyCycle {
-    fn from(measured: DutyCycleReadingDto) -> Self {
-        Self {
-            permille: measured.value,
-        }
-    }
-}
-
-macro_rules! mobile_quantity_from_reading {
-    ($reading_dto:ty, $quantity:ident, $reading:ident) => {
-        impl From<$reading_dto> for $reading {
-            fn from(reading: $reading_dto) -> Self {
+macro_rules! mobile_quantity_from_measured {
+    ($core_qty:ty, $to_raw:expr, $mobile_qty:ident, $reading:ident) => {
+        impl From<Measured<$core_qty>> for $reading {
+            fn from(reading: Measured<$core_qty>) -> Self {
                 Self {
-                    value: $quantity {
-                        value: reading.value,
+                    value: $mobile_qty {
+                        value: $to_raw(reading.value),
                     },
                     source: reading.source.into(),
                     quality: reading.quality.into(),
@@ -15389,42 +15339,81 @@ macro_rules! mobile_quantity_from_reading {
     };
 }
 
-mobile_quantity_from_reading!(SpeedReadingDto, Speed, SpeedReading);
-mobile_quantity_from_reading!(VoltageReadingDto, Voltage, VoltageReading);
-mirror_struct_from!(BatteryCurrentReadingDto => BatteryCurrentReading {
+impl From<Measured<CoreDutyCycle>> for DutyCycle {
+    fn from(measured: Measured<CoreDutyCycle>) -> Self {
+        Self {
+            permille: measured.value.as_permille(),
+        }
+    }
+}
+
+mobile_quantity_from_measured!(
+    CoreSpeed,
+    CoreSpeed::as_millimetres_per_second,
+    Speed,
+    SpeedReading
+);
+mobile_quantity_from_measured!(
+    CoreVoltage,
+    CoreVoltage::as_millivolts,
+    Voltage,
+    VoltageReading
+);
+mirror_struct_from!(Measured<CoreBatteryCurrent> => BatteryCurrentReading {
     value: into, source: into, quality: into, verification: into,
 });
-mobile_quantity_from_reading!(PhaseCurrentReadingDto, PhaseCurrent, PhaseCurrentReading);
-mobile_quantity_from_reading!(PowerReadingDto, Power, PowerReading);
-mobile_quantity_from_reading!(TemperatureReadingDto, Temperature, TemperatureReading);
-mobile_quantity_from_reading!(DistanceReadingDto, Distance, DistanceReading);
-mobile_quantity_from_reading!(AngleReadingDto, Angle, AngleReading);
-mobile_quantity_from_reading!(BatteryLevelReadingDto, BatteryLevel, BatteryLevelReading);
-mobile_quantity_from_reading!(
-    EbikeAssistLevelReadingDto,
+mobile_quantity_from_measured!(
+    CorePhaseCurrent,
+    CorePhaseCurrent::as_milliamps,
+    PhaseCurrent,
+    PhaseCurrentReading
+);
+mobile_quantity_from_measured!(CorePower, CorePower::as_milliwatts, Power, PowerReading);
+mobile_quantity_from_measured!(
+    CoreTemperature,
+    CoreTemperature::as_millicelsius,
+    Temperature,
+    TemperatureReading
+);
+mobile_quantity_from_measured!(
+    CoreDistance,
+    CoreDistance::as_millimetres,
+    Distance,
+    DistanceReading
+);
+mobile_quantity_from_measured!(CoreAngle, CoreAngle::as_millidegrees, Angle, AngleReading);
+mobile_quantity_from_measured!(
+    CoreBatteryLevel,
+    CoreBatteryLevel::as_percent,
+    BatteryLevel,
+    BatteryLevelReading
+);
+mobile_quantity_from_measured!(
+    CoreEbikeAssistLevel,
+    CoreEbikeAssistLevel::as_level,
     EbikeAssistLevel,
     EbikeAssistLevelReading
 );
 
 fn highest_battery_temperature(
-    temperature: Option<TemperatureReadingDto>,
-    temperatures: Vec<Option<TemperatureReadingDto>>,
+    temperature: Option<Measured<CoreTemperature>>,
+    temperatures: Vec<Option<Measured<CoreTemperature>>>,
 ) -> Option<TemperatureReading> {
     temperature
         .into_iter()
         .chain(temperatures.into_iter().flatten())
-        .max_by_key(|reading| reading.value)
+        .max_by_key(|reading| reading.value.as_millicelsius())
         .map(Into::into)
 }
 
 fn power_flow_from_current(
-    current: BatteryCurrentReadingDto,
+    current: Measured<CoreBatteryCurrent>,
     operating_state: RideOperatingState,
     observed_at: Option<MonotonicTimestamp>,
     now: Option<MonotonicTimestamp>,
 ) -> PowerFlowDirection {
     let state = core_ride_operating_state(operating_state);
-    match CoreBatteryCurrent::from(current.value).power_flow_fresh(state, observed_at, now) {
+    match current.value.power_flow_fresh(state, observed_at, now) {
         CorePowerFlowDirection::Discharge => PowerFlowDirection::Discharge,
         CorePowerFlowDirection::Zero => PowerFlowDirection::Zero,
         CorePowerFlowDirection::Charging => PowerFlowDirection::Charging,
@@ -15435,21 +15424,15 @@ fn power_flow_from_current(
 
 #[cfg(test)]
 fn ride_operating_state(
-    operating_state: Option<RideOperatingStateDto>,
-    charge_mode: Option<ChargeModeReadingDto>,
-    speed: Option<SpeedReadingDto>,
+    operating_state: Option<CoreRideOperatingState>,
+    charge_mode: Option<Measured<ChargeMode>>,
+    speed: Option<Measured<CoreSpeed>>,
 ) -> RideOperatingState {
-    match CoreRideOperatingState::resolve(
-        operating_state.map(Into::into),
-        charge_mode.map(|mode| mode.value.into()),
-        speed.map(|speed| cutout_core::Speed::from_millimetres_per_second(speed.value)),
-    ) {
-        CoreRideOperatingState::Unknown => RideOperatingState::Unknown,
-        CoreRideOperatingState::Parked => RideOperatingState::Parked,
-        CoreRideOperatingState::Standing => RideOperatingState::Standing,
-        CoreRideOperatingState::Riding => RideOperatingState::Riding,
-        CoreRideOperatingState::Charging => RideOperatingState::Charging,
-    }
+    mobile_ride_operating_state(CoreRideOperatingState::resolve(
+        operating_state,
+        charge_mode.map(|mode| mode.value),
+        speed.map(|speed| speed.value),
+    ))
 }
 
 fn mobile_ride_operating_state(state: CoreRideOperatingState) -> RideOperatingState {
@@ -15462,70 +15445,66 @@ fn mobile_ride_operating_state(state: CoreRideOperatingState) -> RideOperatingSt
     }
 }
 
-impl From<NotificationEvidenceDto> for MobileNotificationEvidenceDto {
-    fn from(evidence: NotificationEvidenceDto) -> Self {
+impl From<NotificationEvidence> for MobileNotificationEvidenceDto {
+    fn from(evidence: NotificationEvidence) -> Self {
         Self {
             family: evidence.family.into(),
-            channel: evidence.channel.to_vec(),
+            channel: evidence.channel.as_bytes().to_vec(),
             len: evidence.len.into(),
-            monotonic_ms: MobileMonotonicMillisDto::from_core_ffi_timestamp(evidence.monotonic_ms),
+            monotonic_ms: MobileMonotonicMillisDto::from_core(evidence.monotonic_ms),
         }
     }
 }
 
-impl From<IgnoredNotificationEvidenceDto> for MobileIgnoredNotificationEvidenceDto {
-    fn from(evidence: IgnoredNotificationEvidenceDto) -> Self {
+impl From<IgnoredNotificationEvidence> for MobileIgnoredNotificationEvidenceDto {
+    fn from(evidence: IgnoredNotificationEvidence) -> Self {
         Self {
             family: evidence.family.map(Into::into),
-            channel: evidence.channel.to_vec(),
+            channel: evidence.channel.as_bytes().to_vec(),
             len: evidence.len.into(),
-            monotonic_ms: MobileMonotonicMillisDto::from_core_ffi_timestamp(evidence.monotonic_ms),
-            retained_payload: evidence.retained_payload,
+            monotonic_ms: MobileMonotonicMillisDto::from_core(evidence.monotonic_ms),
+            retained_payload: evidence.retained_payload.as_slice().to_vec(),
         }
     }
 }
 
-mirror_unit_enum!(IgnoredNotificationReasonDto => MobileIgnoredNotificationReasonDto { WrongChannel, UnsupportedFamily, UnsupportedChannel, AcceptedButUnmapped, SeekingFrameBoundary, IntentionallyDropped });
+mirror_unit_enum!(IgnoredNotificationReason => MobileIgnoredNotificationReasonDto { WrongChannel, UnsupportedFamily, UnsupportedChannel, AcceptedButUnmapped, SeekingFrameBoundary, IntentionallyDropped });
 
-impl From<ParserErrorDto> for MobileParserErrorDto {
-    fn from(error: ParserErrorDto) -> Self {
+impl From<ParserError> for MobileParserErrorDto {
+    fn from(error: ParserError) -> Self {
         match error {
-            ParserErrorDto::OversizedFrame { claimed, max } => Self {
+            ParserError::OversizedFrame { claimed, max } => Self {
                 kind: MobileParserErrorKindDto::OversizedFrame,
                 claimed: Some(claimed.into()),
                 max: Some(max.into()),
                 elapsed_ms: None,
                 timeout_ms: None,
             },
-            ParserErrorDto::BadChecksum => Self {
+            ParserError::BadChecksum => Self {
                 kind: MobileParserErrorKindDto::BadChecksum,
                 claimed: None,
                 max: None,
                 elapsed_ms: None,
                 timeout_ms: None,
             },
-            ParserErrorDto::MalformedFrame => Self {
+            ParserError::MalformedFrame => Self {
                 kind: MobileParserErrorKindDto::MalformedFrame,
                 claimed: None,
                 max: None,
                 elapsed_ms: None,
                 timeout_ms: None,
             },
-            ParserErrorDto::Timeout {
+            ParserError::Timeout {
                 elapsed_ms,
                 timeout_ms,
             } => Self {
                 kind: MobileParserErrorKindDto::Timeout,
                 claimed: None,
                 max: None,
-                elapsed_ms: Some(MobileMonotonicMillisDto::from_core_ffi_timestamp(
-                    elapsed_ms,
-                )),
-                timeout_ms: Some(MobileMonotonicMillisDto::from_core_ffi_timestamp(
-                    timeout_ms,
-                )),
+                elapsed_ms: Some(MobileMonotonicMillisDto::from_core(elapsed_ms)),
+                timeout_ms: Some(MobileMonotonicMillisDto::from_core(timeout_ms)),
             },
-            ParserErrorDto::UnmatchedReply => Self {
+            ParserError::UnmatchedReply => Self {
                 kind: MobileParserErrorKindDto::UnmatchedReply,
                 claimed: None,
                 max: None,
@@ -15536,17 +15515,79 @@ impl From<ParserErrorDto> for MobileParserErrorDto {
     }
 }
 
-mirror_struct_from!(ReservedPayloadEvidenceDto => MobileReservedPayloadEvidenceDto {
-    selector, tag, body_len: into, retained_payload, verification: into,
-});
+impl From<ReservedPayloadEvidence> for MobileReservedPayloadEvidenceDto {
+    fn from(evidence: ReservedPayloadEvidence) -> Self {
+        Self {
+            selector: evidence
+                .classifier
+                .selector_value()
+                .map(cutout_core::ProtocolSelector::get),
+            tag: evidence
+                .classifier
+                .tag_value()
+                .map(cutout_core::ProtocolTag::get),
+            body_len: evidence.body_len.into(),
+            retained_payload: evidence.retained_payload.as_slice().to_vec(),
+            verification: evidence.verification.into(),
+        }
+    }
+}
 
-mirror_struct_from!(ParserGapEvidenceDto => MobileParserGapEvidenceDto {
-    selector, tag, body_len: into, retained_payload,
-});
+impl From<ParserGapEvidence> for MobileParserGapEvidenceDto {
+    fn from(evidence: ParserGapEvidence) -> Self {
+        Self {
+            selector: evidence
+                .classifier
+                .selector_value()
+                .map(cutout_core::ProtocolSelector::get),
+            tag: evidence
+                .classifier
+                .tag_value()
+                .map(cutout_core::ProtocolTag::get),
+            body_len: evidence.body_len.into(),
+            retained_payload: evidence.retained_payload.as_slice().to_vec(),
+        }
+    }
+}
 
-mirror_struct_from!(ConcreteSessionStepResultDto => MobileSessionStepResultDto {
-    outputs: vec_into, error: opt_into,
-});
+impl MobileSessionStepResultDto {
+    fn from_device_step(step: cutout_protocols::DeviceSessionStep) -> Self {
+        let summaries = (
+            &step.bms_observation_summary,
+            &step.bms_temperature_summary,
+            &step.bms_current_summary,
+        );
+        Self {
+            outputs: step
+                .outputs
+                .into_iter()
+                .map(|output| MobileSessionOutputDto::from_session_output(output, Some(summaries)))
+                .collect(),
+            error: step.error.map(|refusal| MobileSessionStepErrorDto {
+                kind: MobileSessionStepErrorKindDto::CommandRefused,
+                reason: Some(refusal.reason.into()),
+            }),
+        }
+    }
+}
+
+impl From<ConcreteSessionStepResultDto> for MobileSessionStepResultDto {
+    fn from(result: ConcreteSessionStepResultDto) -> Self {
+        let summaries = (
+            &result.bms_observation_summary,
+            &result.bms_temperature_summary,
+            &result.bms_current_summary,
+        );
+        Self {
+            outputs: result
+                .outputs
+                .into_iter()
+                .map(|output| MobileSessionOutputDto::from_session_output(output, Some(summaries)))
+                .collect(),
+            error: result.error.map(Into::into),
+        }
+    }
+}
 
 impl From<ConcreteSessionErrorDto> for MobileSessionStepErrorDto {
     fn from(error: ConcreteSessionErrorDto) -> Self {
@@ -15563,7 +15604,7 @@ impl From<ConcreteSessionErrorDto> for MobileSessionStepErrorDto {
     }
 }
 
-mirror_unit_enum!(ControlRefusalReasonDto => MobileControlRefusalReasonDto { WrongSafetyClass, MissingArm, WrongModel, ExpiredArm, CurrentLimitExceeded, UnsupportedCommand, Busy });
+mirror_unit_enum!(ControlRefusalReason => MobileControlRefusalReasonDto { WrongSafetyClass, MissingArm, WrongModel, ExpiredArm, CurrentLimitExceeded, UnsupportedCommand, Busy });
 
 /// Projects the live rider dashboard from a typed production telemetry snapshot.
 #[uniffi::export]
@@ -15664,23 +15705,11 @@ pub(crate) const fn core_ride_operating_state(state: RideOperatingState) -> Core
     }
 }
 
-impl From<cutout_core::RiderDashboardProjection> for MobileRiderDashboardProjectionDto {
-    fn from(projection: cutout_core::RiderDashboardProjection) -> Self {
-        Self {
-            dashboard_metrics: projection
-                .dashboard_metrics
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-            safety_metrics: projection
-                .safety_metrics
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-            acceleration_guidance: projection.acceleration_guidance.into(),
-        }
-    }
-}
+mirror_struct_from!(cutout_core::RiderDashboardProjection => MobileRiderDashboardProjectionDto {
+    dashboard_metrics: vec_into,
+    safety_metrics: vec_into,
+    acceleration_guidance: into,
+});
 
 mirror_unit_enum!(cutout_core::RiderAccelerationGuidance => MobileRiderAccelerationGuidanceDto { NoWarning, ReduceAcceleration });
 
@@ -15785,24 +15814,18 @@ impl From<cutout_core::RiderSafetyMetricDescriptor> for MobileRiderSafetyMetricD
     }
 }
 
-impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
+impl From<TelemetrySnapshot> for MobileTelemetrySnapshotDto {
     #[allow(
         clippy::too_many_lines,
         reason = "keeps the exhaustive telemetry FFI mapping visible in one place"
     )]
-    fn from(snapshot: TelemetrySnapshotDto) -> Self {
-        let now = snapshot
-            .at_ms
-            .map(|at| MonotonicTimestamp::new(at.milliseconds));
-        let speed = snapshot
-            .speed
-            .map(|speed| cutout_core::Speed::from_millimetres_per_second(speed.value));
-        let speed_at = snapshot
-            .speed_observed_at_ms
-            .map(|at| MonotonicTimestamp::new(at.milliseconds));
+    fn from(snapshot: TelemetrySnapshot) -> Self {
+        let now = snapshot.at_ms;
+        let speed = snapshot.speed.map(|speed| speed.value);
+        let speed_at = snapshot.speed_observed_at_ms;
         let (core_operating_state, charge_mode_value) = CoreRideOperatingState::resolve_fresh(
-            snapshot.operating_state.map(Into::into),
-            snapshot.charge_mode.map(|mode| mode.value.into()),
+            snapshot.operating_state,
+            snapshot.charge_mode.map(|mode| mode.value),
             speed,
             speed_at,
             now,
@@ -15810,21 +15833,19 @@ impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
         let operating_state = mobile_ride_operating_state(core_operating_state);
         Self {
             pack_capacity_wh: None,
-            at_ms: snapshot
-                .at_ms
-                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+            at_ms: snapshot.at_ms.map(MobileMonotonicMillisDto::from_core),
             speed_observed_at_ms: snapshot
                 .speed_observed_at_ms
-                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+                .map(MobileMonotonicMillisDto::from_core),
             battery_current_observed_at_ms: snapshot
                 .battery_current_observed_at_ms
-                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+                .map(MobileMonotonicMillisDto::from_core),
             voltage_observed_at_ms: snapshot
                 .voltage_observed_at_ms
-                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+                .map(MobileMonotonicMillisDto::from_core),
             pwm_observed_at_ms: snapshot
                 .pwm_observed_at_ms
-                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+                .map(MobileMonotonicMillisDto::from_core),
             speed: snapshot.speed.map(Into::into),
             power_domain: snapshot.power_domain.into(),
             // Bare telemetry has no persisted profile or connection identity. The
@@ -15835,59 +15856,54 @@ impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
             vesc_operating_mode: snapshot.operating_mode.map(Into::into),
             ebike_assist_level: snapshot.ebike_assist_level.map(Into::into),
             ebike_assist_level_observed_at_ms: snapshot
-                .ebike_assist_level_observed_at_ms
-                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+                .ebike_assist_level_observed_at_ms()
+                .map(MobileMonotonicMillisDto::from_core),
             vesc_warning: snapshot.ride_warning.map(Into::into),
             ride_warning_severity: snapshot
                 .ride_warning
-                .map(CoreRideWarning::from)
                 .and_then(horizon_ride_warning_severity)
                 .map(MobileHorizonWarningSeverityDto::from),
-            vesc_fault_code: snapshot.vesc_fault_code,
-            refloat_fault_code: snapshot.refloat_fault_code,
+            vesc_fault_code: snapshot.vesc_fault_state().map(|fault| fault.raw_code),
+            refloat_fault_code: snapshot.refloat_fault_code(),
             vesc_stop_reason: snapshot.ride_stop_reason.map(Into::into),
             voltage: snapshot.voltage.map(Into::into),
             battery_current: snapshot.battery_current.map(Into::into),
             charge_mode: snapshot.charge_mode.map(|mut reading| {
                 let adjusted = charge_mode_value.unwrap_or(ChargeMode::Unknown);
-                if adjusted != reading.value.into() {
-                    reading.source = ValueSourceDto::Calculated;
-                    reading.quality = ValueQualityDto::Inferred;
-                    reading.verification = VerificationStatusDto::Inferred;
+                if adjusted != reading.value {
+                    reading.source = ValueSource::Calculated;
+                    reading.quality = ValueQuality::Inferred;
+                    reading.verification = VerificationStatus::Inferred;
                 }
-                reading.value = adjusted.into();
+                reading.value = adjusted;
                 reading.into()
             }),
             motor_current: snapshot.motor_current.map(Into::into),
             power: snapshot.power.map(Into::into),
             power_observed_at_ms: snapshot
-                .power_observed_at_ms
-                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+                .power_observed_at_ms()
+                .map(MobileMonotonicMillisDto::from_core),
             power_flow: snapshot.battery_current.map(|current| {
                 power_flow_from_current(
                     current,
                     operating_state,
-                    snapshot
-                        .battery_current_observed_at_ms
-                        .map(|at| MonotonicTimestamp::new(at.milliseconds)),
-                    snapshot
-                        .at_ms
-                        .map(|at| MonotonicTimestamp::new(at.milliseconds)),
+                    snapshot.battery_current_observed_at_ms,
+                    snapshot.at_ms,
                 )
             }),
             voltage_sag: None,
             controller_temperature: snapshot.controller_temperature.map(Into::into),
             controller_temperature_observed_at_ms: snapshot
-                .controller_temperature_observed_at_ms
-                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+                .controller_temperature_observed_at_ms()
+                .map(MobileMonotonicMillisDto::from_core),
             motor_temperature: snapshot.motor_temperature.map(Into::into),
             motor_temperature_observed_at_ms: snapshot
-                .motor_temperature_observed_at_ms
-                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+                .motor_temperature_observed_at_ms()
+                .map(MobileMonotonicMillisDto::from_core),
             battery_temperature: snapshot.battery_temperature.map(Into::into),
             battery_temperature_observed_at_ms: snapshot
-                .battery_temperature_observed_at_ms
-                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+                .battery_temperature_observed_at_ms()
+                .map(MobileMonotonicMillisDto::from_core),
             pwm: snapshot.pwm.map(Into::into),
             distance: snapshot.distance.map(Into::into),
             trip_distance: snapshot.trip_distance.map(Into::into),
@@ -15897,43 +15913,37 @@ impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
             roll: snapshot.roll.map(Into::into),
             footpad: snapshot.footpad.map(Into::into),
             footpad_contact_observed_at_ms: snapshot
-                .footpad_contact_observed_at_ms
-                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+                .footpad_contact_observed_at_ms()
+                .map(MobileMonotonicMillisDto::from_core),
             footpad_adc1_observed_at_ms: snapshot
-                .footpad_adc1_observed_at_ms
-                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+                .footpad_adc1_observed_at_ms()
+                .map(MobileMonotonicMillisDto::from_core),
             footpad_adc2_observed_at_ms: snapshot
-                .footpad_adc2_observed_at_ms
-                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+                .footpad_adc2_observed_at_ms()
+                .map(MobileMonotonicMillisDto::from_core),
             battery_level_reported: snapshot.battery_level_reported.map(Into::into),
             battery_level_reported_observed_at_ms: snapshot
-                .battery_level_reported_observed_at_ms
-                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+                .battery_level_reported_observed_at_ms()
+                .map(MobileMonotonicMillisDto::from_core),
             battery_level_estimated: snapshot.battery_level_estimated.map(Into::into),
             battery_level_estimated_observed_at_ms: snapshot
-                .battery_level_estimated_observed_at_ms
-                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+                .battery_level_estimated_observed_at_ms()
+                .map(MobileMonotonicMillisDto::from_core),
         }
     }
 }
 
-impl From<ChargeModeReadingDto> for MobileChargeModeReadingDto {
-    fn from(reading: ChargeModeReadingDto) -> Self {
-        Self {
-            value: match reading.value {
-                ChargeModeDto::Unknown => MobileChargeModeDto::Unknown,
-                ChargeModeDto::Charging => MobileChargeModeDto::Charging,
-                ChargeModeDto::NotCharging => MobileChargeModeDto::NotCharging,
-            },
-            source: reading.source.into(),
-            quality: reading.quality.into(),
-            verification: reading.verification.into(),
-        }
-    }
-}
+mirror_unit_enum!(ChargeMode => MobileChargeModeDto { Unknown, Charging, NotCharging });
 
-impl From<FootpadTelemetryDto> for MobileFootpadTelemetryDto {
-    fn from(footpad: FootpadTelemetryDto) -> Self {
+mirror_struct_from!(Measured<ChargeMode> => MobileChargeModeReadingDto {
+    value: into,
+    source: into,
+    quality: into,
+    verification: into,
+});
+
+impl From<FootpadTelemetry> for MobileFootpadTelemetryDto {
+    fn from(footpad: FootpadTelemetry) -> Self {
         Self {
             state: footpad.state,
             contact_state: footpad.contact_state.map(Into::into),
@@ -15951,9 +15961,9 @@ impl From<FootpadTelemetryDto> for MobileFootpadTelemetryDto {
     }
 }
 
-mirror_unit_enum!(FootpadContactStateDto => MobileFootpadContactState { None, Left, Right, Both });
+mirror_unit_enum!(FootpadContactState => MobileFootpadContactState { None, Left, Right, Both });
 
-mirror_struct_from!(ParserDiagnosticsDto => MobileParserDiagnosticsDto {
+mirror_struct_from!(ParserDiagnostics => MobileParserDiagnosticsDto {
     dropped_bytes: into, resyncs: into, malformed_frames: into, bad_checksums: into, timeouts: into, oversized_frames: into, unmatched_replies: into,
 });
 
@@ -16135,7 +16145,6 @@ mod stationary_route_tests;
 mod tests {
     use super::charge_estimate::tests::charge_estimator_snapshot;
     use super::*;
-    use cutout_core::CommandKind;
     use cutout_core::PevcapHeader;
     use cutout_core::{PevcapCapture, PevcapEncoding};
     use cutout_protocols::{
@@ -17237,7 +17246,7 @@ mod tests {
 
     #[test]
     fn production_snapshot_projects_supported_rider_metrics_through_mobile_ffi() {
-        let mut core_snapshot = cutout_core::TelemetrySnapshot {
+        let mut core_snapshot = TelemetrySnapshot {
             voltage: Some(Measured::reported(CoreVoltage::from_millivolts(62_800))),
             battery_current: Some(Measured::reported(CoreBatteryCurrent::Zero)),
             power: Some(Measured::reported(cutout_core::Power::from_milliwatts(0))),
@@ -17251,7 +17260,7 @@ mod tests {
                 1_000,
             ))),
             operating_state: Some(CoreRideOperatingState::Riding),
-            ..cutout_core::TelemetrySnapshot::default()
+            ..TelemetrySnapshot::default()
         };
         let mut delta = cutout_core::TelemetryDelta::empty(MonotonicTimestamp::new(73));
         delta.power = core_snapshot.power;
@@ -17267,8 +17276,7 @@ mod tests {
             Measured::estimated(CoreBatteryLevel::from_percent(62)),
         );
         core_snapshot.apply_delta(delta);
-        let mobile_snapshot =
-            MobileTelemetrySnapshotDto::from(TelemetrySnapshotDto::from(core_snapshot));
+        let mobile_snapshot = MobileTelemetrySnapshotDto::from(core_snapshot);
 
         assert_eq!(
             mobile_snapshot.battery_level_estimated_observed_at_ms,
@@ -17332,7 +17340,7 @@ mod tests {
     #[test]
     fn mobile_snapshot_preserves_present_vesc_fault_code_and_unknown_value() {
         for (raw_code, warning) in [(0, None), (42, Some(cutout_core::RideWarning::Unknown))] {
-            let mut core = cutout_core::TelemetrySnapshot::default();
+            let mut core = TelemetrySnapshot::default();
             core.apply_delta(cutout_core::TelemetryDelta {
                 vesc_fault: cutout_core::TelemetryFieldUpdate::Set(
                     cutout_core::VescControllerFaultState { raw_code, warning },
@@ -17341,7 +17349,7 @@ mod tests {
                 ..cutout_core::TelemetryDelta::empty(MonotonicTimestamp::new(1))
             });
 
-            let mobile = MobileTelemetrySnapshotDto::from(TelemetrySnapshotDto::from(core));
+            let mobile = MobileTelemetrySnapshotDto::from(core);
 
             assert_eq!(mobile.vesc_fault_code, Some(raw_code));
             assert_eq!(mobile.refloat_fault_code, Some(69));
@@ -19662,26 +19670,12 @@ mod tests {
 
     #[test]
     fn mobile_fault_history_preserves_unknown_fault_code_and_since_distance() {
-        let mobile = MobileFaultHistoryReadbackDto::from(FaultHistoryReadbackDto {
-            availability: FaultHistoryAvailabilityDto::Available,
-            last_fault: Some(FaultHistoryEntryDto {
-                code: FaultCodeDto {
-                    raw: RawFieldValueDto {
-                        id: 0x0040,
-                        value: 1,
-                    },
-                },
-                source: ValueSourceDto::Reported,
-                quality: ValueQualityDto::Known,
-                verification: VerificationStatusDto::HardwareVerified,
-            }),
-            since_distance: Some(DistanceReadingDto {
-                value: 61_456_941,
-                source: ValueSourceDto::Reported,
-                quality: ValueQualityDto::Known,
-                verification: VerificationStatusDto::HardwareVerified,
-            }),
-        });
+        let mobile = MobileFaultHistoryReadbackDto::from(FaultHistoryReadback::fault_since(
+            FaultHistoryEntry::reported_unknown(FaultCode::unknown(RawFieldValue::new(0x0040, 1))),
+            Some(Measured::reported(CoreDistance::from_millimetres(
+                61_456_941,
+            ))),
+        ));
 
         assert_eq!(
             mobile.availability,
@@ -19709,26 +19703,7 @@ mod tests {
 
     #[test]
     fn mobile_fault_history_dto_strips_payload_when_not_available() {
-        let mobile = MobileFaultHistoryReadbackDto::from(FaultHistoryReadbackDto {
-            availability: FaultHistoryAvailabilityDto::Unavailable,
-            last_fault: Some(FaultHistoryEntryDto {
-                code: FaultCodeDto {
-                    raw: RawFieldValueDto {
-                        id: 0x0040,
-                        value: 1,
-                    },
-                },
-                source: ValueSourceDto::Reported,
-                quality: ValueQualityDto::Known,
-                verification: VerificationStatusDto::HardwareVerified,
-            }),
-            since_distance: Some(DistanceReadingDto {
-                value: 61_456_941,
-                source: ValueSourceDto::Reported,
-                quality: ValueQualityDto::Known,
-                verification: VerificationStatusDto::HardwareVerified,
-            }),
-        });
+        let mobile = MobileFaultHistoryReadbackDto::from(FaultHistoryReadback::unavailable());
 
         assert_eq!(
             mobile.availability,
@@ -19740,10 +19715,9 @@ mod tests {
 
     #[test]
     fn generic_firmware_output_does_not_invent_veteran_protocol_model_id() {
-        let output = SessionOutputDto::ReadOnly(cutout_core::ReadOnlyOutput {
-            command_kind: CommandKind::RequestFirmwareInfo,
-            payload: ReadOnlyOutputPayload::Firmware,
-        });
+        let output = SessionOutput::Event(DeviceEvent::read_only_response(
+            ReadOnlyResponse::Firmware(cutout_core::FirmwareInfo::default()),
+        ));
 
         let mobile = MobileSessionOutputDto::from(output);
 
@@ -19753,24 +19727,14 @@ mod tests {
 
     #[test]
     fn mobile_session_output_preserves_fault_history_readback_event() {
-        let output = SessionOutputDto::ReadOnly(cutout_core::ReadOnlyOutput {
-            command_kind: CommandKind::RequestFaultHistory,
-            payload: ReadOnlyOutputPayload::FaultHistory(FaultHistoryReadbackDto {
-                availability: FaultHistoryAvailabilityDto::Available,
-                last_fault: Some(FaultHistoryEntryDto {
-                    code: FaultCodeDto {
-                        raw: RawFieldValueDto {
-                            id: 0x0040,
-                            value: 1,
-                        },
-                    },
-                    source: ValueSourceDto::Reported,
-                    quality: ValueQualityDto::Known,
-                    verification: VerificationStatusDto::HardwareVerified,
-                }),
-                since_distance: None,
-            }),
-        });
+        let output = SessionOutput::Event(DeviceEvent::read_only_response(
+            ReadOnlyResponse::FaultHistory(FaultHistoryReadback::fault_since(
+                FaultHistoryEntry::reported_unknown(FaultCode::unknown(RawFieldValue::new(
+                    0x0040, 1,
+                ))),
+                None,
+            )),
+        ));
 
         let mobile = MobileSessionOutputDto::from(output);
 
@@ -19802,91 +19766,58 @@ mod tests {
         );
     }
 
-    fn battery_readback_output_fixture() -> SessionOutputDto {
-        let voltage = |value| VoltageReadingDto {
-            value,
-            source: ValueSourceDto::Reported,
-            quality: ValueQualityDto::Known,
-            verification: VerificationStatusDto::HardwareVerified,
-        };
-        let current = |value| BatteryCurrentReadingDto {
-            value,
-            source: ValueSourceDto::Reported,
-            quality: ValueQualityDto::Known,
-            verification: VerificationStatusDto::HardwareVerified,
-        };
-        let temperature = |value| TemperatureReadingDto {
-            value,
-            source: ValueSourceDto::Reported,
-            quality: ValueQualityDto::Known,
-            verification: VerificationStatusDto::HardwareVerified,
-        };
-        let level = |value| BatteryLevelReadingDto {
-            value,
-            source: ValueSourceDto::Reported,
-            quality: ValueQualityDto::Known,
-            verification: VerificationStatusDto::HardwareVerified,
-        };
-        SessionOutputDto::ReadOnly(cutout_core::ReadOnlyOutput {
-            command_kind: CommandKind::RequestBatteryInfo,
-            payload: ReadOnlyOutputPayload::Battery(BatteryReadbackDto {
-                availability: BatteryReadbackAvailabilityDto::Available,
-                page: Some(BatteryInfoDto {
-                    observation_summary: cutout_core::BmsObservationSummary {
-                        observed_count: 3,
-                        lowest_index: Some(cutout_core::BmsObservationIndex::new(1)),
-                        highest_index: Some(cutout_core::BmsObservationIndex::new(2)),
-                        voltage_spread: Some(cutout_core::VoltageDelta::from_millivolts(8)),
-                        observations: Vec::new(),
-                    },
-                    page: cutout_core::BmsStatusPage {
-                        id: cutout_core::BmsStatusPageId {
-                            namespace: None,
-                            selector: 3,
-                        },
-                        kind: BatteryPageKindDto::Temperature,
-                        verification: VerificationStatusDto::HardwareVerified,
-                    },
-                    voltage: Some(voltage(81_600)),
-                    current: Some(current(BatteryCurrentDto::In { milliamps: 1_250 })),
-                    bms_pack_current_0: Some(current(BatteryCurrentDto::In { milliamps: 1_100 })),
-                    bms_pack_current_1: Some(current(BatteryCurrentDto::In { milliamps: 150 })),
-                    level_reported: Some(level(72)),
+    fn battery_readback_fixture() -> BatteryReadback {
+        let mut cell_voltages = cutout_core::BatteryCellVoltages::new();
+        for mv in [3_633, 3_626, 3_634] {
+            cell_voltages.push(CoreVoltage::from_millivolts(mv));
+        }
+        BatteryReadback::available(
+            cutout_core::BatteryPagePayload::cell_voltage(
+                cutout_core::BatteryPageMetadata::temperature(
+                    cutout_core::ProtocolSelector::new(3),
+                    VerificationStatus::HardwareVerified,
+                ),
+                cutout_core::BatteryInfo {
+                    voltage: Some(Measured::reported(CoreVoltage::from_millivolts(81_600))),
+                    current: Some(Measured::reported(CoreBatteryCurrent::current_in(1_250))),
+                    level_reported: Some(Measured::reported(CoreBatteryLevel::from_percent(72))),
                     level_estimated: None,
-                    temperature: Some(temperature(31_000)),
-                    temperatures: vec![None, Some(temperature(37_800)), Some(temperature(35_200))],
-                    cell_voltages: vec![voltage(3_633), voltage(3_626), voltage(3_634)],
-                    first_observation_index: None,
-                    observed_at_milliseconds: None,
-                    observation_event_sequence: None,
-                    observation_pack_index: None,
-                    first_pack_observation_index: None,
+                    temperature: Some(Measured::reported(CoreTemperature::from_millicelsius(
+                        31_000,
+                    ))),
                     raw_state: None,
-                }),
-            }),
-        })
+                },
+                cell_voltages,
+            )
+            .with_bms_pack_currents(cutout_core::BmsPackCurrents::reported(
+                CoreBatteryCurrent::current_in(1_100),
+                CoreBatteryCurrent::current_in(150),
+            )),
+        )
+    }
+
+    fn battery_readback_output_fixture() -> SessionOutput {
+        SessionOutput::Event(DeviceEvent::read_only_response(ReadOnlyResponse::Battery(
+            battery_readback_fixture(),
+        )))
     }
 
     #[test]
     fn mobile_bms_projection_preserves_cross_page_summary_without_recomputing() {
-        let mut output = battery_readback_output_fixture();
-        let SessionOutputDto::ReadOnly(response) = &mut output else {
-            panic!("readback")
-        };
-        let ReadOnlyOutputPayload::Battery(readback) = &mut response.payload else {
-            panic!("battery")
-        };
-        let page = readback.page.as_mut().expect("page");
-        page.observation_summary = cutout_core::BmsObservationSummary {
+        let readback = battery_readback_fixture();
+        let summary = cutout_core::BmsObservationSummary {
             observed_count: 60,
             lowest_index: Some(cutout_core::BmsObservationIndex::new(59)),
             highest_index: Some(cutout_core::BmsObservationIndex::new(15)),
             voltage_spread: Some(cutout_core::VoltageDelta::from_millivolts(36)),
             observations: Vec::new(),
         };
-        let snapshot = MobileSessionOutputDto::from(output)
-            .bms_snapshot
-            .expect("snapshot");
+        let snapshot = MobileBmsSnapshotDto::from_readback_with_summaries(
+            &readback,
+            &summary,
+            &cutout_core::BmsTemperatureSummary::default(),
+            &cutout_core::BmsCurrentSummary::default(),
+        );
         assert_eq!(snapshot.groups.len(), 3);
         assert_eq!(snapshot.observed_group_count, 60);
         assert_eq!(snapshot.lowest_group_index, Some(60));
@@ -19896,15 +19827,8 @@ mod tests {
 
     #[test]
     fn mobile_bms_projection_uses_rust_owned_observation_history() {
-        let mut output = battery_readback_output_fixture();
-        let SessionOutputDto::ReadOnly(response) = &mut output else {
-            panic!("readback")
-        };
-        let ReadOnlyOutputPayload::Battery(readback) = &mut response.payload else {
-            panic!("battery")
-        };
-        let page = readback.page.as_mut().expect("page");
-        page.observation_summary = cutout_core::BmsObservationSummary {
+        let readback = battery_readback_fixture();
+        let summary = cutout_core::BmsObservationSummary {
             observed_count: 1,
             lowest_index: Some(cutout_core::BmsObservationIndex::new(0)),
             highest_index: Some(cutout_core::BmsObservationIndex::new(0)),
@@ -19927,9 +19851,12 @@ mod tests {
                 ],
             }],
         };
-        let snapshot = MobileSessionOutputDto::from(output)
-            .bms_snapshot
-            .expect("snapshot");
+        let snapshot = MobileBmsSnapshotDto::from_readback_with_summaries(
+            &readback,
+            &summary,
+            &cutout_core::BmsTemperatureSummary::default(),
+            &cutout_core::BmsCurrentSummary::default(),
+        );
 
         assert_eq!(
             snapshot.groups[0]
@@ -19943,19 +19870,17 @@ mod tests {
 
     #[test]
     fn mobile_bms_projection_keeps_raw_events_outside_the_display_summary() {
-        let mut output = battery_readback_output_fixture();
-        let SessionOutputDto::ReadOnly(response) = &mut output else {
-            panic!("readback")
-        };
-        let ReadOnlyOutputPayload::Battery(readback) = &mut response.payload else {
-            panic!("battery")
-        };
-        let page = readback.page.as_mut().expect("page");
-        page.first_observation_index = Some(45);
-        page.observed_at_milliseconds = Some(1_000);
-        page.observation_event_sequence = Some(7);
-        page.observation_pack_index = Some(1);
-        page.first_pack_observation_index = Some(15);
+        let readback = battery_readback_fixture()
+            .with_first_observation_index(cutout_core::BmsObservationIndex::new(45))
+            .with_observed_at(MonotonicTimestamp::new(1_000))
+            .with_observation_event_sequence(7)
+            .with_observation_pack(
+                cutout_core::BmsPackIndex::new(1),
+                cutout_core::BmsCellIndex::new(15),
+            );
+        let output = SessionOutput::Event(DeviceEvent::read_only_response(
+            ReadOnlyResponse::Battery(readback),
+        ));
 
         let snapshot = MobileSessionOutputDto::from(output)
             .bms_snapshot
@@ -19973,9 +19898,44 @@ mod tests {
         );
     }
 
+    fn battery_readback_summaries_fixture() -> (
+        cutout_core::BmsObservationSummary,
+        cutout_core::BmsTemperatureSummary,
+        cutout_core::BmsCurrentSummary,
+    ) {
+        (
+            cutout_core::BmsObservationSummary {
+                observed_count: 3,
+                lowest_index: Some(cutout_core::BmsObservationIndex::new(1)),
+                highest_index: Some(cutout_core::BmsObservationIndex::new(2)),
+                voltage_spread: Some(cutout_core::VoltageDelta::from_millivolts(8)),
+                observations: Vec::new(),
+            },
+            cutout_core::BmsTemperatureSummary {
+                readings: vec![
+                    CoreTemperature::from_millicelsius(37_800),
+                    CoreTemperature::from_millicelsius(35_200),
+                ],
+                highest_temperature: Some(CoreTemperature::from_millicelsius(37_800)),
+            },
+            cutout_core::BmsCurrentSummary {
+                current: Some(Measured::reported(CoreBatteryCurrent::current_in(1_250))),
+                pack_currents: Some(cutout_core::BmsPackCurrents::reported(
+                    CoreBatteryCurrent::current_in(1_100),
+                    CoreBatteryCurrent::current_in(150),
+                )),
+            },
+        )
+    }
+
     #[test]
     fn mobile_session_output_maps_battery_readback_to_bms_snapshot() {
-        let mobile = MobileSessionOutputDto::from(battery_readback_output_fixture());
+        let (observation_summary, temperature_summary, current_summary) =
+            battery_readback_summaries_fixture();
+        let mobile = MobileSessionOutputDto::from_session_output(
+            battery_readback_output_fixture(),
+            Some((&observation_summary, &temperature_summary, &current_summary)),
+        );
 
         assert_eq!(mobile.kind, MobileSessionOutputKindDto::BmsSnapshot);
         assert_eq!(mobile.channel.len(), 0);
@@ -20062,13 +20022,9 @@ mod tests {
 
     #[test]
     fn mobile_session_output_preserves_unsupported_battery_readback() {
-        let output = SessionOutputDto::ReadOnly(cutout_core::ReadOnlyOutput {
-            command_kind: CommandKind::RequestBatteryInfo,
-            payload: ReadOnlyOutputPayload::Battery(BatteryReadbackDto {
-                availability: BatteryReadbackAvailabilityDto::Unsupported,
-                page: None,
-            }),
-        });
+        let output = SessionOutput::Event(DeviceEvent::read_only_response(
+            ReadOnlyResponse::Battery(BatteryReadback::unsupported()),
+        ));
 
         let mobile = MobileSessionOutputDto::from(output);
 
@@ -20086,45 +20042,9 @@ mod tests {
 
     #[test]
     fn mobile_battery_readback_dto_strips_page_when_not_available() {
-        let output = SessionOutputDto::ReadOnly(cutout_core::ReadOnlyOutput {
-            command_kind: CommandKind::RequestBatteryInfo,
-            payload: ReadOnlyOutputPayload::Battery(BatteryReadbackDto {
-                availability: BatteryReadbackAvailabilityDto::Unsupported,
-                page: Some(BatteryInfoDto {
-                    observation_summary: cutout_core::BmsObservationSummary::default(),
-                    page: cutout_core::BmsStatusPage {
-                        id: cutout_core::BmsStatusPageId {
-                            namespace: None,
-                            selector: 3,
-                        },
-                        kind: BatteryPageKindDto::Temperature,
-                        verification: VerificationStatusDto::HardwareVerified,
-                    },
-                    voltage: Some(voltage_reading(81_600)),
-                    current: Some(battery_current_reading(BatteryCurrentDto::In {
-                        milliamps: 1_250,
-                    })),
-                    bms_pack_current_0: None,
-                    bms_pack_current_1: None,
-                    level_reported: Some(BatteryLevelReadingDto {
-                        value: 72,
-                        source: ValueSourceDto::Reported,
-                        quality: ValueQualityDto::Known,
-                        verification: VerificationStatusDto::HardwareVerified,
-                    }),
-                    level_estimated: None,
-                    temperature: Some(temperature_reading(31_000)),
-                    temperatures: vec![Some(temperature_reading(37_800))],
-                    cell_voltages: vec![voltage_reading(3_633)],
-                    first_observation_index: None,
-                    observed_at_milliseconds: None,
-                    observation_event_sequence: None,
-                    observation_pack_index: None,
-                    first_pack_observation_index: None,
-                    raw_state: None,
-                }),
-            }),
-        });
+        let output = SessionOutput::Event(DeviceEvent::read_only_response(
+            ReadOnlyResponse::Battery(BatteryReadback::unsupported()),
+        ));
 
         let mobile = MobileSessionOutputDto::from(output);
 
@@ -20176,7 +20096,7 @@ mod tests {
         .expect("documented Veteran cell page")
         .with_observed_at(MonotonicTimestamp::new(42));
 
-        let snapshot = MobileBmsSnapshotDto::from(BatteryReadbackDto::from(readback));
+        let snapshot = MobileBmsSnapshotDto::from(readback);
 
         assert_eq!(snapshot.groups.first().map(|group| group.index), Some(46));
         assert_eq!(snapshot.groups.last().map(|group| group.index), Some(60));
@@ -20374,84 +20294,84 @@ mod tests {
         let now = Some(MonotonicTimestamp::new(10));
         let cases = [
             (
-                BatteryCurrentDto::Out { milliamps: 2_000 },
+                CoreBatteryCurrent::current_out(2_000),
                 RideOperatingState::Riding,
                 fresh,
                 now,
                 PowerFlowDirection::Discharge,
             ),
             (
-                BatteryCurrentDto::Zero,
+                CoreBatteryCurrent::Zero,
                 RideOperatingState::Riding,
                 fresh,
                 now,
                 PowerFlowDirection::Zero,
             ),
             (
-                BatteryCurrentDto::In { milliamps: 0 },
+                CoreBatteryCurrent::current_in(0),
                 RideOperatingState::Charging,
                 fresh,
                 now,
                 PowerFlowDirection::Zero,
             ),
             (
-                BatteryCurrentDto::Unknown { milliamps: 2_000 },
+                CoreBatteryCurrent::unknown(2_000),
                 RideOperatingState::Charging,
                 fresh,
                 now,
                 PowerFlowDirection::Unknown,
             ),
             (
-                BatteryCurrentDto::In { milliamps: 2_000 },
+                CoreBatteryCurrent::current_in(2_000),
                 RideOperatingState::Unknown,
                 fresh,
                 now,
                 PowerFlowDirection::Unknown,
             ),
             (
-                BatteryCurrentDto::In { milliamps: 2_000 },
+                CoreBatteryCurrent::current_in(2_000),
                 RideOperatingState::Parked,
                 fresh,
                 now,
                 PowerFlowDirection::Unknown,
             ),
             (
-                BatteryCurrentDto::In { milliamps: 2_000 },
+                CoreBatteryCurrent::current_in(2_000),
                 RideOperatingState::Standing,
                 fresh,
                 now,
                 PowerFlowDirection::Unknown,
             ),
             (
-                BatteryCurrentDto::In { milliamps: 2_000 },
+                CoreBatteryCurrent::current_in(2_000),
                 RideOperatingState::Riding,
                 fresh,
                 now,
                 PowerFlowDirection::Regeneration,
             ),
             (
-                BatteryCurrentDto::In { milliamps: 2_000 },
+                CoreBatteryCurrent::current_in(2_000),
                 RideOperatingState::Charging,
                 fresh,
                 now,
                 PowerFlowDirection::Charging,
             ),
             (
-                BatteryCurrentDto::Out { milliamps: 2_000 },
+                CoreBatteryCurrent::current_out(2_000),
                 RideOperatingState::Riding,
                 None,
                 now,
                 PowerFlowDirection::Unknown,
             ),
             (
-                BatteryCurrentDto::In { milliamps: 2_000 },
+                CoreBatteryCurrent::current_in(2_000),
                 RideOperatingState::Charging,
                 Some(MonotonicTimestamp::new(0)),
                 Some(MonotonicTimestamp::new(5_001)),
                 PowerFlowDirection::Unknown,
             ),
             (
-                BatteryCurrentDto::Out { milliamps: 2_000 },
+                CoreBatteryCurrent::current_out(2_000),
                 RideOperatingState::Riding,
                 Some(MonotonicTimestamp::new(11)),
                 now,
@@ -20488,12 +20408,7 @@ mod tests {
         assert_eq!(
             ride_operating_state(
                 None,
-                Some(ChargeModeReadingDto {
-                    value: ChargeModeDto::Charging,
-                    source: ValueSourceDto::Reported,
-                    quality: ValueQualityDto::Known,
-                    verification: VerificationStatusDto::HardwareVerified,
-                }),
+                Some(Measured::reported(ChargeMode::Charging)),
                 Some(speed_reading(0)),
             ),
             RideOperatingState::Charging
@@ -20504,13 +20419,8 @@ mod tests {
     fn ride_operating_state_prefers_explicit_protocol_state() {
         assert_eq!(
             ride_operating_state(
-                Some(RideOperatingStateDto::Parked),
-                Some(ChargeModeReadingDto {
-                    value: ChargeModeDto::NotCharging,
-                    source: ValueSourceDto::Reported,
-                    quality: ValueQualityDto::Known,
-                    verification: VerificationStatusDto::HardwareVerified,
-                }),
+                Some(CoreRideOperatingState::Parked),
+                Some(Measured::reported(ChargeMode::NotCharging)),
                 Some(speed_reading(1_000)),
             ),
             RideOperatingState::Parked
@@ -20521,7 +20431,7 @@ mod tests {
     fn ride_operating_state_uses_fallbacks_when_explicit_state_is_unknown() {
         assert_eq!(
             ride_operating_state(
-                Some(RideOperatingStateDto::Unknown),
+                Some(CoreRideOperatingState::Unknown),
                 None,
                 Some(speed_reading(1_000))
             ),
@@ -20529,13 +20439,8 @@ mod tests {
         );
         assert_eq!(
             ride_operating_state(
-                Some(RideOperatingStateDto::Unknown),
-                Some(ChargeModeReadingDto {
-                    value: ChargeModeDto::Charging,
-                    source: ValueSourceDto::Reported,
-                    quality: ValueQualityDto::Known,
-                    verification: VerificationStatusDto::HardwareVerified,
-                }),
+                Some(CoreRideOperatingState::Unknown),
+                Some(Measured::reported(ChargeMode::Charging)),
                 Some(speed_reading(1_000))
             ),
             RideOperatingState::Riding
@@ -20544,7 +20449,7 @@ mod tests {
 
     #[test]
     fn mobile_snapshot_charge_mode_respects_only_fresh_stationary_speed() {
-        let mut core_snapshot = cutout_core::TelemetrySnapshot {
+        let mut core_snapshot = TelemetrySnapshot {
             at_ms: Some(MonotonicTimestamp::new(10_000)),
             speed_observed_at_ms: Some(MonotonicTimestamp::new(10_000)),
             speed: Some(Measured::reported(
@@ -20553,7 +20458,7 @@ mod tests {
             charge_mode: Some(Measured::reported(ChargeMode::Charging)),
             ..Default::default()
         };
-        let moving = MobileTelemetrySnapshotDto::from(TelemetrySnapshotDto::from(core_snapshot));
+        let moving = MobileTelemetrySnapshotDto::from(core_snapshot);
         assert_eq!(moving.operating_state, RideOperatingState::Riding);
         let moving_charge = moving.charge_mode.expect("reported charge mode");
         assert_eq!(moving_charge.value, MobileChargeModeDto::NotCharging,);
@@ -20568,8 +20473,7 @@ mod tests {
             cutout_core::Speed::from_millimetres_per_second(0),
         ));
         core_snapshot.speed_observed_at_ms = Some(MonotonicTimestamp::new(4_999));
-        let stale_stationary =
-            MobileTelemetrySnapshotDto::from(TelemetrySnapshotDto::from(core_snapshot));
+        let stale_stationary = MobileTelemetrySnapshotDto::from(core_snapshot);
         assert_eq!(
             stale_stationary.operating_state,
             RideOperatingState::Unknown
@@ -20584,8 +20488,7 @@ mod tests {
 
         core_snapshot.operating_state = Some(CoreRideOperatingState::Charging);
         core_snapshot.charge_mode = None;
-        let stale_explicit_charging =
-            MobileTelemetrySnapshotDto::from(TelemetrySnapshotDto::from(core_snapshot));
+        let stale_explicit_charging = MobileTelemetrySnapshotDto::from(core_snapshot);
         assert_eq!(
             stale_explicit_charging.operating_state,
             RideOperatingState::Unknown
@@ -20595,7 +20498,7 @@ mod tests {
 
     #[test]
     fn mobile_snapshot_preserves_source_specific_battery_observation_times() {
-        let mut snapshot = cutout_core::TelemetrySnapshot::default();
+        let mut snapshot = TelemetrySnapshot::default();
         let mut delta = cutout_core::TelemetryDelta::empty(MonotonicTimestamp::new(400));
         delta.battery_level_estimated = cutout_core::TelemetryFieldUpdate::Set(
             Measured::estimated(CoreBatteryLevel::from_percent(68)),
@@ -20611,7 +20514,7 @@ mod tests {
             500,
         )));
 
-        let mobile = MobileTelemetrySnapshotDto::from(TelemetrySnapshotDto::from(snapshot));
+        let mobile = MobileTelemetrySnapshotDto::from(snapshot);
 
         assert_eq!(
             mobile.battery_level_reported_observed_at_ms,
@@ -20635,9 +20538,7 @@ mod tests {
             Some(MobileMonotonicMillisDto { milliseconds: 450 })
         );
 
-        let replacement = MobileTelemetrySnapshotDto::from(TelemetrySnapshotDto::from(
-            cutout_core::TelemetrySnapshot::default(),
-        ));
+        let replacement = MobileTelemetrySnapshotDto::from(TelemetrySnapshot::default());
         assert_eq!(replacement.ebike_assist_level, None);
         assert_eq!(replacement.ebike_assist_level_observed_at_ms, None);
     }
@@ -20654,68 +20555,59 @@ mod tests {
         }
     }
 
-    const fn speed_reading(value: i32) -> SpeedReadingDto {
-        SpeedReadingDto {
-            value,
-            source: ValueSourceDto::Reported,
-            quality: ValueQualityDto::Known,
-            verification: VerificationStatusDto::SourceVerified,
+    const fn speed_reading(value: i32) -> Measured<CoreSpeed> {
+        Measured {
+            value: CoreSpeed::from_millimetres_per_second(value),
+            source: ValueSource::Reported,
+            quality: ValueQuality::Known,
+            verification: VerificationStatus::SourceVerified,
         }
     }
 
-    const fn battery_current_reading(value: BatteryCurrentDto) -> BatteryCurrentReadingDto {
-        BatteryCurrentReadingDto {
+    const fn battery_current_reading(value: CoreBatteryCurrent) -> Measured<CoreBatteryCurrent> {
+        Measured {
             value,
-            source: ValueSourceDto::Reported,
-            quality: ValueQualityDto::Known,
-            verification: VerificationStatusDto::SourceVerified,
+            source: ValueSource::Reported,
+            quality: ValueQuality::Known,
+            verification: VerificationStatus::SourceVerified,
         }
     }
 
-    const fn voltage_reading(value: i32) -> VoltageReadingDto {
-        VoltageReadingDto {
-            value,
-            source: ValueSourceDto::Reported,
-            quality: ValueQualityDto::Known,
-            verification: VerificationStatusDto::SourceVerified,
+    const fn voltage_reading(value: i32) -> Measured<CoreVoltage> {
+        Measured {
+            value: CoreVoltage::from_millivolts(value),
+            source: ValueSource::Reported,
+            quality: ValueQuality::Known,
+            verification: VerificationStatus::SourceVerified,
         }
     }
 
-    const fn temperature_reading(value: i32) -> TemperatureReadingDto {
-        TemperatureReadingDto {
-            value,
-            source: ValueSourceDto::Reported,
-            quality: ValueQualityDto::Known,
-            verification: VerificationStatusDto::SourceVerified,
-        }
-    }
-
-    const fn notification_len(value: usize) -> NotificationByteLenDto {
-        NotificationByteLenDto { bytes: value }
+    const fn notification_len(value: usize) -> NotificationByteLen {
+        NotificationByteLen::from_bytes(value)
     }
 
     const fn mobile_notification_len(value: u64) -> MobileNotificationByteLenDto {
         MobileNotificationByteLenDto { bytes: value }
     }
 
-    const fn body_len(value: usize) -> PayloadBodyLenDto {
-        PayloadBodyLenDto { bytes: value }
+    const fn body_len(value: usize) -> PayloadBodyLen {
+        PayloadBodyLen::from_bytes(value)
     }
 
     const fn mobile_body_len(value: u64) -> MobilePayloadBodyLenDto {
         MobilePayloadBodyLenDto { bytes: value }
     }
 
-    const fn frame_len(value: usize) -> ParserFrameLenDto {
-        ParserFrameLenDto { bytes: value }
+    const fn frame_len(value: usize) -> ParserFrameLen {
+        ParserFrameLen::from_bytes(value)
     }
 
     const fn mobile_frame_len(value: u64) -> MobileParserFrameLenDto {
         MobileParserFrameLenDto { bytes: value }
     }
 
-    const fn event_count(value: usize) -> SemanticEventCountDto {
-        SemanticEventCountDto { count: value }
+    const fn event_count(value: usize) -> SemanticEventCount {
+        SemanticEventCount::from_events(value)
     }
 
     const fn mobile_event_count(value: u64) -> MobileSemanticEventCountDto {
@@ -20788,7 +20680,7 @@ mod tests {
         monotonic_ms: u64,
         bytes: &[u8],
     ) -> MobileSessionStepResultDto {
-        let input = SessionInputDto::from(&MobileSessionInputDto {
+        let input = OwnedSessionInput::from(&MobileSessionInputDto {
             service: Vec::new(),
             kind: MobileSessionInputKindDto::Notification,
             monotonic_ms: ms(monotonic_ms),
@@ -20801,27 +20693,29 @@ mod tests {
         result
     }
 
-    fn notification_fixture() -> NotificationEvidenceDto {
-        NotificationEvidenceDto {
-            family: ProtocolFamilyDto::VeteranLeaperkimNosfet,
-            channel: [0x7a; 16],
+    fn notification_fixture() -> NotificationEvidence {
+        NotificationEvidence {
+            family: ProtocolFamily::VeteranLeaperkimNosfet,
+            channel: GattChannel::from_bytes([0x7a; 16]),
             len: notification_len(17),
-            monotonic_ms: MonotonicMillisDto { milliseconds: 42 },
+            monotonic_ms: MonotonicTimestamp::new(42),
         }
     }
 
-    fn ignored_notification_fixture() -> IgnoredNotificationEvidenceDto {
-        IgnoredNotificationEvidenceDto {
+    fn ignored_notification_fixture() -> IgnoredNotificationEvidence {
+        IgnoredNotificationEvidence {
             family: None,
-            channel: [0x7b; 16],
+            channel: GattChannel::from_bytes([0x7b; 16]),
             len: notification_len(19),
-            monotonic_ms: MonotonicMillisDto { milliseconds: 43 },
-            retained_payload: vec![0xde, 0xad, 0xbe, 0xef],
+            monotonic_ms: MonotonicTimestamp::new(43),
+            retained_payload: cutout_core::RetainedNotificationPayload::from_bytes(&[
+                0xde, 0xad, 0xbe, 0xef,
+            ]),
         }
     }
 
-    fn mobile_ingest(output: NotificationIngestOutcomeDto) -> MobileNotificationIngestOutcomeDto {
-        let mobile = MobileSessionOutputDto::from(SessionOutputDto::NotificationIngest(output));
+    fn mobile_ingest(output: NotificationIngestOutcome) -> MobileNotificationIngestOutcomeDto {
+        let mobile = MobileSessionOutputDto::from(SessionOutput::NotificationIngest(output));
 
         assert_eq!(mobile.kind, MobileSessionOutputKindDto::NotificationIngest);
         assert_eq!(mobile.channel.len(), 0);
@@ -20847,7 +20741,7 @@ mod tests {
 
     #[test]
     fn mobile_notification_ingest_dto_preserves_semantic_buffered_and_diagnostic_outcomes() {
-        let semantic = mobile_ingest(NotificationIngestOutcomeDto::SemanticEvents {
+        let semantic = mobile_ingest(NotificationIngestOutcome::SemanticEvents {
             notification: notification_fixture(),
             event_count: event_count(3),
         });
@@ -20866,7 +20760,7 @@ mod tests {
         assert_eq!(semantic_notification.len, mobile_notification_len(17));
         assert_eq!(semantic_event_count, mobile_event_count(3));
 
-        let buffered = mobile_ingest(NotificationIngestOutcomeDto::BufferedFragment(
+        let buffered = mobile_ingest(NotificationIngestOutcome::BufferedFragment(
             notification_fixture(),
         ));
         assert_eq!(
@@ -20881,9 +20775,9 @@ mod tests {
             }
         );
 
-        let diagnostic = mobile_ingest(NotificationIngestOutcomeDto::ParserDiagnostic {
+        let diagnostic = mobile_ingest(NotificationIngestOutcome::ParserDiagnostic {
             notification: notification_fixture(),
-            error: ParserErrorDto::OversizedFrame {
+            error: ParserError::OversizedFrame {
                 claimed: frame_len(257),
                 max: frame_len(256),
             },
@@ -20906,14 +20800,17 @@ mod tests {
 
     #[test]
     fn mobile_notification_ingest_dto_preserves_reserved_gap_and_ignored_outcomes() {
-        let reserved = mobile_ingest(NotificationIngestOutcomeDto::KnownReserved {
+        let reserved = mobile_ingest(NotificationIngestOutcome::KnownReserved {
             notification: notification_fixture(),
-            payload: ReservedPayloadEvidenceDto {
-                selector: Some(8),
-                tag: Some(0x5a5c),
+            payload: ReservedPayloadEvidence {
+                classifier: cutout_core::PayloadClassifier::selector(
+                    cutout_core::ProtocolSelector::new(8),
+                ),
                 body_len: body_len(84),
-                retained_payload: vec![0x08, 0xaa],
-                verification: VerificationStatusDto::SourceVerified,
+                retained_payload: cutout_core::RetainedNotificationPayload::from_bytes(&[
+                    0x08, 0xaa,
+                ]),
+                verification: VerificationStatus::SourceVerified,
             },
         });
         let MobileNotificationIngestOutcomeDto::KnownReserved {
@@ -20927,20 +20824,23 @@ mod tests {
             reserved_payload,
             MobileReservedPayloadEvidenceDto {
                 selector: Some(8),
-                tag: Some(0x5a5c),
+                tag: None,
                 body_len: mobile_body_len(84),
                 retained_payload: vec![0x08, 0xaa],
                 verification: MobileVerificationStatusDto::SourceVerified,
             }
         );
 
-        let gap = mobile_ingest(NotificationIngestOutcomeDto::ParserGap {
+        let gap = mobile_ingest(NotificationIngestOutcome::ParserGap {
             notification: notification_fixture(),
-            gap: ParserGapEvidenceDto {
-                selector: Some(9),
-                tag: None,
+            gap: ParserGapEvidence {
+                classifier: cutout_core::PayloadClassifier::selector(
+                    cutout_core::ProtocolSelector::new(9),
+                ),
                 body_len: body_len(11),
-                retained_payload: vec![0x09, 0xbb],
+                retained_payload: cutout_core::RetainedNotificationPayload::from_bytes(&[
+                    0x09, 0xbb,
+                ]),
             },
         });
         let MobileNotificationIngestOutcomeDto::ParserGap { gap, .. } = gap else {
@@ -20956,9 +20856,9 @@ mod tests {
             }
         );
 
-        let ignored = mobile_ingest(NotificationIngestOutcomeDto::Ignored {
+        let ignored = mobile_ingest(NotificationIngestOutcome::Ignored {
             evidence: ignored_notification_fixture(),
-            reason: IgnoredNotificationReasonDto::WrongChannel,
+            reason: IgnoredNotificationReason::WrongChannel,
         });
         assert_ignored_notification_outcome(&ignored);
     }
@@ -20966,7 +20866,7 @@ mod tests {
     #[test]
     fn vesc_wrapper_current_snapshot_keeps_refloat_fields_after_values_frames() {
         let mut session = CoreVescReadOnlySession::new();
-        let link_input = SessionInputDto::from(&MobileSessionInputDto {
+        let link_input = OwnedSessionInput::from(&MobileSessionInputDto {
             service: Vec::new(),
             kind: MobileSessionInputKindDto::LinkUp,
             monotonic_ms: ms(1),
@@ -21069,7 +20969,7 @@ mod tests {
             .expect("valid mobile profile lifts");
         assert_eq!(lifted, profile);
         let mut session = CoreVescReadOnlySession::with_board_profile(lifted.into());
-        let _ = session.ingest_checked(&SessionInputDto::from(&MobileSessionInputDto {
+        let _ = session.ingest_checked(&OwnedSessionInput::from(&MobileSessionInputDto {
             service: Vec::new(),
             kind: MobileSessionInputKindDto::LinkUp,
             monotonic_ms: ms(1),
@@ -21137,7 +21037,7 @@ mod tests {
     #[test]
     fn vesc_mobile_missing_geometry_retains_raw_erpm_without_physical_speed() {
         let mut session = CoreVescReadOnlySession::new();
-        let _ = session.ingest_checked(&SessionInputDto::from(&MobileSessionInputDto {
+        let _ = session.ingest_checked(&OwnedSessionInput::from(&MobileSessionInputDto {
             service: Vec::new(),
             kind: MobileSessionInputKindDto::LinkUp,
             monotonic_ms: ms(1),
@@ -21178,7 +21078,7 @@ mod tests {
         );
 
         let link_result = MobileSessionStepResultDto::from(session.ingest_checked(
-            &SessionInputDto::from(&MobileSessionInputDto {
+            &OwnedSessionInput::from(&MobileSessionInputDto {
                 service: Vec::new(),
                 kind: MobileSessionInputKindDto::LinkUp,
                 monotonic_ms: ms(1),

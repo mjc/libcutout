@@ -92,36 +92,10 @@ fn power_needs_direction_and_uses_pack_boundary_convention() {
 }
 
 #[test]
-fn ffi_roundtrip_preserves_direction_magnitude_and_evidence() {
-    use cutout_core::{
-        BatteryCurrentDto, BatteryCurrentReadingDto, Measured, ValueQuality, ValueQualityDto,
-        ValueSource, ValueSourceDto, VerificationStatus, VerificationStatusDto,
-    };
-    for value in [
-        BatteryCurrent::Zero,
-        BatteryCurrent::current_in(u32::MAX),
-        BatteryCurrent::current_out(1_234),
-        BatteryCurrent::unknown(5_678),
-    ] {
-        let reading = Measured {
-            value,
-            source: ValueSource::Reported,
-            quality: ValueQuality::Known,
-            verification: VerificationStatus::SourceVerified,
-        };
-        let dto = BatteryCurrentReadingDto::from(reading);
-        assert_eq!(BatteryCurrent::from(dto.value), value);
-        assert_eq!(dto.source, ValueSourceDto::Reported);
-        assert_eq!(dto.quality, ValueQualityDto::Known);
-        assert_eq!(dto.verification, VerificationStatusDto::SourceVerified);
-    }
-    for input in [
-        BatteryCurrentDto::In { milliamps: 0 },
-        BatteryCurrentDto::Out { milliamps: 0 },
-        BatteryCurrentDto::Unknown { milliamps: 0 },
-    ] {
-        assert_eq!(BatteryCurrent::from(input), BatteryCurrent::Zero);
-    }
+fn zero_magnitude_directed_currents_normalize_to_zero() {
+    assert_eq!(BatteryCurrent::current_in(0), BatteryCurrent::Zero);
+    assert_eq!(BatteryCurrent::current_out(0), BatteryCurrent::Zero);
+    assert_eq!(BatteryCurrent::unknown(0), BatteryCurrent::Zero);
 }
 
 #[test]

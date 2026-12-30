@@ -268,7 +268,7 @@ fn observation_for_connection(
     ride: &MobileRideMapCore,
     platform_identifier: &str,
     generation: u64,
-    telemetry: &cutout_core::TelemetrySnapshotDto,
+    telemetry: &cutout_core::TelemetrySnapshot,
     context: MobileChargingStopContextDto,
 ) -> Option<ride_maps::ChargingStopObservation> {
     let state = ride.inner.lock().unwrap_or_else(PoisonError::into_inner);
@@ -354,8 +354,7 @@ mod tests {
             speed: Some(Measured::reported(Speed::from_millimetres_per_second(0))),
             charge_mode: Some(Measured::reported(ChargeMode::Charging)),
             ..TelemetrySnapshot::default()
-        }
-        .into();
+        };
         let ride = MobileRideMapCore::new();
         ride.ensure_recording_for_vehicle_with_connection_generation(
             "wheel",

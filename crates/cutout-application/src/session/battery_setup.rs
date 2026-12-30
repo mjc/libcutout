@@ -3,8 +3,7 @@ use super::ApplicationDeviceSession;
 use cutout_core::{
     BatteryDecimalUnit, BatteryPackDraft, BatteryPackEvaluation, BatteryPackReviewLatch,
     BatteryPackSelection, ConnectionAttemptToken, Energy, LiveBatteryPackEvidence, ProtocolFamily,
-    ProtocolModelIdentityEvidence, RideOperatingStateDto, SeriesCount, Speed,
-    parse_battery_decimal,
+    ProtocolModelIdentityEvidence, RideOperatingState, SeriesCount, parse_battery_decimal,
 };
 use cutout_protocols::{STOCK_PACK_VARIANTS, StockPackVariant, stock_pack_variants_for_model};
 use libcutout_persistence::GarageBatteryPackSnapshot;
@@ -25,16 +24,15 @@ const MAX_MOTION_AGE_MS: u64 = 3_000;
 impl InstalledBattery {
     pub(super) fn observe_motion(
         &mut self,
-        input: &cutout_core::SessionInputDto,
+        input: &cutout_core::OwnedSessionInput,
         step: &cutout_protocols::DeviceConnectionStep,
     ) {
-        use cutout_core::{DeviceEvent, ReadOnlyResponse, SessionInputDto, SessionOutput};
-        let at = match input {
-            SessionInputDto::LinkUp { monotonic_ms, .. }
-            | SessionInputDto::Tick { monotonic_ms }
-            | SessionInputDto::Notification { monotonic_ms, .. }
-            | SessionInputDto::CommandAt { monotonic_ms, .. } => monotonic_ms.milliseconds,
-            SessionInputDto::Command(_) | SessionInputDto::LinkDown => return,
+        use cutout_core::{DeviceEvent, ReadOnlyResponse, SessionOutput};
+        let Some(at) = input
+            .monotonic_ms()
+            .map(cutout_core::MonotonicTimestamp::get)
+        else {
+            return;
         };
         self.now_ms = self.now_ms.max(at);
         if step
@@ -60,29 +58,28 @@ impl InstalledBattery {
         }
     }
 
-    fn stationary(&self, t: &cutout_core::TelemetrySnapshotDto) -> bool {
-        if t.operating_state == Some(RideOperatingStateDto::Riding) {
+    fn stationary(&self, t: &cutout_core::TelemetrySnapshot) -> bool {
+        if t.operating_state == Some(RideOperatingState::Riding) {
             return false;
         }
         let fresh = |at| self.now_ms.saturating_sub(at) <= MAX_MOTION_AGE_MS;
         if let Some(speed) = t.speed
-            && t.speed_observed_at_ms
-                .is_some_and(|s| fresh(s.milliseconds))
+            && t.speed_observed_at_ms.is_some_and(|s| fresh(s.get()))
         {
-            return !Speed::from_millimetres_per_second(speed.value).is_moving();
+            return !speed.value.is_moving();
         }
         // A VESC can report motor speed before the wheel diameter and gearing are known.
         if let Some((at, rpm)) = self.motor {
             return fresh(at) && rpm == 0;
         }
-        if t.speed.is_some() || !t.at_ms.is_some_and(|s| fresh(s.milliseconds)) {
+        if t.speed.is_some() || !t.at_ms.is_some_and(|s| fresh(s.get())) {
             return false;
         }
         match t.operating_state {
             Some(
-                RideOperatingStateDto::Parked
-                | RideOperatingStateDto::Standing
-                | RideOperatingStateDto::Charging,
+                RideOperatingState::Parked
+                | RideOperatingState::Standing
+                | RideOperatingState::Charging,
             ) => true,
             _ => false,
         }

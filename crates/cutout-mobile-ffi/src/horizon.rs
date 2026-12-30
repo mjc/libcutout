@@ -3415,9 +3415,8 @@ mod tests {
 
     #[test]
     fn telemetry_projection_classifies_every_effective_ride_warning() {
-        let inactive = crate::MobileTelemetrySnapshotDto::from(
-            cutout_core::TelemetrySnapshotDto::from(cutout_core::TelemetrySnapshot::default()),
-        );
+        let inactive =
+            crate::MobileTelemetrySnapshotDto::from(cutout_core::TelemetrySnapshot::default());
         assert_eq!(inactive.ride_warning_severity, None);
 
         for (warning, expected) in [
@@ -3483,9 +3482,7 @@ mod tests {
                 ride_warning: Some(warning),
                 ..cutout_core::TelemetrySnapshot::default()
             };
-            let projected = crate::MobileTelemetrySnapshotDto::from(
-                cutout_core::TelemetrySnapshotDto::from(snapshot),
-            );
+            let projected = crate::MobileTelemetrySnapshotDto::from(snapshot);
             assert_eq!(projected.ride_warning_severity, expected, "{warning:?}");
         }
     }
@@ -3505,9 +3502,7 @@ mod tests {
             ..cutout_core::TelemetryDelta::empty(cutout_core::MonotonicTimestamp::new(1))
         });
         assert_eq!(snapshot.ride_warning, Some(RideWarning::DutyPushback));
-        let projected = crate::MobileTelemetrySnapshotDto::from(
-            cutout_core::TelemetrySnapshotDto::from(snapshot),
-        );
+        let projected = crate::MobileTelemetrySnapshotDto::from(snapshot);
         assert_eq!(
             projected.ride_warning_severity,
             Some(MobileHorizonWarningSeverityDto::Caution)
@@ -3520,9 +3515,7 @@ mod tests {
             ..cutout_core::TelemetryDelta::empty(cutout_core::MonotonicTimestamp::new(2))
         });
         assert_eq!(snapshot.ride_warning, Some(RideWarning::Error));
-        let projected = crate::MobileTelemetrySnapshotDto::from(
-            cutout_core::TelemetrySnapshotDto::from(snapshot),
-        );
+        let projected = crate::MobileTelemetrySnapshotDto::from(snapshot);
         assert_eq!(
             projected.ride_warning_severity,
             Some(MobileHorizonWarningSeverityDto::Critical)
@@ -3533,9 +3526,7 @@ mod tests {
             ..cutout_core::TelemetryDelta::empty(cutout_core::MonotonicTimestamp::new(3))
         });
         assert_eq!(snapshot.ride_warning, Some(RideWarning::LowBattery));
-        let projected = crate::MobileTelemetrySnapshotDto::from(
-            cutout_core::TelemetrySnapshotDto::from(snapshot),
-        );
+        let projected = crate::MobileTelemetrySnapshotDto::from(snapshot);
         assert_eq!(
             projected.ride_warning_severity,
             Some(MobileHorizonWarningSeverityDto::Caution)

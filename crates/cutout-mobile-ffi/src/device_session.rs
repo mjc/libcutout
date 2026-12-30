@@ -521,7 +521,7 @@ impl From<DeviceConnectionSnapshot> for MobileDeviceSessionSnapshotDto {
             connection: (&value.connection).into(),
             vesc_motor_configuration_revision: value.vesc_motor_configuration_revision,
             identity: value.identity.map(|identity| MobileDeviceIdentityDto {
-                protocol: cutout_core::ProtocolFamilyDto::from(identity.protocol).into(),
+                protocol: identity.protocol.into(),
                 catalog_protocol_id: identity
                     .protocol
                     .catalog_id()
@@ -558,9 +558,7 @@ impl From<DeviceConnectionStep> for MobileDeviceSessionStepDto {
                     .map(|profile| MobileVescDrivetrainContextDto::from_profile(*profile, token))
                     .collect()
             });
-        let mut result = MobileSessionStepResultDto::from(
-            cutout_protocols::ConcreteSessionStepResultDto::from(value.result),
-        );
+        let mut result = MobileSessionStepResultDto::from_device_step(value.result);
         if let Some(series) = value.reported_series_cells {
             for bms in result
                 .outputs
@@ -1055,7 +1053,7 @@ impl CutoutSessionStateHandle {
         input: MobileSessionInputDto,
     ) -> Option<MobileDeviceSessionStepDto> {
         let token = token.into();
-        let core_input = cutout_core::SessionInputDto::from(&input);
+        let core_input = cutout_core::OwnedSessionInput::from(&input);
         let (step, battery_projection_changed) = {
             let mut inner = self.lock_inner();
             let step = inner.ingest(&token, &core_input);
@@ -1147,12 +1145,11 @@ pub fn vesc_identification_requests(
     max_write_len: Option<crate::MobileTransportWriteLimitDto>,
 ) -> Vec<crate::MobileSessionOutputDto> {
     cutout_protocols::vesc_identification_requests(
-        monotonic_ms.into_core_ffi(),
-        max_write_len.map(crate::MobileTransportWriteLimitDto::into_core_ffi),
+        monotonic_ms.into_core(),
+        max_write_len.map(crate::MobileTransportWriteLimitDto::into_core),
     )
     .outputs
     .into_iter()
-    .map(cutout_core::SessionOutputDto::from)
     .map(crate::MobileSessionOutputDto::from)
     .collect()
 }
@@ -2889,14 +2886,13 @@ mod tests {
             "{step:#?}"
         );
         let mut stale = step.clone();
-        stale.telemetry.speed_observed_at_ms =
-            Some(cutout_core::MonotonicMillisDto { milliseconds: 99 });
+        stale.telemetry.speed_observed_at_ms = Some(cutout_core::MonotonicTimestamp::new(99));
         let mut missing = step.clone();
         missing.telemetry.speed = None;
         let mut inferred = step.clone();
-        inferred.telemetry.speed.as_mut().unwrap().quality = cutout_core::ValueQualityDto::Inferred;
+        inferred.telemetry.speed.as_mut().unwrap().quality = cutout_core::ValueQuality::Inferred;
         let mut estimated = step.clone();
-        estimated.telemetry.speed.as_mut().unwrap().source = cutout_core::ValueSourceDto::Estimated;
+        estimated.telemetry.speed.as_mut().unwrap().source = cutout_core::ValueSource::Estimated;
         let mut disconnected = step.clone();
         disconnected.session.connection.transport =
             cutout_core::ConnectionTransportState::Disconnected;

@@ -2,11 +2,11 @@
 
 use cutout_core::{
     CommandKind, ControlRefusal, ControlRefusalReason, DeviceCommand, DeviceEvent,
-    DeviceSettingValue, MonotonicTimestamp, ParserDiagnosticsDto, ReadOnlyResponse,
-    RideOperatingState, RideOperatingStateDto, SafetyClass, SessionInputDto, SessionOutput,
-    SettingId, SettingTransportStatus, SettingsEntry, SettingsReadback, StationarySettingsArm,
-    StationarySettingsPolicy, TelemetrySnapshotDto, TransportAction, TransportOperationId,
-    ValueQuality, ValueSource, VerificationStatus, WriteMode, WritePayload,
+    DeviceSettingValue, MonotonicTimestamp, OwnedSessionInput, ParserDiagnostics, ReadOnlyResponse,
+    RideOperatingState, SafetyClass, SessionOutput, SettingId, SettingTransportStatus,
+    SettingsEntry, SettingsReadback, StationarySettingsArm, StationarySettingsPolicy,
+    TelemetrySnapshot, TransportAction, TransportOperationId, ValueQuality, ValueSource,
+    VerificationStatus, WriteMode, WritePayload,
 };
 
 use crate::refloat_settings::RefloatSettings;
@@ -241,11 +241,11 @@ impl VescSettingsSession {
         }
     }
 
-    pub(crate) fn current_snapshot(&self) -> TelemetrySnapshotDto {
+    pub(crate) fn current_snapshot(&self) -> TelemetrySnapshot {
         self.read_only.current_snapshot()
     }
 
-    pub(crate) fn diagnostics(&self) -> ParserDiagnosticsDto {
+    pub(crate) fn diagnostics(&self) -> ParserDiagnostics {
         self.read_only.diagnostics()
     }
 
@@ -302,24 +302,24 @@ impl VescSettingsSession {
         }
     }
 
-    pub(crate) fn ingest_typed(&mut self, input: &SessionInputDto) -> DeviceSessionStep {
+    pub(crate) fn ingest_typed(&mut self, input: &OwnedSessionInput) -> DeviceSessionStep {
         let is_connection_edge = match input {
-            SessionInputDto::LinkUp { .. } | SessionInputDto::LinkDown => true,
+            OwnedSessionInput::LinkUp { .. } | OwnedSessionInput::LinkDown => true,
             _ => false,
         };
         if is_connection_edge {
             self.reset_connection_state();
         }
-        if let Some(at) = input_timestamp(input) {
+        if let Some(at) = input.monotonic_ms() {
             self.now = self.now.max(at);
         }
 
         // Settings commands are sequenced by this wrapper and must not inherit
         // the read-only reactor's command-triggered telemetry polls.
         let protocol_input = match input {
-            SessionInputDto::CommandAt { command, .. } => match command {
+            OwnedSessionInput::CommandAt { command, .. } => match command {
                 DeviceCommand::SetSetting { .. } | DeviceCommand::RequestSettings => {
-                    Some(SessionInputDto::Command(*command))
+                    Some(OwnedSessionInput::Command(*command))
                 }
                 _ => None,
             },
@@ -351,7 +351,7 @@ impl VescSettingsSession {
             self.handle_settings_read_request(&mut step);
         }
 
-        if let SessionInputDto::Notification { .. } = input {
+        if let OwnedSessionInput::Notification { .. } = input {
             self.observe_config(&mut step);
         }
         if requested_motor_config {
@@ -504,13 +504,13 @@ impl VescSettingsSession {
 
     pub(crate) fn arm_settings_writes(
         &mut self,
-        requested_state: RideOperatingStateDto,
+        requested_state: RideOperatingState,
         requested_speed_mm_per_second: Option<i32>,
         monotonic_ms: u64,
     ) -> bool {
         let at = MonotonicTimestamp::new(monotonic_ms);
         let valid_state = match requested_state {
-            RideOperatingStateDto::Parked | RideOperatingStateDto::Standing => true,
+            RideOperatingState::Parked | RideOperatingState::Standing => true,
             _ => false,
         };
         let actual_state = self.fresh_operating_state(at);
@@ -519,8 +519,7 @@ impl VescSettingsSession {
             requested_speed_mm_per_second == Some(speed.as_millimetres_per_second())
                 && !speed.is_moving()
         });
-        let state_matches =
-            actual_state.is_some_and(|state| RideOperatingStateDto::from(state) == requested_state);
+        let state_matches = actual_state == Some(requested_state);
         let mode_is_normal = self.fresh_normal_mode(at);
         let arm = (self.profile_is_supported()
             && valid_state
@@ -535,7 +534,7 @@ impl VescSettingsSession {
                     SETTINGS_EVIDENCE_MAX_AGE_MS,
                 ),
             }
-            .arm(RideOperatingState::from(requested_state), at)
+            .arm(requested_state, at)
         })
         .flatten();
         let Some(arm) = arm else {
@@ -1239,9 +1238,11 @@ fn remove_settings_response(step: &mut DeviceSessionStep) {
     });
 }
 
-fn setting_command(input: &SessionInputDto) -> Option<DeviceCommand> {
+fn setting_command(input: &OwnedSessionInput) -> Option<DeviceCommand> {
     let command = match input {
-        SessionInputDto::Command(command) | SessionInputDto::CommandAt { command, .. } => *command,
+        OwnedSessionInput::Command(command) | OwnedSessionInput::CommandAt { command, .. } => {
+            *command
+        }
         _ => return None,
     };
     match command {
@@ -1250,26 +1251,14 @@ fn setting_command(input: &SessionInputDto) -> Option<DeviceCommand> {
     }
 }
 
-fn is_settings_request(input: &SessionInputDto) -> bool {
+fn is_settings_request(input: &OwnedSessionInput) -> bool {
     match input {
-        SessionInputDto::Command(DeviceCommand::RequestSettings)
-        | SessionInputDto::CommandAt {
+        OwnedSessionInput::Command(DeviceCommand::RequestSettings)
+        | OwnedSessionInput::CommandAt {
             command: DeviceCommand::RequestSettings,
             ..
         } => true,
         _ => false,
-    }
-}
-
-fn input_timestamp(input: &SessionInputDto) -> Option<MonotonicTimestamp> {
-    match input {
-        SessionInputDto::LinkUp { monotonic_ms, .. }
-        | SessionInputDto::Tick { monotonic_ms }
-        | SessionInputDto::Notification { monotonic_ms, .. }
-        | SessionInputDto::CommandAt { monotonic_ms, .. } => {
-            Some(MonotonicTimestamp::new(monotonic_ms.milliseconds))
-        }
-        SessionInputDto::LinkDown | SessionInputDto::Command(_) => None,
     }
 }
 

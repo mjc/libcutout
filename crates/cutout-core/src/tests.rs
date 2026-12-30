@@ -7,9 +7,9 @@ use crate::{
     FootpadTelemetryPatch, GattChannel, LightState, LinkInfo, Measured, MonotonicTimestamp,
     ParallelCount, PeakCurrent, PhaseCurrent, Power, ProtocolSession, RideWarning,
     SETTING_WRITE_CONFIRMATION_TIMEOUT, SeriesCount, SessionInput, SessionOutput, SettingState,
-    Speed, TelemetryDelta, TelemetryDeltaDto, TelemetryFieldUpdate, TelemetrySnapshot, Temperature,
-    TransportAction, UnsupportedReason, ValueQuality, ValueSource, VerificationStatus,
-    VescControllerFaultState, Voltage, WriteMode, WritePayload,
+    Speed, TelemetryDelta, TelemetryFieldUpdate, TelemetrySnapshot, Temperature, TransportAction,
+    UnsupportedReason, ValueQuality, ValueSource, VerificationStatus, VescControllerFaultState,
+    Voltage, WriteMode, WritePayload,
 };
 use core::mem::size_of;
 use proptest::prelude::*;
@@ -1523,8 +1523,6 @@ fn estimated_battery_invalidation_preserves_reported_battery_and_voltage() {
         battery_level_estimated: TelemetryFieldUpdate::Invalid,
         ..TelemetryDelta::empty(ms(3))
     };
-    let dto = TelemetryDeltaDto::from(invalid);
-    assert_eq!(dto.battery_level_estimated, TelemetryFieldUpdate::Invalid);
     snapshot.apply_delta(invalid);
     assert_eq!(snapshot.battery_level_estimated, None);
     assert_eq!(snapshot.battery_level_estimated_observed_at_ms(), None);
@@ -1538,19 +1536,11 @@ fn estimated_battery_invalidation_preserves_reported_battery_and_voltage() {
         battery_level_estimated: TelemetryFieldUpdate::Set(zero),
         ..TelemetryDelta::empty(ms(4))
     };
-    assert_eq!(
-        TelemetryDeltaDto::from(restored).battery_level_estimated,
-        TelemetryFieldUpdate::Set(zero.into())
-    );
     snapshot.apply_delta(restored);
     assert_eq!(snapshot.battery_level_estimated, Some(zero));
     assert_eq!(
         snapshot.battery_level_estimated_observed_at_ms(),
         Some(ms(4))
-    );
-    assert_eq!(
-        crate::TelemetrySnapshotDto::from(snapshot).battery_level_estimated,
-        Some(zero.into())
     );
     assert_eq!(
         snapshot.battery_level_reported,
@@ -4859,7 +4849,6 @@ fn protocol_family_preserves_wire_codes_canonical_names_and_slugs() {
             "veteran-leaperkim-nosfet",
             "VeteranLeaperkimNosfet",
             "Veteran/NOSFET",
-            crate::ProtocolFamilyDto::VeteranLeaperkimNosfet,
         ),
         (
             crate::ProtocolFamily::BegodeGotway,
@@ -4867,27 +4856,18 @@ fn protocol_family_preserves_wire_codes_canonical_names_and_slugs() {
             "begode-gotway",
             "BegodeGotway",
             "Begode/Gotway",
-            crate::ProtocolFamilyDto::BegodeGotway,
         ),
-        (
-            crate::ProtocolFamily::Vesc,
-            3,
-            "vesc",
-            "Vesc",
-            "VESC",
-            crate::ProtocolFamilyDto::Vesc,
-        ),
+        (crate::ProtocolFamily::Vesc, 3, "vesc", "Vesc", "VESC"),
         (
             crate::ProtocolFamily::Backfire,
             4,
             "backfire",
             "Backfire",
             "Backfire",
-            crate::ProtocolFamilyDto::Backfire,
         ),
     ];
 
-    for (family, code, slug, canonical, display, dto) in cases {
+    for (family, code, slug, canonical, display) in cases {
         assert_eq!(family.wire_code(), code);
         assert_eq!(family.as_str(), slug);
         assert_eq!(family.canonical_name(), canonical);
@@ -4895,7 +4875,6 @@ fn protocol_family_preserves_wire_codes_canonical_names_and_slugs() {
         assert_eq!(family.to_string(), display);
         assert_eq!(slug.parse::<crate::ProtocolFamily>(), Ok(family));
         assert_eq!(canonical.parse::<crate::ProtocolFamily>(), Ok(family));
-        assert_eq!(crate::ProtocolFamilyDto::from(family), dto);
     }
     assert_eq!(size_of::<crate::ProtocolId>(), 1);
     assert_eq!(size_of::<crate::ProtocolFamily>(), 1);

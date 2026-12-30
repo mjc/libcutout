@@ -6,7 +6,7 @@
 pub const LOCATION_ACQUISITION_MINIMUM_INTERVAL_MILLISECONDS: u64 = 0;
 
 use cutout_core::{
-    PevcapPhoneLocation, SpeedReadingDto, ValueQualityDto, ValueSourceDto, VerificationStatusDto,
+    Measured, PevcapPhoneLocation, Speed, ValueQuality, ValueSource, VerificationStatus,
     unix_milliseconds_from_seconds,
 };
 use cutout_ride_maps::{self as ride_maps, TelemetryFreshness};
@@ -90,7 +90,7 @@ impl PhoneLocationSample {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PhoneLocationSnapshot {
     pub latest_sample: Option<PhoneLocationSample>,
-    pub gps_speed: Option<SpeedReadingDto>,
+    pub gps_speed: Option<Measured<Speed>>,
 }
 
 /// Receipt-clock freshness, independent of the sample's source wall clock.
@@ -171,28 +171,28 @@ pub fn snapshot(sample: Option<PhoneLocationSample>) -> PhoneLocationSnapshot {
     }
 }
 
-fn phone_location_speed(sample: PhoneLocationSample) -> Option<SpeedReadingDto> {
+fn phone_location_speed(sample: PhoneLocationSample) -> Option<Measured<Speed>> {
     let reported = sample.speed_meters_per_second.is_some();
     let speed = sample.speed_meters_per_second.unwrap_or(0.0);
     if !speed.is_finite() || speed < 0.0 {
         return None;
     }
-    Some(SpeedReadingDto {
-        value: round_f64_to_i32(speed * 1_000.0),
+    Some(Measured {
+        value: Speed::from_millimetres_per_second(round_f64_to_i32(speed * 1_000.0)),
         source: if reported {
-            ValueSourceDto::Reported
+            ValueSource::Reported
         } else {
-            ValueSourceDto::Estimated
+            ValueSource::Estimated
         },
         quality: if reported {
-            ValueQualityDto::Known
+            ValueQuality::Known
         } else {
-            ValueQualityDto::Inferred
+            ValueQuality::Inferred
         },
         verification: if reported {
-            VerificationStatusDto::SourceVerified
+            VerificationStatus::SourceVerified
         } else {
-            VerificationStatusDto::Inferred
+            VerificationStatus::Inferred
         },
     })
 }

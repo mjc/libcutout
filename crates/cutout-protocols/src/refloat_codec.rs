@@ -2205,8 +2205,8 @@ mod tests {
     fn captured_refloat_field_ids_promote_and_reach_the_live_decoder() {
         use crate::{DeviceConnectionSession, DeviceDetectionEvent, ProtocolFamilyState};
         use cutout_core::{
-            DeviceEvent, GattFingerprint, GattRoles, MonotonicMillisDto, SessionInputDto,
-            SessionOutput, VerificationStatus,
+            DeviceEvent, GattFingerprint, GattRoles, OwnedSessionInput, SessionOutput,
+            VerificationStatus,
         };
         let mut owner = DeviceConnectionSession::default();
         owner.begin_attempt("VESC BLE UART".into(), MonotonicTimestamp::new(0));
@@ -2241,11 +2241,11 @@ mod tests {
         }
         assert_eq!(detect(last), ProtocolFamilyState::Vesc);
         owner.resolve(&token, true, MonotonicTimestamp::new(1));
-        let at = MonotonicMillisDto { milliseconds: 1 };
+        let at = MonotonicTimestamp::new(1);
         let _ = owner
             .ingest(
                 &token,
-                &SessionInputDto::LinkUp {
+                &OwnedSessionInput::LinkUp {
                     monotonic_ms: at,
                     max_write_len: None,
                 },
@@ -2257,9 +2257,9 @@ mod tests {
             let step = owner
                 .ingest(
                     &token,
-                    &SessionInputDto::Notification {
-                        service: Some(service.as_bytes()),
-                        channel: channel.as_bytes(),
+                    &OwnedSessionInput::Notification {
+                        service: Some(service),
+                        channel,
                         bytes: chunk.to_vec(),
                         monotonic_ms: at,
                     },

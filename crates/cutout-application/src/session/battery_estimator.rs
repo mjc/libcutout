@@ -890,7 +890,7 @@ mod tests {
     use super::*;
     use cutout_core::{
         BatteryEstimatedSocSource, BatteryEstimatorMode, BatteryEstimatorTier, Distance,
-        MonotonicMillisDto, SessionInputDto,
+        OwnedSessionInput,
     };
     use cutout_protocols::{
         DeviceDetectionEvent, GearRatioDenominator, MotorPolePairs, VESC_NOTIFY_CHANNEL,
@@ -948,10 +948,8 @@ mod tests {
         session.resolve(&token, false, MonotonicTimestamp::new(at_ms + 1));
         let _ = session.ingest(
             &token,
-            &SessionInputDto::LinkUp {
-                monotonic_ms: MonotonicMillisDto {
-                    milliseconds: at_ms + 1,
-                },
+            &OwnedSessionInput::LinkUp {
+                monotonic_ms: MonotonicTimestamp::new(at_ms + 1),
                 max_write_len: None,
             },
         );
@@ -1008,13 +1006,11 @@ mod tests {
         let bytes = build_vesc_mcconf_frame(battery_type, battery_cells, capacity_ah);
         let _ = session.ingest(
             token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes,
-                monotonic_ms: MonotonicMillisDto {
-                    milliseconds: at_ms,
-                },
+                monotonic_ms: MonotonicTimestamp::new(at_ms),
             },
         );
     }
@@ -1029,13 +1025,11 @@ mod tests {
         let bytes = build_vesc_values_frame(voltage_dv, input_current_ca);
         let _ = session.ingest(
             token,
-            &SessionInputDto::Notification {
+            &OwnedSessionInput::Notification {
                 service: None,
-                channel: VESC_NOTIFY_CHANNEL.as_bytes(),
+                channel: VESC_NOTIFY_CHANNEL,
                 bytes,
-                monotonic_ms: MonotonicMillisDto {
-                    milliseconds: at_ms,
-                },
+                monotonic_ms: MonotonicTimestamp::new(at_ms),
             },
         );
     }

@@ -10,8 +10,8 @@ pub use phone_drive::PhoneDriveActivationError;
 use cutout_core::{
     ConnectionAttemptSnapshot, ConnectionAttemptToken, ConnectionReadiness, CutoutSessionState,
     DeviceEvent, DeviceSettingsState, GattChannel, GattFingerprint, MonotonicTimestamp,
-    ParserDiagnosticsDto, ProtocolFamily, ReadOnlyResponse, SessionInputDto, SessionOutput,
-    TelemetrySnapshotDto,
+    OwnedSessionInput, ParserDiagnostics, ProtocolFamily, ReadOnlyResponse, SessionOutput,
+    TelemetrySnapshot,
 };
 
 use crate::{
@@ -116,7 +116,7 @@ pub struct DeviceConnectionStep {
     /// Protocol outputs and typed error.
     pub result: DeviceSessionStep,
     /// Latest normalized telemetry.
-    pub telemetry: TelemetrySnapshotDto,
+    pub telemetry: TelemetrySnapshot,
     /// Stock or configured pack energy selected for this specific connection.
     pub pack_energy: Option<cutout_core::Energy>,
     /// Series count explicitly reported by the connected BMS, independent of page length.
@@ -126,7 +126,7 @@ pub struct DeviceConnectionStep {
     /// Configured profiles retained with this exact step; CAN entries are not effective telemetry.
     pub configured_vesc_drivetrains: Vec<cutout_core::VescDrivetrainProfile>,
     /// Accumulated parser diagnostics.
-    pub diagnostics: ParserDiagnosticsDto,
+    pub diagnostics: ParserDiagnostics,
 }
 
 /// Capture metadata reconciliation for an exact connection attempt.
@@ -949,8 +949,7 @@ impl DeviceConnectionSession {
                 .map(DeviceSession::current_snapshot)
                 .and_then(|snapshot| snapshot.voltage)
                 && let Some(configuration) = configuration
-                && !configuration
-                    .voltage_is_plausible(cutout_core::Voltage::from_millivolts(voltage.value))
+                && !configuration.voltage_is_plausible(voltage.value)
             {
                 return None;
             }
@@ -1173,24 +1172,28 @@ impl DeviceConnectionSession {
     pub fn ingest(
         &mut self,
         token: &ConnectionAttemptToken,
-        input: &SessionInputDto,
+        input: &OwnedSessionInput,
     ) -> Option<DeviceConnectionStep> {
-        if let SessionInputDto::Command(command) | SessionInputDto::CommandAt { command, .. } =
+        if !self.state.connection.is_verified(token) {
+            return None;
+        }
+        if let OwnedSessionInput::Command(command) | OwnedSessionInput::CommandAt { command, .. } =
             input
             && command.safety_class() != cutout_core::SafetyClass::ReadOnly
         {
             return None;
         }
-        if let SessionInputDto::Notification {
+        if let OwnedSessionInput::Notification {
             channel,
             service,
             bytes,
             monotonic_ms,
         } = input
-            && self.state.connection.is_verified(token)
-            && let Some(bytes) = self
-                .detector
-                .take_vesc_notification(*channel, *service, bytes)
+            && let Some(bytes) = self.detector.take_vesc_notification(
+                channel.as_bytes(),
+                service.map(GattChannel::as_bytes),
+                bytes,
+            )
             && self
                 .device
                 .as_ref()
@@ -1198,7 +1201,7 @@ impl DeviceConnectionSession {
         {
             return self.ingest_validated(
                 token,
-                &SessionInputDto::Notification {
+                &OwnedSessionInput::Notification {
                     channel: *channel,
                     service: *service,
                     bytes,
@@ -1213,17 +1216,17 @@ impl DeviceConnectionSession {
         pending_prefix: &mut PendingCatalogBufferedPrefix,
         catalog_protocol_id: Option<crate::ProtocolId>,
         device: &mut DeviceSession,
-        input: &SessionInputDto,
+        input: &OwnedSessionInput,
         result: &mut DeviceSessionStep,
     ) {
         if let Some(protocol_id) = catalog_protocol_id
             && !pending_prefix.chunks.is_empty()
-            && let SessionInputDto::LinkUp { monotonic_ms, .. } = input
+            && let OwnedSessionInput::LinkUp { monotonic_ms, .. } = input
         {
             for chunk in pending_prefix.take_matching_descriptor(protocol_id) {
-                let replay_step = device.ingest_typed(&SessionInputDto::Notification {
-                    channel: chunk.channel.as_bytes(),
-                    service: chunk.service.map(GattChannel::as_bytes),
+                let replay_step = device.ingest_typed(&OwnedSessionInput::Notification {
+                    channel: chunk.channel,
+                    service: chunk.service,
                     bytes: chunk.bytes,
                     monotonic_ms: *monotonic_ms,
                 });
@@ -1254,7 +1257,7 @@ impl DeviceConnectionSession {
     fn ingest_validated(
         &mut self,
         token: &ConnectionAttemptToken,
-        input: &SessionInputDto,
+        input: &OwnedSessionInput,
     ) -> Option<DeviceConnectionStep> {
         if !self.state.connection.is_verified(token) {
             return None;
@@ -1290,7 +1293,7 @@ impl DeviceConnectionSession {
         let notification_framing = match (input, framing_before, device.notification_buffer_state())
         {
             (
-                SessionInputDto::Notification { .. },
+                OwnedSessionInput::Notification { .. },
                 crate::NotificationBufferState::Empty,
                 crate::NotificationBufferState::Empty,
             ) => NotificationFramingEvidence::EmptyBoundaries,
@@ -1299,19 +1302,18 @@ impl DeviceConnectionSession {
         let telemetry = device.current_snapshot();
         let diagnostics = device.diagnostics();
         let identity_after = device.identity();
-        if let SessionInputDto::Notification { monotonic_ms, .. } = input {
-            let received_at = MonotonicTimestamp::new(monotonic_ms.milliseconds);
+        if let OwnedSessionInput::Notification { monotonic_ms, .. } = input {
             let profile = device.control_profile();
             Self::apply_notification_readbacks(
                 &mut self.state,
                 &profile,
                 &result.outputs,
-                received_at,
+                *monotonic_ms,
             );
         }
         self.observe_bms_configuration(&result.outputs);
         self.observe_phone_drive_fault(&result.outputs);
-        if let SessionInputDto::LinkDown = input {
+        if let OwnedSessionInput::LinkDown = input {
             self.cancel_phone_drive(cutout_core::PhoneDriveCancelReason::ConnectionChanged);
         } else if identity_before.classification != identity_after.classification
             || identity_before.vesc_application != identity_after.vesc_application
@@ -1331,15 +1333,9 @@ impl DeviceConnectionSession {
         })
     }
 
-    fn advance_connection_clock(&mut self, input: &SessionInputDto) {
-        if let SessionInputDto::Notification { monotonic_ms, .. }
-        | SessionInputDto::Tick { monotonic_ms }
-        | SessionInputDto::CommandAt { monotonic_ms, .. }
-        | SessionInputDto::LinkUp { monotonic_ms, .. } = input
-        {
-            self.last_input_at = self
-                .last_input_at
-                .max(MonotonicTimestamp::new(monotonic_ms.milliseconds));
+    fn advance_connection_clock(&mut self, input: &OwnedSessionInput) {
+        if let Some(monotonic_ms) = input.monotonic_ms() {
+            self.last_input_at = self.last_input_at.max(monotonic_ms);
             self.state.settings.tick(self.last_input_at);
         }
     }
@@ -1459,13 +1455,13 @@ impl DeviceConnectionSession {
 
     /// Returns the selected decoder's current normalized evidence, including charging inference.
     #[must_use]
-    pub fn telemetry_snapshot(&self) -> Option<TelemetrySnapshotDto> {
+    pub fn telemetry_snapshot(&self) -> Option<TelemetrySnapshot> {
         self.device.as_ref().map(DeviceSession::current_snapshot)
     }
 }
 
-fn arm_stationary_vesc_settings(device: &mut DeviceSession, input: &SessionInputDto) {
-    let SessionInputDto::CommandAt {
+fn arm_stationary_vesc_settings(device: &mut DeviceSession, input: &OwnedSessionInput) {
+    let OwnedSessionInput::CommandAt {
         command,
         monotonic_ms,
     } = input
@@ -1477,16 +1473,16 @@ fn arm_stationary_vesc_settings(device: &mut DeviceSession, input: &SessionInput
     }
     let snapshot = device.current_snapshot();
     let operating_state = cutout_core::RideOperatingState::resolve(
-        snapshot.operating_state.map(Into::into),
-        snapshot.charge_mode.map(|mode| mode.value.into()),
-        snapshot
-            .speed
-            .map(|speed| cutout_core::Speed::from_millimetres_per_second(speed.value)),
+        snapshot.operating_state,
+        snapshot.charge_mode.map(|mode| mode.value),
+        snapshot.speed.map(|speed| speed.value),
     );
     let _ = device.arm_settings_writes(
-        operating_state.into(),
-        snapshot.speed.map(|speed| speed.value),
-        monotonic_ms.milliseconds,
+        operating_state,
+        snapshot
+            .speed
+            .map(|speed| speed.value.as_millimetres_per_second()),
+        monotonic_ms.get(),
     );
 }
 
@@ -1758,8 +1754,8 @@ mod tests {
         let step = owner
             .ingest(
                 token,
-                &SessionInputDto::LinkUp {
-                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 1 },
+                &OwnedSessionInput::LinkUp {
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(1),
                     max_write_len: None,
                 },
             )
@@ -1797,13 +1793,11 @@ mod tests {
         let measured = owner
             .ingest(
                 &token,
-                &SessionInputDto::Notification {
+                &OwnedSessionInput::Notification {
                     service: None,
-                    channel: crate::VESC_NOTIFY_CHANNEL.as_bytes(),
+                    channel: crate::VESC_NOTIFY_CHANNEL,
                     bytes: vec![2, 9, 50, 0, 0, 0, 128, 0, 0, 23, 112, 244, 198, 3],
-                    monotonic_ms: cutout_core::MonotonicMillisDto {
-                        milliseconds: 4_000,
-                    },
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(4_000),
                 },
             )
             .unwrap();
@@ -2057,13 +2051,11 @@ mod tests {
         let measured = owner
             .ingest(
                 &token,
-                &SessionInputDto::Notification {
+                &OwnedSessionInput::Notification {
                     service: None,
-                    channel: crate::VESC_NOTIFY_CHANNEL.as_bytes(),
+                    channel: crate::VESC_NOTIFY_CHANNEL,
                     bytes: vec![2, 9, 50, 0, 0, 0, 128, 0, 0, 23, 112, 244, 198, 3],
-                    monotonic_ms: cutout_core::MonotonicMillisDto {
-                        milliseconds: 4_000,
-                    },
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(4_000),
                 },
             )
             .unwrap();
@@ -2088,13 +2080,11 @@ mod tests {
         let measured = owner
             .ingest(
                 &token,
-                &SessionInputDto::Notification {
+                &OwnedSessionInput::Notification {
                     service: None,
-                    channel: crate::VESC_NOTIFY_CHANNEL.as_bytes(),
+                    channel: crate::VESC_NOTIFY_CHANNEL,
                     bytes: vec![2, 9, 50, 0, 0, 0, 128, 0, 0, 23, 112, 244, 198, 3],
-                    monotonic_ms: cutout_core::MonotonicMillisDto {
-                        milliseconds: 4_000,
-                    },
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(4_000),
                 },
             )
             .unwrap();
@@ -2160,13 +2150,11 @@ mod tests {
         let refloat = owner
             .ingest(
                 &token,
-                &SessionInputDto::Notification {
+                &OwnedSessionInput::Notification {
                     service: None,
-                    channel: crate::VESC_NOTIFY_CHANNEL.as_bytes(),
+                    channel: crate::VESC_NOTIFY_CHANNEL,
                     bytes: frame.to_vec(),
-                    monotonic_ms: cutout_core::MonotonicMillisDto {
-                        milliseconds: 3_002,
-                    },
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(3_002),
                 },
             )
             .unwrap();
@@ -2198,8 +2186,8 @@ mod tests {
         owner
             .ingest(
                 token,
-                &SessionInputDto::Tick {
-                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: at },
+                &OwnedSessionInput::Tick {
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(at),
                 },
             )
             .unwrap()
@@ -2214,10 +2202,8 @@ mod tests {
         let _ = owner
             .ingest(
                 &first,
-                &SessionInputDto::Tick {
-                    monotonic_ms: cutout_core::MonotonicMillisDto {
-                        milliseconds: 3_000,
-                    },
+                &OwnedSessionInput::Tick {
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(3_000),
                 },
             )
             .unwrap();
@@ -2238,10 +2224,8 @@ mod tests {
         let _ = owner
             .ingest(
                 &second,
-                &SessionInputDto::Tick {
-                    monotonic_ms: cutout_core::MonotonicMillisDto {
-                        milliseconds: 3_000,
-                    },
+                &OwnedSessionInput::Tick {
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(3_000),
                 },
             )
             .unwrap();
@@ -2269,10 +2253,8 @@ mod tests {
         let _ = owner
             .ingest(
                 &first,
-                &SessionInputDto::Tick {
-                    monotonic_ms: cutout_core::MonotonicMillisDto {
-                        milliseconds: 3_000,
-                    },
+                &OwnedSessionInput::Tick {
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(3_000),
                 },
             )
             .unwrap();
@@ -2294,10 +2276,8 @@ mod tests {
         let _ = owner
             .ingest(
                 &replacement,
-                &SessionInputDto::Tick {
-                    monotonic_ms: cutout_core::MonotonicMillisDto {
-                        milliseconds: 3_000,
-                    },
+                &OwnedSessionInput::Tick {
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(3_000),
                 },
             )
             .unwrap();
@@ -2341,11 +2321,11 @@ mod tests {
         payload[51..55].copy_from_slice(&10_000_u32.to_be_bytes());
         let mut frame = arrayvec::ArrayVec::new();
         crate::refloat_codec::encode_custom_app_frame(&payload, &mut frame).unwrap();
-        let input = |bytes| SessionInputDto::Notification {
+        let input = |bytes| OwnedSessionInput::Notification {
             service: None,
-            channel: crate::VESC_NOTIFY_CHANNEL.as_bytes(),
+            channel: crate::VESC_NOTIFY_CHANNEL,
             bytes,
-            monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 2 },
+            monotonic_ms: cutout_core::MonotonicTimestamp::new(2),
         };
         let mut corrupt = frame.to_vec();
         let crc_index = corrupt.len() - 3;
@@ -2521,28 +2501,36 @@ mod tests {
             owner.resolve(token, false, MonotonicTimestamp::new(1));
             let _ = owner.ingest(
                 token,
-                &SessionInputDto::LinkUp {
-                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 1 },
+                &OwnedSessionInput::LinkUp {
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(1),
                     max_write_len: None,
                 },
             );
             owner
                 .ingest(
                     token,
-                    &SessionInputDto::Notification {
+                    &OwnedSessionInput::Notification {
                         service: None,
-                        channel: crate::VESC_NOTIFY_CHANNEL.as_bytes(),
+                        channel: crate::VESC_NOTIFY_CHANNEL,
                         bytes: vec![
                             2, 23, 50, 0, 2, 161, 138, 0, 0, 0, 0, 0, 4, 0, 0, 3, 221, 1, 119, 255,
                             255, 170, 43, 0, 20, 45, 58, 3,
                         ],
-                        monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 2 },
+                        monotonic_ms: cutout_core::MonotonicTimestamp::new(2),
                     },
                 )
                 .unwrap()
         };
         let first = read(&mut owner, &token);
-        assert_eq!(first.telemetry.speed.unwrap().value, 989);
+        assert_eq!(
+            first
+                .telemetry
+                .speed
+                .unwrap()
+                .value
+                .as_millimetres_per_second(),
+            989
+        );
         assert_eq!(
             first.session.identity.unwrap().vehicle_kind(),
             crate::VehicleKind::Unknown
@@ -2571,11 +2559,11 @@ mod tests {
             let mut frame = arrayvec::ArrayVec::new();
             crate::refloat_codec::encode_custom_app_frame(payload, &mut frame).unwrap();
             for chunk in frame.chunks(20) {
-                let input = SessionInputDto::Notification {
-                    service: Some(crate::NORDIC_UART_SERVICE_CHANNEL.as_bytes()),
-                    channel: crate::VESC_NOTIFY_CHANNEL.as_bytes(),
+                let input = OwnedSessionInput::Notification {
+                    service: Some(crate::NORDIC_UART_SERVICE_CHANNEL),
+                    channel: crate::VESC_NOTIFY_CHANNEL,
                     bytes: chunk.to_vec(),
-                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds },
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(milliseconds),
                 };
                 let _ = owner.ingest(&token, &input).unwrap();
             }
@@ -2610,7 +2598,7 @@ mod tests {
         let channel = crate::VESC_NOTIFY_CHANNEL;
         let service = Some(crate::NORDIC_UART_SERVICE_CHANNEL);
         let (prefix, final_chunk) = VESC_REPLY.split_at(20);
-        let at = cutout_core::MonotonicMillisDto { milliseconds: 1 };
+        let at = cutout_core::MonotonicTimestamp::new(1);
         for chunk in [&prefix[..2], &prefix[2..], final_chunk] {
             let _ = owner.observe_for_attempt(
                 &token,
@@ -2625,7 +2613,7 @@ mod tests {
         let step = owner
             .ingest(
                 &token,
-                &SessionInputDto::LinkUp {
+                &OwnedSessionInput::LinkUp {
                     monotonic_ms: at,
                     max_write_len: None,
                 },
@@ -2650,11 +2638,11 @@ mod tests {
             cutout_core::ApplicationQueryTransportStatus::Submitted,
             MonotonicTimestamp::new(1),
         ));
-        let input = |bytes: &[u8]| SessionInputDto::Notification {
-            service: service.map(GattChannel::as_bytes),
-            channel: channel.as_bytes(),
+        let input = |bytes: &[u8]| OwnedSessionInput::Notification {
+            service,
+            channel,
             bytes: bytes.to_vec(),
-            monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 2 },
+            monotonic_ms: cutout_core::MonotonicTimestamp::new(2),
         };
         // Native forwards only the callback that promoted the attempt, then live UART bytes.
         let _ = owner.ingest(&token, &input(final_chunk)).unwrap();
@@ -2694,8 +2682,8 @@ mod tests {
         let step = owner
             .ingest(
                 &token,
-                &SessionInputDto::LinkUp {
-                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 1 },
+                &OwnedSessionInput::LinkUp {
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(1),
                     max_write_len: None,
                 },
             )
@@ -2737,10 +2725,8 @@ mod tests {
         let tick = owner
             .ingest(
                 &token,
-                &SessionInputDto::Tick {
-                    monotonic_ms: cutout_core::MonotonicMillisDto {
-                        milliseconds: 2_001,
-                    },
+                &OwnedSessionInput::Tick {
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(2_001),
                 },
             )
             .unwrap();
@@ -2754,10 +2740,8 @@ mod tests {
             owner
                 .ingest(
                     &token,
-                    &SessionInputDto::Tick {
-                        monotonic_ms: cutout_core::MonotonicMillisDto {
-                            milliseconds: 4_001
-                        },
+                    &OwnedSessionInput::Tick {
+                        monotonic_ms: cutout_core::MonotonicTimestamp::new(4_001),
                     }
                 )
                 .is_none()
@@ -2808,8 +2792,8 @@ mod tests {
             owner
                 .ingest(
                     &token,
-                    &SessionInputDto::Tick {
-                        monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 2 },
+                    &OwnedSessionInput::Tick {
+                        monotonic_ms: cutout_core::MonotonicTimestamp::new(2),
                     }
                 )
                 .is_none()
@@ -2910,27 +2894,27 @@ mod tests {
         owner.resolve(&token, false, MonotonicTimestamp::new(1));
         let _ = owner.ingest(
             &token,
-            &SessionInputDto::LinkUp {
-                monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 1 },
+            &OwnedSessionInput::LinkUp {
+                monotonic_ms: cutout_core::MonotonicTimestamp::new(1),
                 max_write_len: None,
             },
         );
         token
     }
 
-    pub(super) fn aero_mode_telemetry(at: u64) -> SessionInputDto {
+    pub(super) fn aero_mode_telemetry(at: u64) -> OwnedSessionInput {
         let mut frame = vec![0_u8; 42];
         frame[..4].copy_from_slice(&[0xdc, 0x5a, 0x5c, 38]);
         frame[28..30].copy_from_slice(&43_000_u16.to_be_bytes());
-        SessionInputDto::Notification {
+        OwnedSessionInput::Notification {
             service: None,
-            channel: crate::VETERAN_DATA_CHANNEL.as_bytes(),
+            channel: crate::VETERAN_DATA_CHANNEL,
             bytes: frame,
-            monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: at },
+            monotonic_ms: cutout_core::MonotonicTimestamp::new(at),
         }
     }
 
-    fn pwm_duty_readback(pwm: u8, at: u64) -> SessionInputDto {
+    fn pwm_duty_readback(pwm: u8, at: u64) -> OwnedSessionInput {
         let mut frame = vec![0x80; 58];
         frame[..4].copy_from_slice(&[0xdc, 0x5a, 0x5c, 54]);
         frame[28..30].copy_from_slice(&43_000_u16.to_be_bytes());
@@ -2938,11 +2922,11 @@ mod tests {
         frame[53] = pwm;
         let checksum = crc32fast::hash(&frame[..54]);
         frame[54..].copy_from_slice(&checksum.to_be_bytes());
-        SessionInputDto::Notification {
+        OwnedSessionInput::Notification {
             service: None,
-            channel: crate::VETERAN_DATA_CHANNEL.as_bytes(),
+            channel: crate::VETERAN_DATA_CHANNEL,
             bytes: frame,
-            monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: at },
+            monotonic_ms: cutout_core::MonotonicTimestamp::new(at),
         }
     }
 
@@ -3074,8 +3058,8 @@ mod tests {
         let _ = owner
             .ingest(
                 &token,
-                &SessionInputDto::LinkUp {
-                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 10 },
+                &OwnedSessionInput::LinkUp {
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(10),
                     max_write_len: None,
                 },
             )
@@ -3083,11 +3067,11 @@ mod tests {
         let step = owner
             .ingest(
                 &token,
-                &SessionInputDto::Notification {
-                    channel: JIKONG_DATA_CHANNEL.as_bytes(),
-                    service: Some(JIKONG_SERVICE_CHANNEL.as_bytes()),
+                &OwnedSessionInput::Notification {
+                    channel: JIKONG_DATA_CHANNEL,
+                    service: Some(JIKONG_SERVICE_CHANNEL),
                     bytes: chunks[14].to_vec(),
-                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 20 },
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(20),
                 },
             )
             .expect("chunk 15 completes device-info frame");
@@ -3140,8 +3124,8 @@ mod tests {
         let _ = jbd_owner
             .ingest(
                 &token,
-                &SessionInputDto::LinkUp {
-                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 10 },
+                &OwnedSessionInput::LinkUp {
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(10),
                     max_write_len: None,
                 },
             )
@@ -3153,8 +3137,8 @@ mod tests {
         let tick = jbd_owner
             .ingest(
                 &token,
-                &SessionInputDto::Tick {
-                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 110 },
+                &OwnedSessionInput::Tick {
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(110),
                 },
             )
             .expect("JBD polling tick emits reads");
@@ -3170,11 +3154,11 @@ mod tests {
         let step = jbd_owner
             .ingest(
                 &token,
-                &SessionInputDto::Notification {
-                    channel: JBD_NOTIFY_CHANNEL.as_bytes(),
-                    service: Some(JBD_SERVICE_CHANNEL.as_bytes()),
+                &OwnedSessionInput::Notification {
+                    channel: JBD_NOTIFY_CHANNEL,
+                    service: Some(JBD_SERVICE_CHANNEL),
                     bytes: jbd_frame,
-                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 120 },
+                    monotonic_ms: cutout_core::MonotonicTimestamp::new(120),
                 },
             )
             .unwrap();

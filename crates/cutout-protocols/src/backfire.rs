@@ -6,8 +6,8 @@
 
 use cutout_core::{
     BatteryLevel, BluetoothServiceUuid, Capabilities, DeviceEvent, Distance, GattChannel,
-    GattFingerprint, HostSession, Measured, MonotonicTimestamp, ProtocolSession, SessionInput,
-    SessionInputDto, SessionOutput, TelemetryDelta, TransportAction, ValueQuality, ValueSource,
+    GattFingerprint, HostSession, Measured, MonotonicTimestamp, OwnedSessionInput, ProtocolSession,
+    SessionInput, SessionOutput, TelemetryDelta, TransportAction, ValueQuality, ValueSource,
     VerificationStatus, Voltage,
 };
 
@@ -252,22 +252,22 @@ impl BackfireSession {
         }
     }
 
-    pub(crate) fn ingest_typed(&mut self, input: &SessionInputDto) -> DeviceSessionStep {
-        if let SessionInputDto::CommandAt { monotonic_ms, .. } = input {
+    pub(crate) fn ingest_typed(&mut self, input: &OwnedSessionInput) -> DeviceSessionStep {
+        if let OwnedSessionInput::CommandAt { monotonic_ms, .. } = input {
             self.host.ingest(SessionInput::Tick {
-                monotonic_ms: MonotonicTimestamp::new(monotonic_ms.milliseconds),
+                monotonic_ms: *monotonic_ms,
             });
         }
         self.host.ingest(input.as_session_input());
         DeviceSessionStep::drain(&mut self.host, input, Capabilities::default())
     }
 
-    pub(crate) fn current_snapshot(&self) -> cutout_core::TelemetrySnapshotDto {
-        self.host.current_snapshot().into()
+    pub(crate) fn current_snapshot(&self) -> cutout_core::TelemetrySnapshot {
+        self.host.current_snapshot()
     }
 
-    pub(crate) fn diagnostics(&self) -> cutout_core::ParserDiagnosticsDto {
-        self.host.diagnostics().into()
+    pub(crate) fn diagnostics(&self) -> cutout_core::ParserDiagnostics {
+        self.host.diagnostics()
     }
 }
 
@@ -345,8 +345,8 @@ fn source_verified<T>(value: T) -> Measured<T> {
 mod tests {
     use cutout_core::{
         ControlRefusalReason, CutoutSessionState, DeviceCommand, DeviceEvent, GattRoles,
-        MonotonicMillisDto, ProtocolFamily, SessionInputDto, SessionOutput, TransportAction,
-        ValueQualityDto, ValueSourceDto, VehicleKind, VerificationStatusDto,
+        OwnedSessionInput, ProtocolFamily, SessionOutput, TransportAction, ValueQuality,
+        ValueSource, VehicleKind, VerificationStatus,
     };
 
     use super::*;
@@ -441,15 +441,15 @@ mod tests {
             snapshot
                 .battery_level_reported
                 .map(|reading| reading.verification),
-            Some(VerificationStatusDto::SourceVerified)
+            Some(VerificationStatus::SourceVerified)
         );
         assert_eq!(
             snapshot.voltage.map(|reading| reading.source),
-            Some(ValueSourceDto::Reported)
+            Some(ValueSource::Reported)
         );
         assert_eq!(
             snapshot.voltage.map(|reading| reading.quality),
-            Some(ValueQualityDto::Known)
+            Some(ValueQuality::Known)
         );
     }
 
@@ -525,8 +525,8 @@ mod tests {
     #[test]
     fn link_up_subscribes_to_telemetry_and_a_command_does_not_write() {
         let mut session = admitted_session();
-        let step = session.ingest_typed(&SessionInputDto::LinkUp {
-            monotonic_ms: MonotonicMillisDto { milliseconds: 1 },
+        let step = session.ingest_typed(&OwnedSessionInput::LinkUp {
+            monotonic_ms: MonotonicTimestamp::new(1),
             max_write_len: None,
         });
         let subscribed: Vec<_> = step
@@ -556,7 +556,7 @@ mod tests {
         }));
 
         let command =
-            session.ingest_typed(&SessionInputDto::Command(DeviceCommand::RequestTelemetry));
+            session.ingest_typed(&OwnedSessionInput::Command(DeviceCommand::RequestTelemetry));
         assert_eq!(
             command.error.map(|refusal| refusal.reason),
             Some(ControlRefusalReason::UnsupportedCommand)
@@ -898,7 +898,7 @@ mod tests {
         DeviceSession::from_detection(&resolution).expect("admitted backfire")
     }
 
-    fn notification(channel: GattChannel, bytes: &[u8]) -> SessionInputDto {
+    fn notification(channel: GattChannel, bytes: &[u8]) -> OwnedSessionInput {
         notification_on(Some(BACKFIRE_SERVICE_CHANNEL), channel, bytes)
     }
 
@@ -906,12 +906,12 @@ mod tests {
         service: Option<GattChannel>,
         channel: GattChannel,
         bytes: &[u8],
-    ) -> SessionInputDto {
-        SessionInputDto::Notification {
-            channel: channel.as_bytes(),
-            service: service.map(GattChannel::as_bytes),
+    ) -> OwnedSessionInput {
+        OwnedSessionInput::Notification {
+            channel,
+            service,
             bytes: bytes.to_vec(),
-            monotonic_ms: MonotonicMillisDto { milliseconds: 10 },
+            monotonic_ms: MonotonicTimestamp::new(10),
         }
     }
 
@@ -928,15 +928,15 @@ mod tests {
         }
     }
 
-    fn reading_percent(reading: Option<cutout_core::BatteryLevelReadingDto>) -> Option<u8> {
-        reading.map(|reading| reading.value)
+    fn reading_percent(reading: Option<Measured<BatteryLevel>>) -> Option<u8> {
+        reading.map(|reading| reading.value.as_percent())
     }
 
-    fn reading_millivolts(reading: Option<cutout_core::VoltageReadingDto>) -> Option<i32> {
-        reading.map(|reading| reading.value)
+    fn reading_millivolts(reading: Option<Measured<Voltage>>) -> Option<i32> {
+        reading.map(|reading| reading.value.as_millivolts())
     }
 
-    fn reading_millimetres(reading: Option<cutout_core::DistanceReadingDto>) -> Option<u64> {
-        reading.map(|reading| reading.value)
+    fn reading_millimetres(reading: Option<Measured<Distance>>) -> Option<u64> {
+        reading.map(|reading| reading.value.as_millimetres())
     }
 }

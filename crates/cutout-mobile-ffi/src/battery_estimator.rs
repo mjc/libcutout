@@ -20,8 +20,8 @@ use cutout_core::{
     BatteryEstimatedSocSource, BatteryEstimatorChemistry, BatteryEstimatorEligibility,
     BatteryEstimatorMissingInputs, BatteryEstimatorMode, BatteryEstimatorPersistedState,
     BatteryEstimatorProjection, BatteryEstimatorRestoreOutcome, BatteryEstimatorSettings,
-    BatteryEstimatorTier, BatterySocAnchorSource, BatterySocUnavailableReason,
-    ResistanceProvenance, TelemetrySnapshotDto,
+    BatteryEstimatorTier, BatterySocAnchorSource, BatterySocUnavailableReason, MonotonicTimestamp,
+    ResistanceProvenance, TelemetrySnapshot,
 };
 use libcutout_persistence::{
     PersistedBatteryEstimatorMode, PersistedBatteryEstimatorPreferences,
@@ -555,20 +555,20 @@ impl BatteryEstimatorProjectionRevisionState {
 }
 
 fn battery_estimator_freshness(
-    telemetry: Option<&TelemetrySnapshotDto>,
+    telemetry: Option<&TelemetrySnapshot>,
     now_ms: u64,
 ) -> (bool, Option<u64>) {
     let Some(telemetry) = telemetry else {
         return (true, None);
     };
-    let fallback_at = telemetry.at_ms.map(|timestamp| timestamp.milliseconds);
+    let fallback_at = telemetry.at_ms.map(MonotonicTimestamp::get);
     let voltage_at = telemetry
         .voltage_observed_at_ms
-        .map(|timestamp| timestamp.milliseconds)
+        .map(MonotonicTimestamp::get)
         .or(fallback_at);
     let current_at = telemetry
         .battery_current_observed_at_ms
-        .map(|timestamp| timestamp.milliseconds)
+        .map(MonotonicTimestamp::get)
         .or(fallback_at);
     let is_stale = !telemetry_sample_is_fresh(voltage_at, now_ms)
         || !telemetry_sample_is_fresh(current_at, now_ms);
@@ -586,23 +586,23 @@ fn battery_estimator_freshness(
 
 #[cfg(test)]
 fn battery_estimator_telemetry_is_stale(
-    telemetry: Option<&TelemetrySnapshotDto>,
+    telemetry: Option<&TelemetrySnapshot>,
     now_ms: u64,
 ) -> bool {
     battery_estimator_freshness(telemetry, now_ms).0
 }
 
 #[cfg(test)]
-fn battery_estimator_next_stale_at_ms(telemetry: Option<&TelemetrySnapshotDto>) -> Option<u64> {
+fn battery_estimator_next_stale_at_ms(telemetry: Option<&TelemetrySnapshot>) -> Option<u64> {
     let telemetry = telemetry?;
-    let fallback_at = telemetry.at_ms.map(|timestamp| timestamp.milliseconds);
+    let fallback_at = telemetry.at_ms.map(MonotonicTimestamp::get);
     let voltage_at = telemetry
         .voltage_observed_at_ms
-        .map(|timestamp| timestamp.milliseconds)
+        .map(MonotonicTimestamp::get)
         .or(fallback_at)?;
     let current_at = telemetry
         .battery_current_observed_at_ms
-        .map(|timestamp| timestamp.milliseconds)
+        .map(MonotonicTimestamp::get)
         .or(fallback_at)?;
     Some(
         voltage_at
@@ -1396,13 +1396,12 @@ mod tests {
 
     #[test]
     fn estimator_freshness_is_derived_in_rust_from_each_required_observation_clock() {
-        let current: TelemetrySnapshotDto = TelemetrySnapshot {
+        let current = TelemetrySnapshot {
             at_ms: Some(MonotonicTimestamp::new(2_000)),
             voltage_observed_at_ms: Some(MonotonicTimestamp::new(1_000)),
             battery_current_observed_at_ms: Some(MonotonicTimestamp::new(2_000)),
             ..TelemetrySnapshot::default()
-        }
-        .into();
+        };
 
         assert!(!battery_estimator_telemetry_is_stale(Some(&current), 3_000));
         assert!(battery_estimator_telemetry_is_stale(Some(&current), 3_001));
@@ -1413,11 +1412,10 @@ mod tests {
             Some(3_001)
         );
 
-        let aggregate_timestamp_fallback: TelemetrySnapshotDto = TelemetrySnapshot {
+        let aggregate_timestamp_fallback = TelemetrySnapshot {
             at_ms: Some(MonotonicTimestamp::new(3_000)),
             ..TelemetrySnapshot::default()
-        }
-        .into();
+        };
         assert!(!battery_estimator_telemetry_is_stale(
             Some(&aggregate_timestamp_fallback),
             5_000
@@ -2010,12 +2008,11 @@ mod tests {
 
     #[test]
     fn freshness_treats_future_timestamp_as_stale_without_scheduling_sleep() {
-        let future: TelemetrySnapshotDto = TelemetrySnapshot {
+        let future = TelemetrySnapshot {
             voltage_observed_at_ms: Some(MonotonicTimestamp::new(5_000)),
             battery_current_observed_at_ms: Some(MonotonicTimestamp::new(5_000)),
             ..TelemetrySnapshot::default()
-        }
-        .into();
+        };
 
         assert_eq!(
             battery_estimator_freshness(Some(&future), 3_000),
@@ -2500,10 +2497,8 @@ mod tests {
         inner.resolve(&token, false, MonotonicTimestamp::new(at_ms + 1));
         let _ = inner.ingest(
             &token,
-            &cutout_core::SessionInputDto::LinkUp {
-                monotonic_ms: cutout_core::MonotonicMillisDto {
-                    milliseconds: at_ms + 1,
-                },
+            &cutout_core::OwnedSessionInput::LinkUp {
+                monotonic_ms: MonotonicTimestamp::new(at_ms + 1),
                 max_write_len: None,
             },
         );
