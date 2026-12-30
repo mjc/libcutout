@@ -51,16 +51,6 @@
         }
       }
     },
-    "music.spotify.retry_saved_authorization": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retry saved connection"
-          }
-        }
-      }
-    },
     "music.cancel": {
       "localizations": {
         "en": {
@@ -350,83 +340,6 @@
         }
       }
     },
-    "bms.chip.group": {
-      "comment": "BMS status chip. The placeholder is the selected cell-group index.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Group %lld"
-          }
-        }
-      }
-    },
-    "bms.chip.limited_data": {
-      "comment": "BMS status chip when only limited data is available.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Limited data"
-          }
-        }
-      }
-    },
-    "bms.chip.live_readback": {
-      "comment": "BMS status chip identifying live data readback.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Live readback"
-          }
-        }
-      }
-    },
-    "bms.chip.no_live_bms": {
-      "comment": "BMS status chip when no live BMS is present.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "no live BMS"
-          }
-        }
-      }
-    },
-    "bms.chip.partial_data": {
-      "comment": "BMS status chip when data is incomplete.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Partial data"
-          }
-        }
-      }
-    },
-    "bms.chip.selected_group": {
-      "comment": "BMS status chip when a specific cell group has not been selected.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Selected group"
-          }
-        }
-      }
-    },
-    "bms.chip.topology_unverified": {
-      "comment": "BMS status chip when pack topology is not verified.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Topology unverified"
-          }
-        }
-      }
-    },
     "bms.unknown.capture_unavailable": {
       "comment": "Fallback title when an unknown-topology BMS has no recommended capture action.",
       "localizations": {
@@ -445,72 +358,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Live BMS readback unavailable"
-          }
-        }
-      }
-    },
-    "bms.mode.balance_view": {
-      "comment": "BMS display mode label for the balancing view.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "balance view"
-          }
-        }
-      }
-    },
-    "bms.mode.faults": {
-      "comment": "BMS display mode label for faults.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "faults"
-          }
-        }
-      }
-    },
-    "bms.mode.overview": {
-      "comment": "BMS display mode label for the overview.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "overview"
-          }
-        }
-      }
-    },
-    "bms.mode.raw_table": {
-      "comment": "BMS display mode label for the raw data table.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "raw table"
-          }
-        }
-      }
-    },
-    "bms.mode.strip": {
-      "comment": "BMS display mode label for the compact strip view.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "strip"
-          }
-        }
-      }
-    },
-    "bms.mode.temperatures": {
-      "comment": "BMS display mode label for temperatures.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "temps"
           }
         }
       }
@@ -610,17 +457,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pack overview"
-          }
-        }
-      }
-    },
-    "bms.title.unknown": {
-      "comment": "BMS screen title when the BMS type or topology is unknown.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unknown BMS"
           }
         }
       }
@@ -830,61 +666,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "No cell-level BMS data"
-          }
-        }
-      }
-    },
-    "bms.no_data.row.cell_balance_warning": {
-      "comment": "BMS no-data warning: CutOut cannot report individual cell balancing or weak groups.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cell balance data unavailable."
-          }
-        }
-      }
-    },
-    "bms.no_data.row.diagnostics_warning": {
-      "comment": "BMS no-data warning: temperature, faults, and cutout reason remain unavailable.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Battery temperature and fault data unavailable."
-          }
-        }
-      }
-    },
-    "bms.no_data.row.cell_voltages": {
-      "comment": "BMS no-data unknown field: individual cell or group voltages.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "individual cell/group voltages"
-          }
-        }
-      }
-    },
-    "bms.no_data.row.weak_groups": {
-      "comment": "BMS no-data unknown field: cell balancing or weak parallel group information.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "cell balance / weak parallel group"
-          }
-        }
-      }
-    },
-    "bms.no_data.row.diagnostics": {
-      "comment": "BMS no-data unknown field: temperature, faults, and cutout reason.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "BMS temperature, faults, and cutout reason"
           }
         }
       }
@@ -1175,17 +956,6 @@
         }
       }
     },
-    "charge.estimate.unavailable.full_or_near_full": {
-      "comment": "Charge estimate unavailable reason when the battery is already nearly full.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "near full"
-          }
-        }
-      }
-    },
     "charge.estimate.unavailable.not_charging": {
       "comment": "Charge estimate unavailable reason when the battery is not charging.",
       "localizations": {
@@ -1292,17 +1062,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "failed"
-          }
-        }
-      }
-    },
-    "charge.estimate.value.near_full": {
-      "comment": "Charge estimate value when the battery is nearly full.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "near full"
           }
         }
       }
@@ -2247,17 +2006,6 @@
         }
       }
     },
-    "picker.action.start_probe": {
-      "comment": "Action title for starting a device protocol probe.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start probe"
-          }
-        }
-      }
-    },
     "picker.action.use_device": {
       "comment": "Accessibility label for using a selected device. The placeholder is the device name.",
       "localizations": {
@@ -2287,17 +2035,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@, device %@"
-          }
-        }
-      }
-    },
-    "picker.row.action.probe": {
-      "comment": "Short action displayed for a device that needs probing.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Probe"
           }
         }
       }
@@ -2511,28 +2248,6 @@
         }
       }
     },
-    "status.accessibility.critical": {
-      "comment": "VoiceOver status-strip severity for a condition that needs immediate attention.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "critical"
-          }
-        }
-      }
-    },
-    "status.accessibility.warning": {
-      "comment": "VoiceOver status-pill severity for a caution that needs attention.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "warning"
-          }
-        }
-      }
-    },
     "verification.hardware_verified": {
       "comment": "Readback verification when device hardware confirms the value.",
       "localizations": {
@@ -2588,17 +2303,6 @@
         }
       }
     },
-    "tab.debug": {
-      "comment": "Bottom navigation tab for diagnostics.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Debug"
-          }
-        }
-      }
-    },
     "tab.logs": {
       "comment": "Bottom navigation tab for logs.",
       "localizations": {
@@ -2617,17 +2321,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Map"
-          }
-        }
-      }
-    },
-    "tab.pack": {
-      "comment": "Bottom navigation tab for battery pack information.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pack"
           }
         }
       }
@@ -3171,17 +2864,6 @@
         }
       }
     },
-    "music.history.forget.error": {
-      "comment": "Error shown when saved-ride music history cannot be removed.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Music history could not be removed"
-          }
-        }
-      }
-    },
     "music.history.forget.message": {
       "comment": "Confirmation message for removing saved-ride music metadata.",
       "localizations": {
@@ -3277,17 +2959,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Not playing"
-          }
-        }
-      }
-    },
-    "music.open_provider": {
-      "comment": "Opens the selected music provider.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open music app"
           }
         }
       }
@@ -3578,17 +3249,6 @@
         }
       }
     },
-    "music.timeline.unavailable": {
-      "comment": "Ride music timeline could not be loaded.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Music history unavailable"
-          }
-        }
-      }
-    },
     "music.timeline.unknown_item": {
       "comment": "Fallback for a music event without an item title.",
       "localizations": {
@@ -3596,28 +3256,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Unknown track"
-          }
-        }
-      }
-    },
-    "tab.reason.map_unavailable": {
-      "comment": "Reason shown when the Map tab is disabled.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Map is not available yet."
-          }
-        }
-      }
-    },
-    "tab.reason.tune_unavailable": {
-      "comment": "Reason shown when the Tune tab is disabled.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tune is not available yet."
           }
         }
       }
@@ -3703,38 +3341,6 @@
         }
       }
     },
-    "ride.cockpit.footpad.clear": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Libre"
-          }
-        }
-      }
-    },
-    "ride.cockpit.footpad.engaged": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Engaged"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Activo"
-          }
-        }
-      }
-    },
     "ride.cockpit.horizon.headroom_alarm": {
       "localizations": {
         "en": {
@@ -3763,86 +3369,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Margen bajo"
-          }
-        }
-      }
-    },
-    "ride.cockpit.headroom.label": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "PWM headroom"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Margen PWM"
-          }
-        }
-      }
-    },
-    "ride.cockpit.session.max_speed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Max"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Máx."
-          }
-        }
-      }
-    },
-    "ride.cockpit.session.peak_pwm": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Peak PWM"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "PWM pico"
-          }
-        }
-      }
-    },
-    "ride.cockpit.session.ride": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trip"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Viaje"
-          }
-        }
-      }
-    },
-    "ride.cockpit.session.used": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Used"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Usado"
           }
         }
       }
@@ -4279,86 +3805,6 @@
         }
       }
     },
-    "ride.cockpit.trend.dipping": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dipping"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bajando"
-          }
-        }
-      }
-    },
-    "ride.cockpit.trend.near_limit": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Near limit"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cerca del límite"
-          }
-        }
-      }
-    },
-    "ride.cockpit.trend.recovering": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recovering"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recuperando"
-          }
-        }
-      }
-    },
-    "ride.cockpit.trend.steady": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Steady"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Estable"
-          }
-        }
-      }
-    },
-    "ride.cockpit.trend.unavailable": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unavailable"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No disponible"
-          }
-        }
-      }
-    },
     "ride.display.alarm_headroom": {
       "localizations": {
         "en": {
@@ -4407,38 +3853,6 @@
         }
       }
     },
-    "ride.display.face.horizon.description.drive": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oversized speed over a sunset mountain horizon with power flow, battery, and trip metrics."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Velocidad destacada sobre un horizonte montañoso con flujo de energía, batería y datos del viaje."
-          }
-        }
-      }
-    },
-    "ride.display.face.horizon.description.unavailable": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oversized speed over a sunset mountain horizon with vehicle-aware readings, battery, and trip metrics."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Velocidad destacada sobre un horizonte montañoso con lecturas según el vehículo, batería y datos del viaje."
-          }
-        }
-      }
-    },
     "ride.display.face.horizon.title": {
       "localizations": {
         "en": {
@@ -4467,38 +3881,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Restablecer valores del vehículo"
-          }
-        }
-      }
-    },
-    "ride.display.section.face": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cockpit face"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Diseño de cabina"
-          }
-        }
-      }
-    },
-    "ride.display.section.instruments": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Instruments"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Instrumentos"
           }
         }
       }
@@ -5076,12 +4458,6 @@
         "es": { "stringUnit": { "state": "translated", "value": "Autonomía est." } }
       }
     },
-    "ride.horizon.range.approximate_value": {
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "≈%@" } },
-        "es": { "stringUnit": { "state": "translated", "value": "≈%@" } }
-      }
-    },
     "ride.horizon.range.approximately": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Approximately %@ %@" } },
@@ -5436,22 +4812,6 @@
         }
       }
     },
-    "ride_analytics.rollup.period_label": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Summary period"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Período de resumen"
-          }
-        }
-      }
-    },
     "ride_analytics.period.7d": {
       "localizations": {
         "en": {
@@ -5532,54 +4892,6 @@
         }
       }
     },
-    "ride_analytics.rollup.time": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Time"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tiempo"
-          }
-        }
-      }
-    },
-    "ride_analytics.rollup.longest": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Longest"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Más largo"
-          }
-        }
-      }
-    },
-    "ride_analytics.rollup.peak_speed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Peak speed"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vel. máx."
-          }
-        }
-      }
-    },
     "ride_analytics.rollup.avg_speed": {
       "localizations": {
         "en": {
@@ -5644,28 +4956,6 @@
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Ride data playback rate" } },
         "es": { "stringUnit": { "state": "translated", "value": "Velocidad de reproducción de datos del viaje" } }
-      }
-    },
-    "ride_analytics.replay.seek": {
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Seek through ride data" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Buscar en los datos del viaje" } }
-      }
-    },
-    "ride_analytics.cursor.elapsed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Elapsed"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Transcurrido"
-          }
-        }
       }
     },
     "ride_analytics.cursor.speed": {
@@ -5876,22 +5166,6 @@
         }
       }
     },
-    "ride_analytics.pr.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Personal records"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Récords personales"
-          }
-        }
-      }
-    },
     "ride_analytics.pr.longest": {
       "localizations": {
         "en": {
@@ -5952,22 +5226,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ · %2$@"
-          }
-        }
-      }
-    },
-    "ride_analytics.thumbnail.accessibility": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Route thumbnail"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Miniatura de ruta"
           }
         }
       }
@@ -6628,54 +5886,6 @@
         }
       }
     },
-    "demo.action.start": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Iniciar"
-          }
-        }
-      }
-    },
-    "demo.action.test_dropout": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Test dropout"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Probar pérdida"
-          }
-        }
-      }
-    },
-    "demo.action.exit": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Exit demo"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Salir de demo"
-          }
-        }
-      }
-    },
     "demo.profile.euc.title": {
       "localizations": {
         "en": {
@@ -6928,22 +6138,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "En marcha"
-          }
-        }
-      }
-    },
-    "demo.status.isolated": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Simulated ride"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Viaje simulado"
           }
         }
       }

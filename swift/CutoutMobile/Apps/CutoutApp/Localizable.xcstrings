@@ -32,8 +32,6 @@
     "battery.setup.replace": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Replace battery"}},"es":{"stringUnit":{"state":"translated","value":"Cambiar batería"}}}},
     "battery.setup.review": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Review battery"}},"es":{"stringUnit":{"state":"translated","value":"Revisar batería"}}}},
     "battery.setup.reset": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Use automatic capacity"}},"es":{"stringUnit":{"state":"translated","value":"Usar capacidad automática"}}}},
-    "battery.setup.read_only": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Battery capacity is read-only for this connection."}},"es":{"stringUnit":{"state":"translated","value":"La capacidad de batería es de solo lectura para esta conexión."}}}},
-    "battery.setup.stop_to_edit": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Stop the vehicle to edit battery capacity."}},"es":{"stringUnit":{"state":"translated","value":"Detén el vehículo para editar la capacidad de la batería."}}}},
     "battery.setup.unavailable": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Unavailable"}},"es":{"stringUnit":{"state":"translated","value":"No disponible"}}}},
     "battery.setup.conflict.explanation": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"The saved battery differs from current device evidence. Check the installed pack label and confirm its capacity before saving."}},"es":{"stringUnit":{"state":"translated","value":"La batería guardada difiere de los datos actuales del vehículo. Revisa la etiqueta del paquete instalado y confirma su capacidad antes de guardar."}}}},
     "battery.setup.conflict.confirm": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"I confirmed the installed battery"}},"es":{"stringUnit":{"state":"translated","value":"Confirmé la batería instalada"}}}},
@@ -84,38 +82,6 @@
     "battery.estimator.chemistry.lead_acid": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Lead-acid"}},"es":{"stringUnit":{"state":"translated","value":"Plomo-ácido"}}}},
     "battery.estimator.details_header": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Battery details"}},"es":{"stringUnit":{"state":"translated","value":"Datos de la batería"}}}},
     "battery.estimator.moving_hint": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Stop to edit battery settings."}},"es":{"stringUnit":{"state":"translated","value":"Detente para editar los ajustes de batería."}}}},
-    "watch.margin": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ margin"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Margen %@"
-          }
-        }
-      }
-    },
-    "watch.battery": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Battery"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Batería"
-          }
-        }
-      }
-    },
     "watch.preview": {
       "localizations": {
         "en": {
@@ -360,16 +326,6 @@
         }
       }
     },
-    "phone_control.deactivate": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Deactivate"
-          }
-        }
-      }
-    },
     "phone_control.activation_failed": {
       "localizations": {
         "en": {
@@ -590,16 +546,6 @@
         }
       }
     },
-    "phone_control.preview": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preview · no drive commands"
-          }
-        }
-      }
-    },
     "phone_control.area_hint": {
       "localizations": {
         "en": {
@@ -630,312 +576,12 @@
         }
       }
     },
-    "capture.submission.heading": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Private protocol support"
-          }
-        }
-      }
-    },
-    "capture.submission.intro": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send this recording privately to the CutOut maintainer to add or verify device and protocol support."
-          }
-        }
-      }
-    },
-    "capture.submission.privacy": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sending is optional. Your original recording stays on this device. Music and provider listening metadata are excluded. Raw Bluetooth bytes can contain identifiers CutOut cannot recognize."
-          }
-        }
-      }
-    },
-    "capture.submission.loading": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading saved submission status…"
-          }
-        }
-      }
-    },
-    "capture.submission.review": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Review private Send"
-          }
-        }
-      }
-    },
-    "capture.submission.working": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Updating saved status…"
-          }
-        }
-      }
-    },
-    "capture.submission.sending": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sending privately…"
-          }
-        }
-      }
-    },
-    "capture.submission.phase": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Status"
-          }
-        }
-      }
-    },
-    "capture.submission.phase.prepared": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prepared for review"
-          }
-        }
-      }
-    },
-    "capture.submission.phase.sending": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sending; receipt pending"
-          }
-        }
-      }
-    },
-    "capture.submission.phase.failed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send can be retried"
-          }
-        }
-      }
-    },
-    "capture.submission.phase.rejected": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rejected by service"
-          }
-        }
-      }
-    },
-    "capture.submission.phase.sent": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Received privately"
-          }
-        }
-      }
-    },
-    "capture.submission.phase.cancelling": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cancellation pending"
-          }
-        }
-      }
-    },
-    "capture.submission.phase.cancelled": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send cancelled"
-          }
-        }
-      }
-    },
-    "capture.submission.phase.deleting": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Deletion pending"
-          }
-        }
-      }
-    },
-    "capture.submission.phase.deleted": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sent copy deleted"
-          }
-        }
-      }
-    },
-    "capture.submission.size": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Snapshot size"
-          }
-        }
-      }
-    },
-    "capture.submission.evidence": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Includes raw Bluetooth evidence, event order and timing."
-          }
-        }
-      }
-    },
-    "capture.submission.included": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Also includes"
-          }
-        }
-      }
-    },
-    "capture.submission.excluded": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Excluded"
-          }
-        }
-      }
-    },
-    "capture.submission.music_excluded": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Music and provider listening metadata"
-          }
-        }
-      }
-    },
-    "capture.submission.dropped": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dropped messages reported by capture"
-          }
-        }
-      }
-    },
-    "capture.submission.receipt": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Durable service receipt"
-          }
-        }
-      }
-    },
-    "capture.submission.sha256": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Submitted snapshot SHA-256"
-          }
-        }
-      }
-    },
-    "capture.submission.received_bytes": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bytes received"
-          }
-        }
-      }
-    },
-    "capture.submission.receipt_pending": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The transfer has not received a durable receipt yet."
-          }
-        }
-      }
-    },
-    "capture.submission.rejected": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The service rejected this snapshot. This Send cannot be retried."
-          }
-        }
-      }
-    },
     "capture.submission.received": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Received privately"
-          }
-        }
-      }
-    },
-    "capture.submission.send": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send privately"
-          }
-        }
-      }
-    },
-    "capture.submission.retry_send": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retry Send"
           }
         }
       }
@@ -1156,16 +802,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Transfer"
-          }
-        }
-      }
-    },
-    "capture.batch.invalid_review": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The reviewed transfer preview is incomplete. Retry the local review."
           }
         }
       }
@@ -1490,16 +1126,6 @@
         }
       }
     },
-    "capture.batch.retry_confirmation": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retry the failed recordings? Their reviewed snapshot is unchanged; captures without a matching receipt remain on this device."
-          }
-        }
-      }
-    },
     "capture.batch.sending": {
       "localizations": {
         "en": {
@@ -1640,456 +1266,6 @@
         }
       }
     },
-    "capture.submission.cancel": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cancel Send"
-          }
-        }
-      }
-    },
-    "capture.submission.cancel_pending": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cancellation is pending."
-          }
-        }
-      }
-    },
-    "capture.submission.cancelled": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send cancelled"
-          }
-        }
-      }
-    },
-    "capture.submission.delete": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete sent copy"
-          }
-        }
-      }
-    },
-    "capture.submission.delete_pending": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Deletion is pending. The sent copy has not been confirmed removed."
-          }
-        }
-      }
-    },
-    "capture.submission.retry_delete": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retry deletion"
-          }
-        }
-      }
-    },
-    "capture.submission.deleted": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sent copy deleted"
-          }
-        }
-      }
-    },
-    "capture.submission.confirm_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send this capture privately?"
-          }
-        }
-      }
-    },
-    "capture.submission.confirm_message": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send %1$s to the CutOut maintainer for protocol support. Music is excluded. Your original recording stays on this device."
-          }
-        }
-      }
-    },
-    "capture.submission.confirm_send": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send to CutOut maintainer"
-          }
-        }
-      }
-    },
-    "capture.submission.not_now": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not now"
-          }
-        }
-      }
-    },
-    "capture.submission.delete_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete the sent copy?"
-          }
-        }
-      }
-    },
-    "capture.submission.delete_message": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove the private server copy. Your original recording stays on this device. Operator backups and copies already downloaded may remain."
-          }
-        }
-      }
-    },
-    "capture.submission.delete_confirm": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete sent copy"
-          }
-        }
-      }
-    },
-    "capture.submission.keep": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep sent copy"
-          }
-        }
-      }
-    },
-    "capture.submission.raw_evidence": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "raw Bluetooth evidence"
-          }
-        }
-      }
-    },
-    "capture.submission.event_timing": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "event order and timing"
-          }
-        }
-      }
-    },
-    "capture.submission.category.identifiers": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "device and platform identifiers"
-          }
-        }
-      }
-    },
-    "capture.submission.category.location": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "location"
-          }
-        }
-      }
-    },
-    "capture.submission.category.notes": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "descriptions and notes"
-          }
-        }
-      }
-    },
-    "capture.submission.category.annotations": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "annotations and label boundaries"
-          }
-        }
-      }
-    },
-    "capture.submission.category.settings": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "user-entered settings values"
-          }
-        }
-      }
-    },
-    "capture.submission.failure.network": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The network request failed. Retry sends the same saved snapshot."
-          }
-        }
-      }
-    },
-    "capture.submission.failure.unauthorized": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The account cannot authorize this transfer."
-          }
-        }
-      }
-    },
-    "capture.submission.failure.forbidden": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This account cannot access the private transfer."
-          }
-        }
-      }
-    },
-    "capture.submission.failure.conflict": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The service found conflicting submission information. Your original recording stays on this device."
-          }
-        }
-      }
-    },
-    "capture.submission.failure.rejected": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The service rejected this capture."
-          }
-        }
-      }
-    },
-    "capture.submission.failure.throttled": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Too many requests. Try again later."
-          }
-        }
-      }
-    },
-    "capture.submission.failure.unavailable": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Private Send is unavailable. Try again later."
-          }
-        }
-      }
-    },
-    "capture.submission.failure.too_large": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This capture exceeds the service size limit."
-          }
-        }
-      }
-    },
-    "capture.submission.failure.invalid_capture": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The service could not validate this capture."
-          }
-        }
-      }
-    },
-    "capture.submission.failure.music_present": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This snapshot contains excluded music metadata and cannot be sent."
-          }
-        }
-      }
-    },
-    "capture.submission.failure.quota_exceeded": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Private capture storage is full. Try again later."
-          }
-        }
-      }
-    },
-    "capture.submission.failure.cancelled": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The transfer was cancelled."
-          }
-        }
-      }
-    },
-    "capture.submission.error.invalid_source": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This recording has no verified source for private Send."
-          }
-        }
-      }
-    },
-    "capture.submission.error.not_ready": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This recording is not ready for private Send."
-          }
-        }
-      }
-    },
-    "capture.submission.error.unavailable": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Private Send is unavailable. Try again later."
-          }
-        }
-      }
-    },
-    "capture.submission.error.unauthorized": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The account cannot authorize this transfer."
-          }
-        }
-      }
-    },
-    "capture.submission.error.rate_limited": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Too many requests. Try again later."
-          }
-        }
-      }
-    },
-    "capture.submission.error.quota_exceeded": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Private capture storage is full. Try again later."
-          }
-        }
-      }
-    },
-    "capture.submission.error.invalid_capture": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The recording could not be validated for private Send."
-          }
-        }
-      }
-    },
-    "capture.submission.error.storage_failure": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The transfer status could not be saved. Your original recording is still on this device."
-          }
-        }
-      }
-    },
-    "capture.submission.error.cancelled": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The transfer was cancelled."
-          }
-        }
-      }
-    },
-    "capture.submission.error.receipt_mismatch": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The server receipt did not match this snapshot. Receipt confirmation is still required."
-          }
-        }
-      }
-    },
-    "capture.submission.error.generic": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The private transfer could not be completed. Your original recording is still on this device."
-          }
-        }
-      }
-    },
     "captures.observed_activity": {
       "localizations": {
         "en": {
@@ -2200,47 +1376,6 @@
         }
       }
     },
-    "euc.ride.temperature": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Temperature"
-          }
-        }
-      }
-    },
-    "euc.ride.power": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Power"
-          }
-        }
-      }
-    },
-    "euc.ride.voltage": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Voltage"
-          }
-        }
-      }
-    },
-    "euc.ride.range": {
-      "comment": "Remaining riding range estimate; unavailable until supplied by telemetry.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Est. range"
-          }
-        }
-      }
-    },
     "capture.settings.profile_required": {
       "localizations": {
         "en": {
@@ -2271,122 +1406,12 @@
         }
       }
     },
-    "capture.settings.choose_profile": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose profile"
-          }
-        }
-      }
-    },
-    "capture.settings.empty": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose a profile to see its settings."
-          }
-        }
-      }
-    },
-    "capture.settings.read_from": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read from"
-          }
-        }
-      }
-    },
-    "capture.settings.earlier": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Earlier observation"
-          }
-        }
-      }
-    },
-    "capture.settings.observed_at": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Observed at (seconds from start)"
-          }
-        }
-      }
-    },
-    "capture.settings.search": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Find a setting"
-          }
-        }
-      }
-    },
-    "capture.settings.research_fields": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unverified protocol fields"
-          }
-        }
-      }
-    },
-    "capture.settings.no_matches": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No settings match your search."
-          }
-        }
-      }
-    },
     "capture.settings.note": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Note"
-          }
-        }
-      }
-    },
-    "capture.settings.optional": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Optional"
-          }
-        }
-      }
-    },
-    "capture.settings.unknown": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unknown"
-          }
-        }
-      }
-    },
-    "capture.settings.on": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "On"
           }
         }
       }
@@ -2401,62 +1426,12 @@
         }
       }
     },
-    "capture.settings.off": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off"
-          }
-        }
-      }
-    },
-    "capture.settings.unknown_unit": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unknown unit"
-          }
-        }
-      }
-    },
-    "capture.settings.cancel": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cancel"
-          }
-        }
-      }
-    },
     "capture.settings.save": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Save values"
-          }
-        }
-      }
-    },
-    "capture.settings.saving": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saving…"
-          }
-        }
-      }
-    },
-    "capture.settings.save_error": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not save settings values."
           }
         }
       }
@@ -3171,36 +2146,6 @@
         }
       }
     },
-    "setup.diagnostics.explanation": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Save Bluetooth diagnostics on this device when connecting. Captures include device IDs and timing, and may include location. Diagnostics are not sent automatically. Turning this off stops automatic diagnostics; your connection and ride continue. Manual captures remain available."
-          }
-        }
-      }
-    },
-    "setup.diagnostics.failed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The diagnostics preference could not be loaded or saved. Please try again."
-          }
-        }
-      }
-    },
-    "setup.diagnostics.retry": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retry diagnostics preference"
-          }
-        }
-      }
-    },
     "setup.privacy_policy": {
       "localizations": {
         "en": {
@@ -3349,26 +2294,6 @@
         }
       }
     },
-    "charging.sync.community_version": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Community version"
-          }
-        }
-      }
-    },
-    "charging.sync.your_changes": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your changes"
-          }
-        }
-      }
-    },
     "charging.sync.no_issues": {
       "localizations": {
         "en": {
@@ -3509,16 +2434,6 @@
         }
       }
     },
-    "charging.editor.latest.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Latest details"
-          }
-        }
-      }
-    },
     "charging.editor.review_latest": {
       "localizations": {
         "en": {
@@ -3545,26 +2460,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Saving will replace these details."
-          }
-        }
-      }
-    },
-    "charging.editor.latest.supplies": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Supplies"
-          }
-        }
-      }
-    },
-    "charging.editor.latest.none": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "None"
           }
         }
       }
@@ -3615,16 +2510,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Longitude"
-          }
-        }
-      }
-    },
-    "charging.editor.required.section": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Required details"
           }
         }
       }
@@ -3859,16 +2744,6 @@
         }
       }
     },
-    "charging.editor.volts": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "V"
-          }
-        }
-      }
-    },
     "charging.editor.plugs": {
       "localizations": {
         "en": {
@@ -4069,26 +2944,6 @@
         }
       }
     },
-    "charging.editor.cost": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cost"
-          }
-        }
-      }
-    },
-    "charging.editor.cost.choose": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose a cost"
-          }
-        }
-      }
-    },
     "charging.editor.save": {
       "localizations": {
         "en": {
@@ -4248,16 +3103,6 @@
         }
       }
     },
-    "charging.venue.unknown": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Venue not specified"
-          }
-        }
-      }
-    },
     "charging.vote.outbox_full": {
       "localizations": {
         "en": {
@@ -4388,16 +3233,6 @@
         }
       }
     },
-    "charging.status.stale": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Showing previously loaded spots."
-          }
-        }
-      }
-    },
     "charging.vote.failed": {
       "localizations": {
         "en": {
@@ -4454,16 +3289,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "No community counts yet."
-          }
-        }
-      }
-    },
-    "charging.view.mode": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Charging spot view"
           }
         }
       }
@@ -5000,26 +3825,6 @@
         }
       }
     },
-    "charging.details.supplies": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Electrical supplies"
-          }
-        }
-      }
-    },
-    "charging.status.local": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saved on this device"
-          }
-        }
-      }
-    },
     "charging.status.published": {
       "localizations": {
         "en": {
@@ -5200,116 +4005,6 @@
         }
       }
     },
-    "setup.saved_device.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saved device"
-          }
-        }
-      }
-    },
-    "setup.saved_device.status": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cutout reconnects to your saved device when it is available."
-          }
-        }
-      }
-    },
-    "setup.saved_device.forget": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Forget saved device"
-          }
-        }
-      }
-    },
-    "setup.saved_device.retry": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retry forgetting device"
-          }
-        }
-      }
-    },
-    "setup.saved_device.confirm_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Forget saved device?"
-          }
-        }
-      }
-    },
-    "setup.saved_device.confirm_message": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Disconnect this device and stop reconnecting to it automatically. You can connect again from Devices."
-          }
-        }
-      }
-    },
-    "setup.saved_device.success": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saved device forgotten."
-          }
-        }
-      }
-    },
-    "setup.saved_device.failure": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t forget the saved device. Try again."
-          }
-        }
-      }
-    },
-    "setup.saved_device.loading": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading saved device…"
-          }
-        }
-      }
-    },
-    "setup.saved_device.forgetting": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Forgetting device…"
-          }
-        }
-      }
-    },
-    "setup.saved_device.load_failed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t load the saved device. Try again."
-          }
-        }
-      }
-    },
     "setup.ride_autostart": {
       "localizations": {
         "en": {
@@ -5410,46 +4105,6 @@
         }
       }
     },
-    "captures.events": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Events"
-          }
-        }
-      }
-    },
-    "captures.stored_bytes": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stored bytes"
-          }
-        }
-      }
-    },
-    "captures.model": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Model"
-          }
-        }
-      }
-    },
-    "captures.export_recording": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Export recording"
-          }
-        }
-      }
-    },
     "captures.detail.title": {
       "localizations": {
         "en": {
@@ -5480,16 +4135,6 @@
         }
       }
     },
-    "captures.diagnostics": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Diagnostics"
-          }
-        }
-      }
-    },
     "captures.active": {
       "localizations": {
         "en": {
@@ -5516,26 +4161,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "No captures saved this session."
-          }
-        }
-      }
-    },
-    "captures.recent": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This Session"
-          }
-        }
-      }
-    },
-    "captures.session_history": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Completed captures from this session. This list resets when the app restarts."
           }
         }
       }
@@ -5760,26 +4385,6 @@
         }
       }
     },
-    "captures.labels_hint": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add markers for actions during the recording."
-          }
-        }
-      }
-    },
-    "captures.starting": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Starting…"
-          }
-        }
-      }
-    },
     "captures.saving": {
       "localizations": {
         "en": {
@@ -5860,32 +4465,12 @@
         }
       }
     },
-    "bms.pack.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Battery"
-          }
-        }
-      }
-    },
     "bms.pack.difference": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Voltage difference"
-          }
-        }
-      }
-    },
-    "bms.pack.all_cells": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All cell voltages"
           }
         }
       }
@@ -5960,16 +4545,6 @@
         }
       }
     },
-    "bms.pack.readings": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d voltage readings"
-          }
-        }
-      }
-    },
     "bms.pack.open_reading": {
       "localizations": {
         "en": {
@@ -6036,16 +4611,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Current"
-          }
-        }
-      }
-    },
-    "bms.pack.back": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Battery overview"
           }
         }
       }
@@ -6310,39 +4875,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "PWM duty"
-          }
-        }
-      }
-    },
-    "phone_alarm.pwm_headroom": {
-      "comment": "Remaining PWM headroom label.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Headroom remaining"
-          }
-        }
-      }
-    },
-    "phone_alarm.pwm_explanation": {
-      "comment": "Explains that PWM duty and headroom are complements. Placeholders are duty and headroom percentages.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld%% PWM duty means %2$lld%% headroom remaining."
-          }
-        }
-      }
-    },
-    "phone_alarm.source_section": {
-      "comment": "Heading that identifies the alarm source.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Alarm source"
           }
         }
       }
@@ -6919,17 +5451,6 @@
         }
       }
     },
-    "lighting.connection.ready_to_scan": {
-      "comment": "Lighting connection summary.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not connected"
-          }
-        }
-      }
-    },
     "lighting.patterns": {
       "comment": "Lighting effects heading.",
       "localizations": {
@@ -6963,17 +5484,6 @@
         }
       }
     },
-    "lighting.group_patterns": {
-      "comment": "Heading for effects in a selected group. Placeholder is the group name.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ patterns"
-          }
-        }
-      }
-    },
     "lighting.pattern": {
       "comment": "Lighting effect picker label.",
       "localizations": {
@@ -6991,17 +5501,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Choose pattern"
-          }
-        }
-      }
-    },
-    "lighting.effect.id": {
-      "comment": "Reference effect identifier. Placeholder is the numeric ID.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ID %lld"
           }
         }
       }
@@ -7050,39 +5549,6 @@
         }
       }
     },
-    "lighting.reference_names": {
-      "comment": "Explanation that effect names are reference labels.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Effect names can vary by controller."
-          }
-        }
-      }
-    },
-    "lighting.reference_effects": {
-      "comment": "Explanation of capture-backed effect availability.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Some effects are unavailable for this controller."
-          }
-        }
-      }
-    },
-    "lighting.music.reference": {
-      "comment": "Explanation of unverified controller-local music modes.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Music effects are unavailable for this controller."
-          }
-        }
-      }
-    },
     "lighting.music.effect": {
       "comment": "Controller-local music effect picker label.",
       "localizations": {
@@ -7112,28 +5578,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Microphone sensitivity"
-          }
-        }
-      }
-    },
-    "lighting.play_pattern": {
-      "comment": "Starts a controller-local lighting pattern.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Play pattern"
-          }
-        }
-      }
-    },
-    "lighting.start_music": {
-      "comment": "Starts controller-local music mode.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start music mode"
           }
         }
       }
@@ -7226,50 +5670,6 @@
         }
       }
     },
-    "lighting.effect.verified": {
-      "comment": "Accessibility value for a physically verified effect.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Available"
-          }
-        }
-      }
-    },
-    "lighting.effect.reference_unavailable": {
-      "comment": "Accessibility value for an unverified reference effect.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unavailable"
-          }
-        }
-      }
-    },
-    "lighting.effect.unmapped_unavailable": {
-      "comment": "Accessibility value for an unmapped effect.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unavailable"
-          }
-        }
-      }
-    },
-    "lighting.effect.option": {
-      "comment": "Effect picker option. Placeholders are numeric ID and reference name.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld · %@"
-          }
-        }
-      }
-    },
     "lighting.percent": {
       "comment": "Lighting percentage display.",
       "localizations": {
@@ -7354,50 +5754,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hue %1$lld degrees, saturation %2$lld percent"
-          }
-        }
-      }
-    },
-    "lighting.preset.red": {
-      "comment": "Quick lighting preset label.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Red"
-          }
-        }
-      }
-    },
-    "lighting.preset.blue": {
-      "comment": "Quick lighting preset label.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Blue"
-          }
-        }
-      }
-    },
-    "lighting.preset.night": {
-      "comment": "Quick lighting preset label.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Night"
-          }
-        }
-      }
-    },
-    "lighting.preset.accessibility": {
-      "comment": "Accessibility label for a quick lighting preset. Placeholder is preset name.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preset %@"
           }
         }
       }
@@ -7552,28 +5908,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Save"
-          }
-        }
-      }
-    },
-    "lighting.on": {
-      "comment": "Accessibility state for an enabled control.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "On"
-          }
-        }
-      }
-    },
-    "lighting.off": {
-      "comment": "Accessibility state for a disabled control.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off"
           }
         }
       }
@@ -7798,17 +6132,6 @@
         }
       }
     },
-    "app.command.cancel": {
-      "comment": "Generic cancel action label.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cancel"
-          }
-        }
-      }
-    },
     "app.startup.loading": {
       "comment": "Shown while the application opens durable state.",
       "localizations": {
@@ -7864,28 +6187,6 @@
         }
       }
     },
-    "settings.headlight.unavailable": {
-      "comment": "Explains why the headlight control is disabled without a supported wheel.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Headlight is unavailable until a supported wheel is connected."
-          }
-        }
-      }
-    },
-    "settings.headlight.unverified": {
-      "comment": "Explains why a recognized wheel model remains disabled until its light command is validated.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Headlight control is unavailable until this wheel model is validated."
-          }
-        }
-      }
-    },
     "settings.headlight.help": {
       "comment": "Explains that the app submits the request immediately, while Bluetooth transport may queue it.",
       "localizations": {
@@ -7893,116 +6194,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Requests are submitted immediately to the connected wheel."
-          }
-        }
-      }
-    },
-    "settings.headlight.turn_on": {
-      "comment": "Action button that requests the headlight to turn on.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Turn On"
-          }
-        }
-      }
-    },
-    "settings.headlight.turn_off": {
-      "comment": "Action button that requests the headlight to turn off.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Turn Off"
-          }
-        }
-      }
-    },
-    "settings.headlight.state_unknown": {
-      "comment": "Headlight status when the app has no device readback.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "State unknown"
-          }
-        }
-      }
-    },
-    "settings.headlight.last_request_on": {
-      "comment": "Headlight status after an on command was accepted but not confirmed by readback.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last request: On (unconfirmed)"
-          }
-        }
-      }
-    },
-    "settings.headlight.last_request_off": {
-      "comment": "Headlight status after an off command was accepted but not confirmed by readback.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last request: Off (unconfirmed)"
-          }
-        }
-      }
-    },
-    "settings.headlight.failed": {
-      "comment": "Shown when the headlight command could not be sent.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Headlight command failed."
-          }
-        }
-      }
-    },
-    "settings.headlight.refused": {
-      "comment": "Shown when the wheel refuses a headlight command before transport.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wheel refused the headlight command."
-          }
-        }
-      }
-    },
-    "settings.headlight.waiting": {
-      "comment": "Shown while waiting for wheel telemetry to confirm a headlight command.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting for wheel confirmation."
-          }
-        }
-      }
-    },
-    "settings.headlight.timed_out": {
-      "comment": "Shown when the wheel does not confirm a headlight command before the timeout.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wheel did not confirm the headlight command."
-          }
-        }
-      }
-    },
-    "settings.headlight.confirmed": {
-      "comment": "Shown when wheel telemetry confirms the requested headlight state.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Confirmed by wheel telemetry."
           }
         }
       }
@@ -8018,39 +6209,6 @@
         }
       }
     },
-    "settings.high_beam.sent_unconfirmed": {
-      "comment": "Explains that a high-beam command was sent but cannot be confirmed from telemetry.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command sent. This wheel does not report high-beam state."
-          }
-        }
-      }
-    },
-    "settings.headlight.confirmed_ago": {
-      "comment": "Shown when wheel telemetry confirmed the requested headlight state, with elapsed whole seconds.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Confirmed by wheel telemetry %llds ago."
-          }
-        }
-      }
-    },
-    "settings.headlight.sent_unconfirmed": {
-      "comment": "Explains that a manual Aero headlight command was sent without a decoded state readback.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command sent. This wheel does not report headlight state."
-          }
-        }
-      }
-    },
     "settings.lights.title": {
       "comment": "Section title for EUC light settings.",
       "localizations": {
@@ -8058,161 +6216,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lights"
-          }
-        }
-      }
-    },
-    "settings.trip_meter.reset": {
-      "comment": "Button that sends the documented NOSFET Aero trip-meter reset command.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reset trip meter"
-          }
-        }
-      }
-    },
-    "settings.trip_meter.title": {
-      "comment": "Section title for the NOSFET Aero trip-meter readback and reset control.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trip meter"
-          }
-        }
-      }
-    },
-    "settings.trip_meter.distance_title": {
-      "comment": "Current protocol-reported trip distance shown above the reset control.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trip distance"
-          }
-        }
-      }
-    },
-    "settings.trip_meter.footer": {
-      "comment": "Safety guidance for resetting the NOSFET Aero trip meter.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Available on NOSFET Aero while stopped or moving below 0.5 m/s."
-          }
-        }
-      }
-    },
-    "settings.trip_meter.confirm_title": {
-      "comment": "Confirmation title shown before resetting the NOSFET Aero trip meter.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reset the trip meter?"
-          }
-        }
-      }
-    },
-    "settings.trip_meter.pending": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reset sent. Waiting for the wheel to confirm."
-          }
-        }
-      }
-    },
-    "settings.trip_meter.confirmed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trip reset confirmed by the wheel."
-          }
-        }
-      }
-    },
-    "settings.trip_meter.timed_out": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The wheel did not confirm the trip reset. Check its trip distance before trying again."
-          }
-        }
-      }
-    },
-    "settings.trip_meter.failed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trip reset failed."
-          }
-        }
-      }
-    },
-    "settings.trip_meter.refused": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trip reset was refused. No reset was sent."
-          }
-        }
-      }
-    },
-    "settings.trip_meter.refused.stationary": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trip reset was refused. Stop the wheel and wait for fresh telemetry before trying again."
-          }
-        }
-      }
-    },
-    "settings.trip_meter.refused.expired": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trip reset authorization expired. Try again while stopped."
-          }
-        }
-      }
-    },
-    "settings.trip_meter.refused.busy": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Another setting is still being sent. Wait before resetting the trip meter."
-          }
-        }
-      }
-    },
-    "settings.validation.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Device validation mode"
-          }
-        }
-      }
-    },
-    "settings.validation.description": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enable settings that still need testing on this wheel."
           }
         }
       }
@@ -8228,50 +6231,6 @@
         }
       }
     },
-    "settings.capabilities.footer": {
-      "comment": "Explains why only validated settings can be changed.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Available settings for this wheel."
-          }
-        }
-      }
-    },
-    "settings.capabilities.supported": {
-      "comment": "Status for a setting with a validated write command.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Supported"
-          }
-        }
-      }
-    },
-    "settings.readback.title": {
-      "comment": "Section title for values reported by the connected wheel.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Current values"
-          }
-        }
-      }
-    },
-    "settings.readback.footer": {
-      "comment": "Explains that these settings are read-only until their write commands are validated.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Values reported by the wheel. Changes are confirmed when the wheel reports them."
-          }
-        }
-      }
-    },
     "settings.readback.unavailable": {
       "comment": "Status for a setting that the wheel did not report.",
       "localizations": {
@@ -8279,94 +6238,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Unavailable"
-          }
-        }
-      }
-    },
-    "settings.readback.unsupported": {
-      "comment": "Status for a setting unsupported by the connected wheel.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not supported"
-          }
-        }
-      }
-    },
-    "settings.beep_margin.title": {
-      "comment": "Label for the EUC beep-margin setting readback.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Beep margin"
-          }
-        }
-      }
-    },
-    "settings.tiltback.title": {
-      "comment": "Label for the EUC tiltback setting readback.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tiltback"
-          }
-        }
-      }
-    },
-    "settings.auto_shutdown.title": {
-      "comment": "Label for the EUC auto-shutdown time readback.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auto-shutdown"
-          }
-        }
-      }
-    },
-    "settings.charge_mode.title": {
-      "comment": "Label for the EUC charge mode readback.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Charge mode"
-          }
-        }
-      }
-    },
-    "settings.charge_mode.charging": {
-      "comment": "Value for an EUC that reports active charging.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Charging"
-          }
-        }
-      }
-    },
-    "settings.charge_mode.not_charging": {
-      "comment": "Value for an EUC that reports no active charging.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not charging"
-          }
-        }
-      }
-    },
-    "settings.seconds.value": {
-      "comment": "Value for a settings duration reported in seconds.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld s"
           }
         }
       }
@@ -8503,50 +6374,6 @@
         }
       }
     },
-    "settings.pedal_mode.footer": {
-      "comment": "Safety guidance for the pedal mode write control.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Change while stopped or moving at 0.5 m/s or less."
-          }
-        }
-      }
-    },
-    "settings.pedal_mode.hard": {
-      "comment": "Hard pedal mode picker value.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hard"
-          }
-        }
-      }
-    },
-    "settings.pedal_mode.medium": {
-      "comment": "Medium pedal mode picker value.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Medium"
-          }
-        }
-      }
-    },
-    "settings.pedal_mode.soft": {
-      "comment": "Soft pedal mode picker value.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Soft"
-          }
-        }
-      }
-    },
     "settings.roll_angle.title": {
       "comment": "Label for the Falcon roll-angle sensitivity setting.",
       "localizations": {
@@ -8569,28 +6396,6 @@
         }
       }
     },
-    "settings.roll_angle.low": {
-      "comment": "Low roll-angle sensitivity picker value.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Low"
-          }
-        }
-      }
-    },
-    "settings.roll_angle.medium": {
-      "comment": "Medium roll-angle sensitivity picker value.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Medium"
-          }
-        }
-      }
-    },
     "settings.roll_angle.high": {
       "comment": "High roll-angle sensitivity picker value.",
       "localizations": {
@@ -8598,72 +6403,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "High"
-          }
-        }
-      }
-    },
-    "settings.speed_alarm_mode.title": {
-      "comment": "Label for the Begode speed-alarm mode setting.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Speed alarms"
-          }
-        }
-      }
-    },
-    "settings.speed_alarm_mode.footer": {
-      "comment": "Safety guidance for the speed-alarm mode write control.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Change while stopped or moving at 0.5 m/s or less."
-          }
-        }
-      }
-    },
-    "settings.speed_alarm_mode.both": {
-      "comment": "Both speed alarms picker value.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Both alarms"
-          }
-        }
-      }
-    },
-    "settings.speed_alarm_mode.stage_one_only": {
-      "comment": "Stage-one-only speed alarm picker value.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stage 1 only"
-          }
-        }
-      }
-    },
-    "settings.speed_alarm_mode.off": {
-      "comment": "Off speed alarm readback value.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off"
-          }
-        }
-      }
-    },
-    "settings.speed_alarm_mode.pwm_tiltback": {
-      "comment": "PWM tiltback speed alarm readback value.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "PWM tiltback"
           }
         }
       }
@@ -8965,17 +6704,6 @@
         }
       }
     },
-    "euc.ride.connecting": {
-      "comment": "EUC ride dashboard subtitle before a ride state is available.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connecting"
-          }
-        }
-      }
-    },
     "euc.ride.untitled": {
       "comment": "EUC ride dashboard fallback title when no device name is available.",
       "localizations": {
@@ -9174,17 +6902,6 @@
         }
       }
     },
-    "vesc.debug.section": {
-      "comment": "VESC diagnostics screen section title.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "VESC debug"
-          }
-        }
-      }
-    },
     "vesc.debug.title": {
       "comment": "VESC diagnostics screen fallback title when the controller has no device title.",
       "localizations": {
@@ -9214,28 +6931,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ V"
-          }
-        }
-      }
-    },
-    "vesc.debug.protocol.bike": {
-      "comment": "VESC diagnostics protocol name for a bike controller.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bike"
-          }
-        }
-      }
-    },
-    "vesc.debug.protocol.eskate": {
-      "comment": "VESC diagnostics protocol name for an electric skateboard controller.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "eSkate"
           }
         }
       }
@@ -9401,17 +7096,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "BMS diagnostics"
-          }
-        }
-      }
-    },
-    "bms.screen.subtitle": {
-      "comment": "Subtitle below the BMS screen title; CutOut is the product name.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CutOut · BMS"
           }
         }
       }
@@ -9757,17 +7441,6 @@
         }
       }
     },
-    "bms.unknown.temperature_sensors": {
-      "comment": "Unit after the unknown-topology BMS temperature sensor count.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "sensors"
-          }
-        }
-      }
-    },
     "bms.detail.back_to_cell_map": {
       "comment": "Button title returning from a BMS group detail to the cell map.",
       "localizations": {
@@ -9812,17 +7485,6 @@
         }
       }
     },
-    "bms.detail.temperature": {
-      "comment": "BMS metric label for cell-group temperature.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Temperature"
-          }
-        }
-      }
-    },
     "bms.detail.voltage": {
       "comment": "VoiceOver label for the selected BMS cell-group voltage readout.",
       "localizations": {
@@ -9830,50 +7492,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Voltage"
-          }
-        }
-      }
-    },
-    "bms.inline.range_of_interest": {
-      "comment": "BMS inline cell-map card title for the voltage range that needs attention.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Selected range"
-          }
-        }
-      }
-    },
-    "bms.inline.topology_fits": {
-      "comment": "BMS inline cell-map card title when the topology fits in the available space.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cell layout"
-          }
-        }
-      }
-    },
-    "bms.scroll.interesting_groups": {
-      "comment": "BMS scrollable cell-map card title for groups needing attention.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Selected groups"
-          }
-        }
-      }
-    },
-    "bms.scroll.large_packs": {
-      "comment": "BMS scrollable cell-map card title explaining the grouped overview.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cell group overview"
           }
         }
       }
@@ -10252,17 +7870,6 @@
         }
       }
     },
-    "capture.section.record": {
-      "comment": "Capture screen section title.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Record"
-          }
-        }
-      }
-    },
     "capture.session": {
       "comment": "Capture screen title and subtitle when the connected device name is unavailable.",
       "localizations": {
@@ -10393,17 +8000,6 @@
         }
       }
     },
-    "capture.status.recording_locally_without_file": {
-      "comment": "Visible capture status when a local capture has no filename yet.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recording locally"
-          }
-        }
-      }
-    },
     "capture.status.saved": {
       "comment": "Visible capture status. The placeholder is the saved filename.",
       "localizations": {
@@ -10455,39 +8051,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cancel"
-          }
-        }
-      }
-    },
-    "ride_map.associated_vehicle": {
-      "comment": "Ride-map summary label for the confirmed vehicle identity.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vehicle: %@"
-          }
-        }
-      }
-    },
-    "ride_map.candidate_vehicle": {
-      "comment": "Ride-map history label for the vehicle identity retained as a candidate.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Candidate vehicle: %@"
-          }
-        }
-      }
-    },
-    "ride_map.distance": {
-      "comment": "Ride-map summary label. The placeholder is the formatted distance.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Distance: %@"
           }
         }
       }
@@ -10587,17 +8150,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Moving time: %@"
-          }
-        }
-      }
-    },
-    "ride_map.metric_speed": {
-      "comment": "Live map metric label for speed when a typed speed value is available.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "speed"
           }
         }
       }
@@ -10751,17 +8303,6 @@
         }
       }
     },
-    "ride_map.history_empty_filters_hint": {
-      "comment": "History empty-state hint when short rides are included and no rides match the other active filters.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Try a different date range or clear your filters."
-          }
-        }
-      }
-    },
     "ride_map.history_empty_short_rides_hint": {
       "comment": "History empty-state hint when short rides are hidden by the default filter.",
       "localizations": {
@@ -10911,17 +8452,6 @@
         }
       }
     },
-    "ride_map.command_failed": {
-      "comment": "Warning shown when a Rust-owned ride-map command or query fails without changing ride state.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not complete the map action."
-          }
-        }
-      }
-    },
     "ride_map.location_permission_required": {
       "comment": "Map availability when Core Location permission has not been granted yet.",
       "localizations": {
@@ -10962,17 +8492,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Location access denied"
-          }
-        }
-      }
-    },
-    "ride_map.open_settings": {
-      "comment": "Button that opens app settings when Rust selects location recovery through Settings.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open location settings"
           }
         }
       }
@@ -11182,182 +8701,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "All vehicles"
-          }
-        }
-      }
-    },
-    "ride_map.live_route_truncated_count": {
-      "comment": "Live route warning with the number of points currently projected for map display; the durable route remains complete.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Showing the newest %ld points; the full route remains stored."
-          }
-        }
-      }
-    },
-    "ride_map.decision.accepted": {
-      "comment": "Route truth status when a location update is durably accepted.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Location saved."
-          }
-        }
-      }
-    },
-    "ride_map.decision.ride_not_recording": {
-      "comment": "Route truth status when a location update arrives outside active recording.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Location ignored because the ride is not recording."
-          }
-        }
-      }
-    },
-    "ride_map.decision.pending": {
-      "comment": "Route truth status while a location waits for durable storage confirmation.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saving location…"
-          }
-        }
-      }
-    },
-    "ride_map.decision.storage_error": {
-      "comment": "Route truth status when durable location storage fails.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Location was not saved: %@"
-          }
-        }
-      }
-    },
-    "ride_map.decision.duplicate": {
-      "comment": "Route truth status for a duplicate location update.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Duplicate location ignored."
-          }
-        }
-      }
-    },
-    "ride_map.decision.out_of_order": {
-      "comment": "Route truth status for an out-of-order location update.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Location rejected because its timestamp moved backward."
-          }
-        }
-      }
-    },
-    "ride_map.decision.accuracy": {
-      "comment": "Route truth status for a low-accuracy location update.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Location rejected because accuracy is too low."
-          }
-        }
-      }
-    },
-    "ride_map.decision.jump": {
-      "comment": "Route truth status for an impossible location jump.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Location rejected because the jump is unrealistic."
-          }
-        }
-      }
-    },
-    "ride_map.telemetry.gps_only": {
-      "comment": "Route truth status when no vehicle is associated.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GPS only"
-          }
-        }
-      }
-    },
-    "ride_map.telemetry.no_telemetry": {
-      "comment": "Route truth status when a vehicle is associated but telemetry has not arrived.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vehicle associated; telemetry not observed"
-          }
-        }
-      }
-    },
-    "ride_map.telemetry.fresh": {
-      "comment": "Route truth status for fresh vehicle telemetry.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fresh vehicle telemetry"
-          }
-        }
-      }
-    },
-    "ride_map.telemetry.stale": {
-      "comment": "Route truth status for stale vehicle telemetry.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stale vehicle telemetry"
-          }
-        }
-      }
-    },
-    "ride_map.route_truth": {
-      "comment": "Route truth summary showing segmentation and telemetry provenance.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Segments: %1$lld · %2$@"
-          }
-        }
-      }
-    },
-    "ride_map.route_start_end": {
-      "comment": "Accessible route truth summary confirming the recorded start and end markers.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recorded start and end · %lld points"
-          }
-        }
-      }
-    },
-    "ride_map.route_gaps": {
-      "comment": "Accessible route truth summary showing explicit gap segments.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gap segments: %lld"
           }
         }
       }
@@ -11576,17 +8919,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pausar"
-          }
-        }
-      }
-    },
-    "ride_map.points": {
-      "comment": "Ride-map summary label. The placeholder is the admitted point count.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Points: %lld"
           }
         }
       }
@@ -11893,17 +9225,6 @@
         }
       }
     },
-    "camera.setup.title": {
-      "comment": "Camera setup card title for local-network camera connection.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect camera"
-          }
-        }
-      }
-    },
     "camera.origin.address": {
       "comment": "Label for the explicit local camera IPv4 address field.",
       "localizations": {
@@ -11981,28 +9302,6 @@
         }
       }
     },
-    "camera.preview.source_ready": {
-      "comment": "Detail shown after read-only evidence includes a movie RTSP source.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preview available."
-          }
-        }
-      }
-    },
-    "camera.preview.saved_detail": {
-      "comment": "Detail describing the raw H.264 file output format.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saves a video file on this device."
-          }
-        }
-      }
-    },
     "camera.preview.export": {
       "comment": "Button that shares a saved local camera preview file.",
       "localizations": {
@@ -12065,39 +9364,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "The camera connection changed. Reconnect to the camera’s Wi-Fi and retry."
-          }
-        }
-      }
-    },
-    "camera.profile.pending": {
-      "comment": "Profile identity shown before read-only camera evidence has arrived.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Identifying camera"
-          }
-        }
-      }
-    },
-    "camera.evidence.firmware": {
-      "comment": "Label for the firmware version returned by read-only camera evidence.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Firmware"
-          }
-        }
-      }
-    },
-    "camera.evidence.media_count": {
-      "comment": "Label for the number of media records returned by the read-only camera listing.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Files"
           }
         }
       }
@@ -12421,17 +9687,6 @@
         }
       }
     },
-    "camera.privacy.local_only": {
-      "comment": "Privacy note for local-network camera access.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CutOut does not upload camera data."
-          }
-        }
-      }
-    },
     "camera.connection.bluetooth_warning": {
       "comment": "Warning that camera Wi-Fi may interfere with FreedConn Bluetooth audio while ride telemetry continues independently.",
       "localizations": {
@@ -12560,17 +9815,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sending request…"
-          }
-        }
-      }
-    },
-    "camera.recording.request_detail": {
-      "comment": "Detail clarifying that onboard-recording controls are requests, not readback.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting for the camera to confirm recording status."
           }
         }
       }
@@ -12838,78 +10082,6 @@
         }
       }
     },
-    "picker.connect_device": {
-      "comment": "Accessible connect action. Placeholder is the device name.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect to %@"
-          }
-        }
-      }
-    },
-    "picker.details_for_device": {
-      "comment": "Accessible information action. Placeholder is the device name.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Details for %@"
-          }
-        }
-      }
-    },
-    "picker.advertised_name": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bluetooth name"
-          }
-        }
-      }
-    },
-    "picker.device_identifier": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Device identifier"
-          }
-        }
-      }
-    },
-    "picker.detection_details": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Detection details"
-          }
-        }
-      }
-    },
-    "picker.capture.saved": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Capture saved"
-          }
-        }
-      }
-    },
-    "picker.capture.recording": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recording capture"
-          }
-        }
-      }
-    },
     "picker.advanced_capture": {
       "comment": "Button and sheet title for the optional unknown-device capture workflow.",
       "localizations": {
@@ -12950,17 +10122,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Enter the device family and model, for example EUC NOSFET Aeon"
-          }
-        }
-      }
-    },
-    "picker.capture_kind.done": {
-      "comment": "Toolbar action that finishes editing the capture device-kind field.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Done"
           }
         }
       }
@@ -13009,17 +10170,6 @@
         }
       }
     },
-    "picker.section.probe_first": {
-      "comment": "Device picker heading for devices that need a protocol probe before connection.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Probe first"
-          }
-        }
-      }
-    },
     "picker.section.detected_devices": {
       "comment": "Section heading for devices whose protocol has been detected and can be used.",
       "localizations": {
@@ -13038,17 +10188,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Record only"
-          }
-        }
-      }
-    },
-    "setup.open.hint": {
-      "comment": "Scan screen Setup accessibility hint.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Opens app settings, including music and saved device recovery."
           }
         }
       }
@@ -13317,17 +10456,6 @@
         }
       }
     },
-    "ride.safety.sag_adjusted_energy": {
-      "comment": "Ride safety-bar label for sag-adjusted energy.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "sag-adjusted energy"
-          }
-        }
-      }
-    },
     "ride.sag.detail": {
       "comment": "Ride pack-voltage detail. The placeholder is the measured voltage drop in volts.",
       "localizations": {
@@ -13423,17 +10551,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@%%"
-          }
-        }
-      }
-    },
-    "ride.value.unavailable": {
-      "comment": "Ride dashboard value when a typed metric is unavailable.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unavailable"
           }
         }
       }
@@ -13647,17 +10764,6 @@
         }
       }
     },
-    "vesc.drivetrain.description": {
-      "comment": "Explains how local drivetrain setup makes road speed available without claiming controller writes or distance telemetry.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use your wheel size, motor pole pairs, and reduction to calculate road speed for this device."
-          }
-        }
-      }
-    },
     "vesc.drivetrain.set": {
       "comment": "Standard VESC speed setup action when drivetrain geometry is unavailable.",
       "localizations": {
@@ -13742,17 +10848,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Saving drivetrain…"
-          }
-        }
-      }
-    },
-    "vesc.drivetrain.saved": {
-      "comment": "Shown only after the local drivetrain save is accepted.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Drivetrain saved."
           }
         }
       }
@@ -13845,17 +10940,6 @@
         }
       }
     },
-    "vesc.duty_headroom.detail": {
-      "comment": "VESC duty-headroom card explanation.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nose authority is the ride-critical value here."
-          }
-        }
-      }
-    },
     "vesc.duty_headroom.label": {
       "comment": "VESC duty-headroom card title.",
       "localizations": {
@@ -13863,28 +10947,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Duty headroom"
-          }
-        }
-      }
-    },
-    "vesc.footpad.left": {
-      "comment": "VESC footpad readout label for the left sensor.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "LEFT / ADC1"
-          }
-        }
-      }
-    },
-    "vesc.footpad.right": {
-      "comment": "VESC footpad readout label for the right sensor.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "RIGHT / ADC2"
           }
         }
       }
@@ -13999,17 +11061,6 @@
         }
       }
     },
-    "vesc.metric.motor_current.compact": {
-      "comment": "Short VESC Ride card caption. Accessibility retains the full motor-current label.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "current"
-          }
-        }
-      }
-    },
     "vesc.motor_temperature.available": {
       "comment": "VESC controller tile detail. The placeholders are motor temperature and its unit.",
       "localizations": {
@@ -14054,17 +11105,6 @@
         }
       }
     },
-    "vesc.subtitle.telemetry_pending": {
-      "comment": "VESC Ride subtitle when the connection is live but telemetry has not arrived.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Telemetry pending"
-          }
-        }
-      }
-    },
     "vesc.mode.darkride": {
       "comment": "VESC Ride subtitle when Refloat is actively balancing upside down in darkride mode.",
       "localizations": {
@@ -14094,17 +11134,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Flywheel test"
-          }
-        }
-      }
-    },
-    "vesc.telemetry_pending.detail": {
-      "comment": "VESC warning-card detail while waiting for live telemetry.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting for live values."
           }
         }
       }
@@ -14330,28 +11359,6 @@
         }
       }
     },
-    "vesc.warning.telemetry_stale": {
-      "comment": "VESC warning-card title when telemetry is stale.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Telemetry stale"
-          }
-        }
-      }
-    },
-    "vesc.warning.telemetry_stale_detail": {
-      "comment": "VESC warning-card detail when telemetry is stale. The placeholder is elapsed milliseconds since the last update.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last update %lld ms ago."
-          }
-        }
-      }
-    },
     "picker.section.supported_now": {
       "comment": "Device picker heading for devices that can connect immediately.",
       "localizations": {
@@ -14504,16 +11511,6 @@
         }
       }
     },
-    "picker.saved_device.forget": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Forget saved device"
-          }
-        }
-      }
-    },
     "picker.status.bluetooth_permission_denied": {
       "localizations": {
         "en": {
@@ -14601,16 +11598,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Starting Bluetooth…"
-          }
-        }
-      }
-    },
-    "ride_map.status.active": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recording"
           }
         }
       }
@@ -16497,16 +13484,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "This setting depends on the connected footpad and ADC hardware."
-          }
-        }
-      }
-    },
-    "settings.refloat.full_config_requires_stationary.help": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Changes replace the complete configuration image and reconfigure the controller. Stop riding before applying changes."
           }
         }
       }
@@ -19941,96 +16918,6 @@
         }
       }
     },
-    "capture.settings.review.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Settings observations"
-          }
-        }
-      }
-    },
-    "capture.settings.review.loading": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reading captured packets…"
-          }
-        }
-      }
-    },
-    "capture.settings.review.empty": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No settings values recorded."
-          }
-        }
-      }
-    },
-    "capture.settings.review.entered_at": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Entered at"
-          }
-        }
-      }
-    },
-    "capture.settings.review.recorded": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You recorded"
-          }
-        }
-      }
-    },
-    "capture.settings.review.decoded": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CutOut decoded"
-          }
-        }
-      }
-    },
-    "capture.settings.review.packet": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Packet"
-          }
-        }
-      }
-    },
-    "capture.settings.review.differ": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Values differ."
-          }
-        }
-      }
-    },
-    "capture.settings.review.unusual": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Outside the usual range."
-          }
-        }
-      }
-    },
     "controls.search.placeholder": {
       "localizations": {
         "en": {
@@ -20271,16 +17158,6 @@
         }
       }
     },
-    "bms.pack.extreme_group": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ · Group %lld"
-          }
-        }
-      }
-    },
     "bms.pack.explore_cell_map": {
       "localizations": {
         "en": {
@@ -20367,16 +17244,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld groups reported. The pack layout is unknown, so there's no cell map."
-          }
-        }
-      }
-    },
-    "bms.cell_map.back_to_pack": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Battery pack"
           }
         }
       }
@@ -20497,16 +17364,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "BMS telemetry unsupported"
-          }
-        }
-      }
-    },
-    "bms.no_data.unsupported.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cell data unavailable"
           }
         }
       }
@@ -20847,16 +17704,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sun"
-          }
-        }
-      }
-    },
-    "lighting.status.preview_only": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preview only. The accessory hasn't received these changes."
           }
         }
       }
@@ -21507,16 +18354,6 @@
         }
       }
     },
-    "ride_map.share_route_endpoints": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Route"
-          }
-        }
-      }
-    },
     "ride_map.error.already_recording": {
       "localizations": {
         "en": {
@@ -21643,16 +18480,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Action was cancelled."
-          }
-        }
-      }
-    },
-    "charging.drawer.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Charging spots"
           }
         }
       }
