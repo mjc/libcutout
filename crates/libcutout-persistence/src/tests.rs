@@ -5850,6 +5850,38 @@ fn newer_schema_is_rejected_without_resetting_the_database() {
 }
 
 #[test]
+fn unsupported_schema_versions_65_70_71_73_are_rejected_without_changing_file_bytes() {
+    let _guard = test_guard();
+    for version in [65_i64, 70, 71, 73] {
+        let path = temp_sqlite_path(&format!("libcutout-persistence-unsupported-v{version}"));
+        let db = RideDatabase::open(&path).unwrap();
+        db.shutdown().unwrap();
+
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .pragma_update(None, "user_version", version)
+            .unwrap();
+        let journal_mode: String = connection
+            .pragma_update_and_check(None, "journal_mode", "DELETE", |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_mode.to_ascii_lowercase(), "delete");
+        drop(connection);
+
+        let before = std::fs::read(&path).unwrap();
+        assert!(matches!(
+            RideDatabase::open(&path),
+            Err(StorageError::UnsupportedSchemaVersion(found)) if found == version
+        ));
+        let after = std::fs::read(&path).unwrap();
+        assert_eq!(
+            after, before,
+            "database file bytes changed when rejecting schema version {version}"
+        );
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[test]
 #[allow(clippy::type_complexity)]
 fn bms_voltage_samples_are_durable_without_a_ride_and_duplicate_batches_are_idempotent() {
     type BmsSampleRow = (String, u64, u64, u16, Option<u16>, Option<u16>, i32);

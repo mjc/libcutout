@@ -10661,30 +10661,6 @@ fn ensure_app_preferences_schema(connection: &Connection) -> Result<(), StorageE
             )
         );",
     )?;
-    for (column, definition) in [
-        (
-            "music_selected_provider",
-            "TEXT CHECK (music_selected_provider IS NULL OR length(CAST(music_selected_provider AS BLOB)) <= 256)",
-        ),
-        (
-            "music_selected_provider_initialized",
-            "INTEGER NOT NULL DEFAULT 0 CHECK (music_selected_provider_initialized IN (0, 1))",
-        ),
-        (
-            "music_monitoring_enabled",
-            "INTEGER CHECK (music_monitoring_enabled IN (0, 1))",
-        ),
-        (
-            "spotify_monitoring_opt_out",
-            "INTEGER CHECK (spotify_monitoring_opt_out IN (0, 1))",
-        ),
-    ] {
-        if !migrations::table_has_column(connection, "app_preferences", column)? {
-            connection.execute_batch(&format!(
-                "ALTER TABLE app_preferences ADD COLUMN {column} {definition};"
-            ))?;
-        }
-    }
     Ok(())
 }
 

@@ -1,8 +1,7 @@
 use super::StorageError;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension};
 
 pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 72;
-const MIN_SUPPORTED_UPGRADE_VERSION: i64 = 65;
 const APPLICATION_ID: i64 = 0x4355_544f;
 
 fn schema_pragmas(version: i64) -> String {
@@ -11,28 +10,20 @@ fn schema_pragmas(version: i64) -> String {
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version != 0 && !(MIN_SUPPORTED_UPGRADE_VERSION..=CURRENT_SCHEMA_VERSION).contains(&version)
-    {
+    if version != 0 && version != CURRENT_SCHEMA_VERSION {
         return Err(StorageError::UnsupportedSchemaVersion(version));
     }
     let application_id: i64 =
         connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
-    if application_id != APPLICATION_ID && (application_id != 0 || version != 0) {
+    if application_id != APPLICATION_ID
+        && (application_id != 0 || version == CURRENT_SCHEMA_VERSION)
+    {
         return Err(StorageError::InvalidDatabaseIdentity);
     }
     match version {
         0 => {
             initialize_current_schema(connection)?;
             ensure_auxiliary_schemas(connection)?;
-        }
-        MIN_SUPPORTED_UPGRADE_VERSION..CURRENT_SCHEMA_VERSION => {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            ensure_auxiliary_schemas_in_tx(&transaction)?;
-            verify_required_tables(&transaction)?;
-            verify_current_schema(&transaction)?;
-            transaction.execute_batch(&schema_pragmas(CURRENT_SCHEMA_VERSION))?;
-            transaction.commit()?;
         }
         CURRENT_SCHEMA_VERSION => {
             ensure_auxiliary_schemas(connection)?;
@@ -46,19 +37,6 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
 fn ensure_auxiliary_schemas(connection: &mut Connection) -> Result<(), StorageError> {
     super::phone_control::ensure_evidence_schema(connection)?;
     super::ride_display::ensure_schema(connection)?;
-    super::garage::ensure_schema(connection)?;
-    super::ride_photos::ensure_schema(connection)?;
-    super::ride_measurements::ensure_schema(connection)?;
-    super::battery_estimator::ensure_schema(connection)?;
-    super::ensure_app_preferences_schema(connection)?;
-    super::ensure_lighting_accessory_store_schema(connection)?;
-    super::ensure_voltage_sag_tombstones_schema(connection)?;
-    Ok(())
-}
-
-fn ensure_auxiliary_schemas_in_tx(connection: &Connection) -> Result<(), StorageError> {
-    super::phone_control::ensure_evidence_schema(connection)?;
-    super::ride_display::upgrade_schema_in_transaction(connection)?;
     super::garage::ensure_schema(connection)?;
     super::ride_photos::ensure_schema(connection)?;
     super::ride_measurements::ensure_schema(connection)?;
@@ -111,10 +89,14 @@ fn initialize_current_schema(connection: &Connection) -> Result<(), StorageError
                 .execute_batch(RIDE_RECORDING_PREFERENCES_SCHEMA)
                 .map_err(Into::into)
         })
-        .and_then(|()| ensure_capture_payload_encoding(connection))
+        .and_then(|()| {
+            connection
+                .execute_batch(CAPTURE_PAYLOAD_ENCODING_TRIGGERS)
+                .map_err(Into::into)
+        })
         .and_then(|()| super::ride_inactivity::verify_schema(connection))
         .and_then(|()| super::ride_measurements::ensure_schema(connection))
-        .and_then(|()| create_compact_bms_schema(connection))
+        .and_then(|()| super::bms_voltage::create_compact_schema(connection))
     {
         let _ = connection.execute_batch("ROLLBACK;");
         return Err(error);
@@ -144,7 +126,7 @@ const DIAGNOSTIC_RECORDING_PREFERENCES_SCHEMA: &str = "
 )]
 pub(crate) fn create_current_schema(connection: &Connection) -> Result<(), StorageError> {
     super::phone_control::create_schema(connection)?;
-    super::ride_display::upgrade_schema_in_transaction(connection)?;
+    connection.execute_batch(super::ride_display::SCHEMA)?;
     super::garage::ensure_schema(connection)?;
     super::ride_measurements::ensure_schema(connection)?;
     super::battery_estimator::ensure_schema(connection)?;
@@ -259,7 +241,7 @@ pub(crate) fn create_current_schema(connection: &Connection) -> Result<(), Stora
             observed_at_ms INTEGER CHECK (observed_at_ms IS NULL OR observed_at_ms BETWEEN 0 AND monotonic_at_ms),
             PRIMARY KEY (ride_id, sequence)
         );
-        CREATE TABLE bms_voltage_samples (
+        CREATE TABLE bms_voltage_samples_legacy (
             device_identity TEXT NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
             session_identifier TEXT NOT NULL CHECK (length(session_identifier) BETWEEN 1 AND 512),
             event_sequence INTEGER NOT NULL CHECK (event_sequence >= 0),
@@ -273,7 +255,7 @@ pub(crate) fn create_current_schema(connection: &Connection) -> Result<(), Stora
             PRIMARY KEY (device_identity, session_identifier, event_sequence, observation_index)
         );
         CREATE INDEX bms_voltage_samples_history
-            ON bms_voltage_samples(device_identity, observation_index, wall_clock_ms DESC);
+            ON bms_voltage_samples_legacy(device_identity, observation_index, wall_clock_ms DESC);
         CREATE TABLE selected_device (
             singleton_key BLOB PRIMARY KEY NOT NULL CHECK (length(singleton_key) = 16),
             platform_identifier TEXT NOT NULL CHECK (length(platform_identifier) BETWEEN 1 AND 512),
@@ -376,8 +358,7 @@ pub(crate) fn create_current_schema(connection: &Connection) -> Result<(), Stora
     connection.execute_batch(super::recorded_capture::SCHEMA)?;
     connection.execute_batch(super::charging::SCHEMA)?;
     connection.execute_batch(super::capture_submission::SCHEMA)?;
-    ensure_charging_sync_schema(connection)?;
-    ensure_community_account_columns(connection)?;
+    connection.execute_batch(CHARGING_SYNC_SCHEMA)?;
     connection.execute_batch(super::ride_inactivity::SCHEMA)?;
     super::ride_photos::ensure_schema(connection)?;
     super::ride_measurements::ensure_schema(connection)?;
@@ -424,77 +405,23 @@ const CAPTURE_PAYLOAD_ENCODING_TRIGGERS: &str = "
     END;
 ";
 
-fn ensure_capture_payload_encoding(connection: &Connection) -> Result<(), StorageError> {
-    if !table_exists(connection, "live_capture_events")? {
-        return Ok(());
-    }
-    if !table_has_column(connection, "live_capture_events", "payload_encoding")? {
-        connection.execute_batch(
-            "ALTER TABLE live_capture_events ADD COLUMN payload_encoding INTEGER NOT NULL DEFAULT 0;",
-        )?;
-    }
-    if !table_has_column(connection, "live_capture_events", "payload_original_bytes")? {
-        connection.execute_batch(
-            "ALTER TABLE live_capture_events ADD COLUMN payload_original_bytes INTEGER;",
-        )?;
-    }
-    connection.execute_batch(CAPTURE_PAYLOAD_ENCODING_TRIGGERS)?;
-    Ok(())
-}
+const CHARGING_SYNC_SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS charging_sync_state (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+        cursor INTEGER NOT NULL CHECK(cursor>=0),
+        last_refreshed_at_ms INTEGER CHECK(last_refreshed_at_ms IS NULL OR last_refreshed_at_ms>=0),
+        account_state TEXT NOT NULL DEFAULT 'active' CHECK(account_state IN ('active','deleting','deleted')),
+        account_deleted_at_ms INTEGER CHECK(account_deleted_at_ms IS NULL OR account_deleted_at_ms>=0)
+    );
+    CREATE TABLE IF NOT EXISTS charging_sync_conflicts (
+        operation_id TEXT PRIMARY KEY NOT NULL REFERENCES charging_outbox(operation_id) ON DELETE CASCADE,
+        local_draft TEXT CHECK(local_draft IS NULL OR (json_valid(local_draft) AND length(CAST(local_draft AS BLOB)) <= 65536)),
+        remote_entry TEXT CHECK(remote_entry IS NULL OR (json_valid(remote_entry) AND length(CAST(remote_entry AS BLOB)) <= 65536))
+    );
+    INSERT OR IGNORE INTO charging_sync_state(singleton,cursor,last_refreshed_at_ms) VALUES (1,0,NULL);
+";
 
-fn ensure_community_account_columns(connection: &Connection) -> Result<(), StorageError> {
-    for (name, declaration) in [
-        (
-            "account_state",
-            "TEXT NOT NULL DEFAULT 'active' CHECK(account_state IN ('active','deleting','deleted'))",
-        ),
-        (
-            "account_deleted_at_ms",
-            "INTEGER CHECK(account_deleted_at_ms IS NULL OR account_deleted_at_ms>=0)",
-        ),
-    ] {
-        if !table_has_column(connection, "charging_sync_state", name)? {
-            connection.execute_batch(&format!(
-                "ALTER TABLE charging_sync_state ADD COLUMN {name} {declaration};"
-            ))?;
-        }
-    }
-    Ok(())
-}
-
-fn ensure_charging_sync_schema(connection: &Connection) -> Result<(), StorageError> {
-    if !table_has_column(connection, "charging_outbox", "blocked_kind")? {
-        connection.execute_batch(
-            "ALTER TABLE charging_outbox ADD COLUMN blocked_kind TEXT
-             CHECK(blocked_kind IS NULL OR blocked_kind IN ('conflict','invalid'));",
-        )?;
-    }
-    connection.execute_batch(
-        "CREATE TABLE IF NOT EXISTS charging_sync_state (
-            singleton INTEGER PRIMARY KEY CHECK(singleton=1),
-            cursor INTEGER NOT NULL CHECK(cursor>=0),
-            last_refreshed_at_ms INTEGER CHECK(last_refreshed_at_ms IS NULL OR last_refreshed_at_ms>=0)
-         );
-         CREATE TABLE IF NOT EXISTS charging_sync_conflicts (
-            operation_id TEXT PRIMARY KEY NOT NULL REFERENCES charging_outbox(operation_id) ON DELETE CASCADE,
-            local_draft TEXT CHECK(local_draft IS NULL OR (json_valid(local_draft) AND length(CAST(local_draft AS BLOB)) <= 65536)),
-            remote_entry TEXT CHECK(remote_entry IS NULL OR (json_valid(remote_entry) AND length(CAST(remote_entry AS BLOB)) <= 65536))
-         );",
-    )?;
-    if !table_has_column(connection, "charging_sync_state", "last_refreshed_at_ms")? {
-        connection.execute_batch(
-            "ALTER TABLE charging_sync_state ADD COLUMN last_refreshed_at_ms
-             INTEGER CHECK(last_refreshed_at_ms IS NULL OR last_refreshed_at_ms>=0);",
-        )?;
-    }
-    connection.execute(
-        "INSERT OR IGNORE INTO charging_sync_state(singleton,cursor,last_refreshed_at_ms) VALUES (1,0,NULL)",
-        [],
-    )?;
-    Ok(())
-}
-
-pub(super) fn table_has_column(
+fn table_has_column(
     connection: &Connection,
     table: &str,
     column: &str,
@@ -805,26 +732,6 @@ fn verify_device_schema(connection: &Connection) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn create_compact_bms_schema(connection: &Connection) -> Result<(), StorageError> {
-    let kind: Option<String> = connection
-        .query_row(
-            "SELECT type FROM sqlite_schema WHERE name = 'bms_voltage_samples'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    match kind.as_deref() {
-        Some("table") => {
-            connection.execute_batch(
-                "ALTER TABLE bms_voltage_samples RENAME TO bms_voltage_samples_legacy;",
-            )?;
-            super::bms_voltage::create_compact_schema(connection)
-        }
-        Some("view") => Ok(()),
-        _ => Err(StorageError::InvalidDatabaseIdentity),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -850,7 +757,10 @@ mod tests {
             -1_i64,
             1,
             42,
-            MIN_SUPPORTED_UPGRADE_VERSION - 1,
+            64,
+            65,
+            70,
+            71,
             CURRENT_SCHEMA_VERSION + 1,
             99,
         ] {
@@ -867,81 +777,6 @@ mod tests {
                 .unwrap();
             assert_eq!(after, version);
         }
-    }
-
-    #[test]
-    fn schema_v70_upgrades_to_current_with_new_auxiliary_tables_and_columns() {
-        let mut connection = Connection::open_in_memory().unwrap();
-        migrate(&mut connection).unwrap();
-        connection
-            .execute_batch(
-                "DROP TABLE app_preferences;
-                 DROP TABLE lighting_accessory_store;
-                 DROP TABLE voltage_sag_tombstones;
-                 CREATE TABLE app_preferences (
-                     id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
-                     default_music_history_policy TEXT CHECK (
-                         default_music_history_policy IN ('disabled', 'opaque_item', 'human_readable')
-                     ),
-                     default_music_history_policy_revision INTEGER NOT NULL DEFAULT 0 CHECK (
-                         default_music_history_policy_revision >= 0
-                     ),
-                     auto_connect_enabled INTEGER CHECK (auto_connect_enabled IN (0, 1)),
-                     share_route_privacy_radius_m INTEGER CHECK (
-                         share_route_privacy_radius_m IS NULL OR share_route_privacy_radius_m > 0
-                     )
-                 );
-                 INSERT INTO app_preferences (id, auto_connect_enabled) VALUES (1, 1);
-                 PRAGMA user_version = 70;",
-            )
-            .unwrap();
-
-        migrate(&mut connection).unwrap();
-
-        let version: i64 = connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap();
-        assert_eq!(version, CURRENT_SCHEMA_VERSION);
-        verify_required_tables(&connection).unwrap();
-        verify_current_schema(&connection).unwrap();
-        let auto_connect: Option<i64> = connection
-            .query_row(
-                "SELECT auto_connect_enabled FROM app_preferences WHERE id = 1",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(auto_connect, Some(1));
-    }
-
-    #[test]
-    fn corrupt_v70_upgrade_rolls_back_without_bumping_schema_version() {
-        let mut connection = Connection::open_in_memory().unwrap();
-        migrate(&mut connection).unwrap();
-        connection
-            .execute_batch(
-                "DROP TABLE rides;
-                 DROP TABLE lighting_accessory_store;
-                 PRAGMA user_version = 70;",
-            )
-            .unwrap();
-
-        assert!(matches!(
-            migrate(&mut connection),
-            Err(StorageError::InvalidDatabaseIdentity)
-        ));
-        let version: i64 = connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap();
-        assert_eq!(version, 70);
-        let recreated: bool = connection
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'lighting_accessory_store')",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(!recreated);
     }
 
     #[test]

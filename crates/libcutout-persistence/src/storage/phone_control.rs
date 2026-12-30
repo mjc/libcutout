@@ -5,17 +5,15 @@ use cutout_core::{
 };
 use rusqlite::Connection;
 
-pub(super) const SCHEMA_V55: &str = "
+pub(super) const LEGACY_SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS phone_control_preferences (
         id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
-        mode TEXT NOT NULL CHECK (mode IN ('disabled', 'buttons', 'area'))
+        mode TEXT NOT NULL CHECK (mode IN ('disabled', 'buttons', 'area')),
+        throttle_milliamps INTEGER NOT NULL DEFAULT 3000 CHECK (throttle_milliamps BETWEEN 1 AND 500000),
+        brake_milliamps INTEGER NOT NULL DEFAULT 3000 CHECK (brake_milliamps BETWEEN 1 AND 500000)
     );
     INSERT INTO phone_control_preferences (id, mode) VALUES (1, 'disabled')
         ON CONFLICT (id) DO NOTHING;";
-
-pub(super) const BUDGET_MIGRATION: &str = "
-    ALTER TABLE phone_control_preferences ADD COLUMN throttle_milliamps INTEGER NOT NULL DEFAULT 3000 CHECK (throttle_milliamps BETWEEN 1 AND 500000);
-    ALTER TABLE phone_control_preferences ADD COLUMN brake_milliamps INTEGER NOT NULL DEFAULT 3000 CHECK (brake_milliamps BETWEEN 1 AND 500000);";
 
 pub(super) const DEVICE_SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS phone_drive_preferences (
@@ -37,8 +35,7 @@ pub(super) const EVIDENCE_SCHEMA: &str = "
     );";
 
 pub(super) fn create_schema(connection: &Connection) -> Result<(), StorageError> {
-    connection.execute_batch(SCHEMA_V55)?;
-    connection.execute_batch(BUDGET_MIGRATION)?;
+    connection.execute_batch(LEGACY_SCHEMA)?;
     connection.execute_batch(DEVICE_SCHEMA)?;
     ensure_evidence_schema(connection)
 }

@@ -29,68 +29,9 @@ pub(super) const SCHEMA: &str = "
         UNIQUE (ride_id, latitude_fixed, longitude_fixed)
     );";
 
-pub(super) fn upgrade_schema_in_transaction(connection: &Connection) -> Result<(), StorageError> {
-    connection.execute_batch(SCHEMA)?;
-    let has_range_visibility: bool = connection.query_row(
-        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('ride_display_preferences') WHERE name = 'show_estimated_range')",
-        [],
-        |row| row.get(0),
-    )?;
-    if !has_range_visibility {
-        connection.execute_batch(
-            "ALTER TABLE ride_display_preferences
-             ADD COLUMN show_estimated_range INTEGER NOT NULL DEFAULT 1 CHECK (show_estimated_range IN (0, 1));",
-        )?;
-    }
-    let has_metric_units: bool = connection.query_row(
-        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('ride_display_preferences') WHERE name = 'use_metric_units')",
-        [],
-        |row| row.get(0),
-    )?;
-    if !has_metric_units {
-        connection.execute_batch(
-            "ALTER TABLE ride_display_preferences
-             ADD COLUMN use_metric_units INTEGER NOT NULL DEFAULT 0 CHECK (use_metric_units IN (0, 1));",
-        )?;
-    }
-    let table_sql: Option<String> = connection
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'ride_display_preferences'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if table_sql.is_some_and(|sql| {
-        !sql.contains("'horizon'")
-            || sql.contains("'fused'")
-            || sql.contains("show_envelope_ribbon")
-    }) {
-        connection.execute_batch(
-            "DROP TABLE IF EXISTS ride_display_preferences_migrated;
-             CREATE TABLE ride_display_preferences_migrated (
-                 device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
-                 face_style TEXT NOT NULL CHECK (face_style IN ('horizon')),
-                 palette TEXT NOT NULL CHECK (palette IN ('trail_pine', 'graphite_signal', 'system_adaptive')),
-                 tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
-                 show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
-                 alarm_headroom_permille INTEGER NOT NULL CHECK (alarm_headroom_permille BETWEEN 50 AND 500),
-                 show_estimated_range INTEGER NOT NULL DEFAULT 1 CHECK (show_estimated_range IN (0, 1)),
-                 use_metric_units INTEGER NOT NULL DEFAULT 0 CHECK (use_metric_units IN (0, 1))
-             );
-             INSERT INTO ride_display_preferences_migrated
-                 (device_identity, face_style, palette, tiles_csv, show_session_strip, alarm_headroom_permille, show_estimated_range, use_metric_units)
-             SELECT device_identity, 'horizon', palette, tiles_csv, show_session_strip, alarm_headroom_permille, show_estimated_range, use_metric_units
-               FROM ride_display_preferences;
-             DROP TABLE ride_display_preferences;
-             ALTER TABLE ride_display_preferences_migrated RENAME TO ride_display_preferences;",
-        )?;
-    }
-    Ok(())
-}
-
 pub(super) fn ensure_schema(connection: &mut Connection) -> Result<(), StorageError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    upgrade_schema_in_transaction(&transaction)?;
+    transaction.execute_batch(SCHEMA)?;
     transaction.commit()?;
     Ok(())
 }
