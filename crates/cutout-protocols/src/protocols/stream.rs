@@ -7,6 +7,8 @@
 use arrayvec::ArrayVec;
 
 use crate::NotificationBufferState;
+use crate::protocols::wire;
+use crate::wire_crc::complemented_sum16;
 
 /// Outcome returned by a protocol frame scanner inspecting the prefix of a stream buffer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -248,5 +250,138 @@ pub(crate) fn feed_prefix_frame_byte<const CAP: usize, T, E>(
     match parsed {
         Some(frame) => Ok(Some(frame)),
         None => Err(invalid_error),
+    }
+}
+
+/// Wire framing spec for `magic[2] L header payload crc16_le` envelopes checked by
+/// [`complemented_sum16`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ComplementedSumFrameSpec {
+    magic: [u8; 2],
+    min_len_byte: usize,
+    max_len_byte: usize,
+    length_bias: usize,
+    payload_offset: usize,
+    crc_start: usize,
+}
+
+/// Shared `55 AA L addr cmd reg payload[L-2] crc16_le` framing (checksum includes `L`).
+pub(crate) const FRAME_55_AA_SPEC: ComplementedSumFrameSpec = ComplementedSumFrameSpec {
+    magic: [0x55, 0xaa],
+    min_len_byte: 2,
+    max_len_byte: 240,
+    length_bias: 6,
+    payload_offset: 6,
+    crc_start: 2,
+};
+
+/// `5A A5 L src dst cmd reg payload[L] crc16_le` framing including `L` (`Ninebot` One Z).
+pub(crate) const FRAME_5A_A5_INCLUDE_LEN_SPEC: ComplementedSumFrameSpec =
+    ComplementedSumFrameSpec {
+        magic: [0x5a, 0xa5],
+        min_len_byte: 0,
+        max_len_byte: 240,
+        length_bias: 9,
+        payload_offset: 7,
+        crc_start: 2,
+    };
+
+/// `5A A5 L src dst cmd reg payload[L] crc16_le` framing excluding `L` (`Ninebot` ES / Max G30).
+pub(crate) const FRAME_5A_A5_EXCLUDE_LEN_SPEC: ComplementedSumFrameSpec =
+    ComplementedSumFrameSpec {
+        crc_start: 3,
+        ..FRAME_5A_A5_INCLUDE_LEN_SPEC
+    };
+
+impl ComplementedSumFrameSpec {
+    fn checked_total_len(&self, len_raw: u8) -> Option<usize> {
+        let len_byte = usize::from(len_raw);
+        (self.min_len_byte..=self.max_len_byte)
+            .contains(&len_byte)
+            .then(|| len_byte.checked_add(self.length_bias))
+            .flatten()
+    }
+
+    /// Validates one complete frame and copies header/payload inline without heap allocation.
+    pub(crate) fn decode_frame<const H: usize, const P: usize>(
+        &self,
+        bytes: &[u8],
+    ) -> Option<([u8; H], ArrayVec<u8, P>)> {
+        if bytes.get(..2) != Some(&self.magic[..]) {
+            return None;
+        }
+        let total_len = self.checked_total_len(*bytes.get(2)?)?;
+        if bytes.len() != total_len {
+            return None;
+        }
+        let crc_offset = total_len.checked_sub(2)?;
+        if complemented_sum16(bytes.get(self.crc_start..crc_offset)?)
+            != wire::le_u16(bytes, crc_offset)?
+        {
+            return None;
+        }
+        let header: [u8; H] = bytes.get(3..self.payload_offset)?.try_into().ok()?;
+        let mut payload = ArrayVec::new();
+        payload
+            .try_extend_from_slice(bytes.get(self.payload_offset..crc_offset)?)
+            .ok()?;
+        Some((header, payload))
+    }
+
+    /// Encodes a header and payload with length byte and trailing LE [`complemented_sum16`].
+    pub(crate) fn encode_vec(&self, header: &[u8], payload: &[u8]) -> Option<Vec<u8>> {
+        let payload_len_offset = self
+            .payload_offset
+            .checked_add(2)?
+            .checked_sub(self.length_bias)?;
+        let len_usize = payload.len().checked_add(payload_len_offset)?;
+        if len_usize > self.max_len_byte || self.payload_offset.checked_sub(3)? != header.len() {
+            return None;
+        }
+        let len_byte = u8::try_from(len_usize).ok()?;
+        let mut frame = Vec::with_capacity(len_usize.saturating_add(self.length_bias));
+        frame.extend_from_slice(&self.magic);
+        frame.push(len_byte);
+        frame.extend_from_slice(header);
+        frame.extend_from_slice(payload);
+        let checksum = complemented_sum16(frame.get(self.crc_start..)?);
+        frame.extend_from_slice(&checksum.to_le_bytes());
+        Some(frame)
+    }
+
+    /// Feeds stream bytes into `buffer`, emitting decoded frames without heap allocation.
+    pub(crate) fn feed_frame<const CAP: usize, const H: usize, const P: usize, T>(
+        &self,
+        buffer: &mut BoundedStreamBuffer<CAP>,
+        bytes: &[u8],
+        mut build: impl FnMut([u8; H], ArrayVec<u8, P>) -> T,
+        on_frame: impl FnMut(T),
+    ) {
+        buffer.feed_with_magic(
+            bytes,
+            &self.magic,
+            |buf| {
+                let Some(&len_raw) = buf.get(2) else {
+                    return FrameScan::NeedMore;
+                };
+                let Some(total_len) = self.checked_total_len(len_raw) else {
+                    return FrameScan::Invalid;
+                };
+                if buf.len() < total_len {
+                    return FrameScan::NeedMore;
+                }
+                match buf
+                    .get(..total_len)
+                    .and_then(|candidate| self.decode_frame(candidate))
+                {
+                    Some((header, payload)) => FrameScan::Complete {
+                        frame: build(header, payload),
+                        consumed: total_len,
+                    },
+                    None => FrameScan::Invalid,
+                }
+            },
+            on_frame,
+        );
     }
 }

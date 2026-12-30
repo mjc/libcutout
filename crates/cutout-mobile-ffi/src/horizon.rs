@@ -187,21 +187,11 @@ pub struct MobileRideEfficiencyProjectionDto {
     pub estimated_range_meters: Option<u32>,
 }
 
-impl From<RideEfficiencyProjection> for MobileRideEfficiencyProjectionDto {
-    fn from(v: RideEfficiencyProjection) -> Self {
-        Self {
-            status: match v.status {
-                RideEfficiencyStatus::Learning => MobileRideEfficiencyStatusDto::Learning,
-                RideEfficiencyStatus::Ready => MobileRideEfficiencyStatusDto::Ready,
-                RideEfficiencyStatus::Unavailable => MobileRideEfficiencyStatusDto::Unavailable,
-                RideEfficiencyStatus::Recovering => MobileRideEfficiencyStatusDto::Recovering,
-            },
-            wh_per_km_tenths: v.wh_per_km_tenths,
-            wh_per_mile_tenths: v.wh_per_mile_tenths,
-            estimated_range_meters: v.estimated_range_meters,
-        }
-    }
-}
+mirror_unit_enum!(RideEfficiencyStatus => MobileRideEfficiencyStatusDto { Learning, Ready, Unavailable, Recovering });
+
+mirror_struct_from!(RideEfficiencyProjection => MobileRideEfficiencyProjectionDto {
+    status: into, wh_per_km_tenths, wh_per_mile_tenths, estimated_range_meters,
+});
 
 /// Session identity bounding a rolling ride-efficiency estimate.
 ///
@@ -458,20 +448,14 @@ pub enum MobileHorizonConnectionStateDto {
     },
 }
 
-impl From<MobileHorizonConnectionStateDto> for HorizonConnectionState {
-    fn from(v: MobileHorizonConnectionStateDto) -> Self {
-        match v {
-            MobileHorizonConnectionStateDto::Demo { is_lost } => Self::Demo { is_lost },
-            MobileHorizonConnectionStateDto::Connecting => Self::Connecting,
-            MobileHorizonConnectionStateDto::Reconnecting => Self::Reconnecting,
-            MobileHorizonConnectionStateDto::Disconnected => Self::Disconnected,
-            MobileHorizonConnectionStateDto::WaitingForData => Self::WaitingForData,
-            MobileHorizonConnectionStateDto::VerifiedTelemetry { is_stale } => {
-                Self::VerifiedTelemetry { is_stale }
-            }
-        }
-    }
-}
+mirror_enum!(MobileHorizonConnectionStateDto => HorizonConnectionState {
+    Demo { is_lost },
+    Connecting,
+    Reconnecting,
+    Disconnected,
+    WaitingForData,
+    VerifiedTelemetry { is_stale },
+});
 
 /// Severity classification for Horizon headroom and banner status presentation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]

@@ -19,12 +19,11 @@ use crate::NotificationBufferState;
 use crate::gatt::{
     NORDIC_UART_NOTIFY_CHANNEL, NORDIC_UART_SERVICE_CHANNEL, NORDIC_UART_WRITE_CHANNEL,
 };
-use crate::protocols::stream::{BoundedStreamBuffer, FrameScan};
+use crate::protocols::stream::{BoundedStreamBuffer, FRAME_5A_A5_EXCLUDE_LEN_SPEC};
 use crate::protocols::{
     ProtocolEndpointRole, ReadOnlyProtocolCodec, current_from_positive_charge_ma, source_verified,
     wire,
 };
-use crate::wire_crc::complemented_sum16;
 
 /// Nordic UART Service UUID used by classic `Ninebot` ES / G30 scooters.
 pub const NINEBOT_ES_SERVICE_CHANNEL: GattChannel = NORDIC_UART_SERVICE_CHANNEL;
@@ -44,7 +43,6 @@ pub const ES_ADDR_BMS: u8 = 0x22;
 pub const NINEBOT_ES_MAX_PAYLOAD_LEN: usize = 240;
 
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[NINEBOT_ES_NOTIFY_CHANNEL];
-const MAGIC: [u8; 2] = [0x5a, 0xa5];
 const MAX_BUFFER_LEN: usize = 512;
 
 /// Validated classic `Ninebot` ES `5A A5` frame (checksum EXCLUDES `L`, stack-allocated payload).
@@ -63,58 +61,32 @@ pub struct NinebotEsFrame {
 }
 
 impl NinebotEsFrame {
+    fn from_parts(
+        [src, dst, cmd, reg]: [u8; 4],
+        payload: ArrayVec<u8, NINEBOT_ES_MAX_PAYLOAD_LEN>,
+    ) -> Self {
+        Self {
+            src,
+            dst,
+            cmd,
+            reg,
+            payload,
+        }
+    }
+
     /// Parses one complete `5A A5` classic ES frame, verifying `complemented_sum16(&bytes[3..L+7])`.
     #[must_use]
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() < 9 || bytes.get(0..2) != Some(&MAGIC[..]) {
-            return None;
-        }
-        let payload_len = usize::from(*bytes.get(2)?);
-        if payload_len > NINEBOT_ES_MAX_PAYLOAD_LEN {
-            return None;
-        }
-        let total_len = payload_len.checked_add(9)?;
-        if bytes.len() != total_len {
-            return None;
-        }
-        let crc_offset = total_len.checked_sub(2)?;
-        let expected = wire::le_u16(bytes, crc_offset)?;
-        // Critical: old Ninebot ES excludes byte 2 (L) and checksums from byte 3 (src) onward.
-        let computed = complemented_sum16(bytes.get(3..crc_offset)?);
-        if computed != expected {
-            return None;
-        }
-        let mut payload = ArrayVec::new();
-        payload
-            .try_extend_from_slice(bytes.get(7..crc_offset)?)
-            .ok()?;
-        Some(Self {
-            src: *bytes.get(3)?,
-            dst: *bytes.get(4)?,
-            cmd: *bytes.get(5)?,
-            reg: *bytes.get(6)?,
-            payload,
-        })
+        FRAME_5A_A5_EXCLUDE_LEN_SPEC
+            .decode_frame(bytes)
+            .map(|(header, payload)| Self::from_parts(header, payload))
     }
 
     /// Encodes a classic `Ninebot` ES `5A A5` frame with checksum excluding `L`.
     #[must_use]
     pub fn encode(&self) -> Option<Vec<u8>> {
-        if self.payload.len() > NINEBOT_ES_MAX_PAYLOAD_LEN {
-            return None;
-        }
-        let len_byte = u8::try_from(self.payload.len()).ok()?;
-        let mut frame = Vec::with_capacity(self.payload.len().saturating_add(9));
-        frame.extend_from_slice(&MAGIC);
-        frame.push(len_byte);
-        frame.push(self.src);
-        frame.push(self.dst);
-        frame.push(self.cmd);
-        frame.push(self.reg);
-        frame.extend_from_slice(&self.payload);
-        let checksum = complemented_sum16(frame.get(3..)?);
-        frame.extend_from_slice(&checksum.to_le_bytes());
-        Some(frame)
+        FRAME_5A_A5_EXCLUDE_LEN_SPEC
+            .encode_vec(&[self.src, self.dst, self.cmd, self.reg], &self.payload)
     }
 }
 
@@ -138,32 +110,10 @@ impl NinebotEsFrameDecoder {
 
     /// Feeds raw notification bytes and invokes `on_frame` for each validated frame without allocating.
     pub fn feed_bytes(&mut self, bytes: &[u8], on_frame: impl FnMut(NinebotEsFrame)) {
-        self.buffer.feed_with_magic(
+        FRAME_5A_A5_EXCLUDE_LEN_SPEC.feed_frame(
+            &mut self.buffer,
             bytes,
-            &MAGIC,
-            |buf| {
-                let Some(&len_raw) = buf.get(2) else {
-                    return FrameScan::NeedMore;
-                };
-                let payload_len = usize::from(len_raw);
-                if payload_len > NINEBOT_ES_MAX_PAYLOAD_LEN {
-                    return FrameScan::Invalid;
-                }
-                let total_len = payload_len.saturating_add(9);
-                if buf.len() < total_len {
-                    return FrameScan::NeedMore;
-                }
-                let Some(candidate) = buf.get(..total_len) else {
-                    return FrameScan::Invalid;
-                };
-                match NinebotEsFrame::decode(candidate) {
-                    Some(frame) => FrameScan::Complete {
-                        frame,
-                        consumed: total_len,
-                    },
-                    None => FrameScan::Invalid,
-                }
-            },
+            NinebotEsFrame::from_parts,
             on_frame,
         );
     }

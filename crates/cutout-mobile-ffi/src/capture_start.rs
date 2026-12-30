@@ -83,21 +83,15 @@ pub enum MobileCaptureStartError {
     AutomaticRecordingDisabled,
 }
 
-impl From<application::CaptureStartError> for MobileCaptureStartError {
-    fn from(error: application::CaptureStartError) -> Self {
-        match error {
-            application::CaptureStartError::InvalidWallClock => Self::InvalidWallClock,
-            application::CaptureStartError::InvalidFilenameNonce => Self::InvalidFilenameNonce,
-            application::CaptureStartError::InvalidDirectory => Self::InvalidDirectory,
-            application::CaptureStartError::InvalidMetadata => Self::InvalidMetadata,
-            application::CaptureStartError::AlreadyStarted => Self::AlreadyStarted,
-            application::CaptureStartError::WriterStartFailed => Self::WriterStartFailed,
-            application::CaptureStartError::AutomaticRecordingDisabled => {
-                Self::AutomaticRecordingDisabled
-            }
-        }
-    }
-}
+mirror_unit_enum!(application::CaptureStartError => MobileCaptureStartError {
+    InvalidWallClock,
+    InvalidFilenameNonce,
+    InvalidDirectory,
+    InvalidMetadata,
+    AlreadyStarted,
+    WriterStartFailed,
+    AutomaticRecordingDisabled,
+});
 
 /// Admitted startup metadata. The writer remains untouched until `start` consumes it.
 #[derive(Debug, uniffi::Object)]

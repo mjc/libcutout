@@ -204,25 +204,11 @@ pub enum MobileBatteryEstimatorRestoreOutcomeDto {
     IneligiblePack,
 }
 
-impl From<BatteryEstimatorRestoreOutcome> for MobileBatteryEstimatorRestoreOutcomeDto {
-    fn from(value: BatteryEstimatorRestoreOutcome) -> Self {
-        match value {
-            BatteryEstimatorRestoreOutcome::Applied {
-                esr_restored,
-                ocv_restored,
-                soc_restored,
-            } => Self::Applied {
-                esr_restored,
-                ocv_restored,
-                soc_restored,
-            },
-            BatteryEstimatorRestoreOutcome::PackFingerprintMismatch { expected, found } => {
-                Self::PackFingerprintMismatch { expected, found }
-            }
-            BatteryEstimatorRestoreOutcome::IneligiblePack => Self::IneligiblePack,
-        }
-    }
-}
+mirror_enum!(BatteryEstimatorRestoreOutcome => MobileBatteryEstimatorRestoreOutcomeDto {
+    Applied { esr_restored, ocv_restored, soc_restored },
+    PackFingerprintMismatch { expected, found },
+    IneligiblePack,
+});
 
 /// Rust-owned UI readiness status for each battery estimator subsystem (`ESR`, Coulomb, `OCV`).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, uniffi::Enum)]

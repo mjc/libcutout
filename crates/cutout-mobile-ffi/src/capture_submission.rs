@@ -289,24 +289,21 @@ pub struct MobileCaptureSubmissionProgressDto {
     pub phase: MobileCaptureSubmissionProgressPhaseDto,
 }
 
-impl From<persistence::CaptureSubmissionProgress> for MobileCaptureSubmissionProgressDto {
-    fn from(progress: persistence::CaptureSubmissionProgress) -> Self {
-        Self {
-            operation_id: progress.operation_id,
-            attempt_id: progress.attempt_id,
-            bytes_sent: progress.bytes_sent,
-            total_bytes: progress.total_bytes,
-            phase: match progress.phase {
-                persistence::CaptureSubmissionProgressPhase::Uploading => {
-                    MobileCaptureSubmissionProgressPhaseDto::Uploading
-                }
-                persistence::CaptureSubmissionProgressPhase::VerifyingReceipt => {
-                    MobileCaptureSubmissionProgressPhaseDto::VerifyingReceipt
-                }
-            },
-        }
+mirror_unit_enum!(
+    persistence::CaptureSubmissionProgressPhase => MobileCaptureSubmissionProgressPhaseDto {
+        Uploading,
+        VerifyingReceipt,
     }
-}
+);
+mirror_struct_from!(
+    persistence::CaptureSubmissionProgress => MobileCaptureSubmissionProgressDto {
+        operation_id,
+        attempt_id,
+        bytes_sent,
+        total_bytes,
+        phase: into,
+    }
+);
 
 /// Receives bounded transient progress only while this Rust attempt is current.
 #[uniffi::export(callback_interface)]

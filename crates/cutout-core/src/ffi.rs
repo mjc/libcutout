@@ -1,24 +1,21 @@
 use crate::{
-    AccelerationAssistState, Angle, BatteryCurrent, BatteryInfo, BatteryLevel, BatteryPageKind,
-    BatteryPageMetadata, BatteryPagePayload, BatteryReadback, BatteryReadbackAvailability,
-    BmsCellIndex, BmsObservationIndex, BmsPackCurrents, BmsPackIndex, ChargeMode, CommandKind,
-    ControlRefusal, ControlRefusalReason, DeviceActionId, DeviceActionRequest, DeviceActionStep,
-    DeviceCommand, DeviceEvent, DeviceSettingValue, DiagnosticDetail, DiagnosticError,
-    DiagnosticErrorKind, DiagnosticReadback, DiagnosticSeverity, Distance, DutyCycle,
-    EbikeAssistLevel, FaultCode, FaultHistoryAvailability, FaultHistoryEntry, FaultHistoryReadback,
-    FirmwareInfo, FootpadAdcReading, FootpadContactObservation, FootpadContactState,
-    FootpadTelemetry, FootpadTelemetryPatch, IgnoredNotificationEvidence,
-    IgnoredNotificationReason, LightState, Measured, MonotonicTimestamp, NotificationByteLen,
-    NotificationEvidence, NotificationIngestOutcome, ParserDiagnosticCount, ParserDiagnostics,
-    ParserDroppedBytes, ParserError, ParserFrameLen, ParserGapEvidence, PayloadBodyLen, PedalMode,
-    PhaseCurrent, Power, PowerMeasurementDomain, ProtocolFamily, ProtocolId, ProtocolTag,
-    RawFieldValue, RawTelemetryReadback, ReadOnlyResponse, ReservedPayloadEvidence,
-    RideOperatingMode, RideOperatingState, RideStopReason, RideWarning, RollAngle, SafetyClass,
-    SemanticEventCount, SessionInput, SessionOutput, SettingId, SettingsEntry, SettingsReadback,
-    SettingsReadbackAvailability, Speed, SpeedAlarmMode, TelemetryDelta, TelemetryObservationClock,
-    TelemetryObservationTimestamps, TelemetrySnapshot, Temperature, TransportAction,
-    TransportOperationId, TransportWriteLimit, ValueQuality, ValueSource, VerificationStatus,
-    Voltage, WriteMode,
+    Angle, BatteryCurrent, BatteryInfo, BatteryLevel, BatteryPageKind, BatteryPageMetadata,
+    BatteryPagePayload, BatteryReadback, BatteryReadbackAvailability, BmsCellIndex,
+    BmsObservationIndex, BmsPackCurrents, BmsPackIndex, ChargeMode, CommandKind, ControlRefusal,
+    ControlRefusalReason, DeviceActionId, DeviceActionRequest, DeviceActionStep, DeviceCommand,
+    DeviceEvent, DeviceSettingValue, Distance, DutyCycle, EbikeAssistLevel, FaultCode,
+    FaultHistoryAvailability, FaultHistoryEntry, FaultHistoryReadback, FootpadAdcReading,
+    FootpadContactObservation, FootpadContactState, FootpadTelemetry, FootpadTelemetryPatch,
+    IgnoredNotificationEvidence, IgnoredNotificationReason, LightState, Measured,
+    MonotonicTimestamp, NotificationByteLen, NotificationEvidence, NotificationIngestOutcome,
+    ParserDiagnosticCount, ParserDiagnostics, ParserDroppedBytes, ParserError, ParserFrameLen,
+    ParserGapEvidence, PayloadBodyLen, PhaseCurrent, Power, PowerMeasurementDomain, ProtocolFamily,
+    ProtocolId, ProtocolTag, RawFieldValue, RawTelemetryReadback, ReadOnlyResponse,
+    ReservedPayloadEvidence, RideOperatingMode, RideOperatingState, RideStopReason, RideWarning,
+    SafetyClass, SemanticEventCount, SessionInput, SessionOutput, SettingId, Speed, TelemetryDelta,
+    TelemetryObservationClock, TelemetryObservationTimestamps, TelemetrySnapshot, Temperature,
+    TransportAction, TransportOperationId, TransportWriteLimit, ValueQuality, ValueSource,
+    VerificationStatus, Voltage, WriteMode,
 };
 
 /// UniFFI-ready owned read-only output.
@@ -170,19 +167,19 @@ impl ParserFrameLenDto {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReadOnlyOutputPayload {
     /// Firmware or protocol version response.
-    Firmware(FirmwareInfoDto),
+    Firmware,
 
     /// Battery or BMS response.
     Battery(BatteryReadbackDto),
 
     /// Settings readback response.
-    Settings(SettingsReadbackDto),
+    Settings,
 
     /// Fault-history readback response.
     FaultHistory(FaultHistoryReadbackDto),
 
     /// Diagnostic readback response.
-    Diagnostics(DiagnosticReadbackDto),
+    Diagnostics,
 
     /// Protocol-native raw telemetry response.
     RawTelemetry(RawTelemetryReadbackDto),
@@ -191,13 +188,13 @@ pub enum ReadOnlyOutputPayload {
 impl From<ReadOnlyResponse> for ReadOnlyOutputPayload {
     fn from(response: ReadOnlyResponse) -> Self {
         match response {
-            ReadOnlyResponse::Firmware(firmware) => Self::Firmware(firmware.into()),
+            ReadOnlyResponse::Firmware(_) => Self::Firmware,
             ReadOnlyResponse::Battery(battery) => Self::Battery(battery.into()),
-            ReadOnlyResponse::Settings(settings) => Self::Settings(settings.into()),
+            ReadOnlyResponse::Settings(_) => Self::Settings,
             ReadOnlyResponse::FaultHistory(fault_history) => {
                 Self::FaultHistory(fault_history.into())
             }
-            ReadOnlyResponse::Diagnostics(diagnostics) => Self::Diagnostics(diagnostics.into()),
+            ReadOnlyResponse::Diagnostics(_) => Self::Diagnostics,
             ReadOnlyResponse::RawTelemetry(raw) => Self::RawTelemetry(raw.into()),
         }
     }
@@ -1337,135 +1334,6 @@ pub enum LightStateDto {
     Strobe,
 }
 
-/// UniFFI-ready acceleration-assist state.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AccelerationAssistStateDto {
-    /// Acceleration assist is disabled.
-    Disabled,
-
-    /// Acceleration assist is enabled.
-    Enabled,
-}
-
-impl From<AccelerationAssistState> for AccelerationAssistStateDto {
-    fn from(state: AccelerationAssistState) -> Self {
-        match state {
-            AccelerationAssistState::Disabled => Self::Disabled,
-            AccelerationAssistState::Enabled => Self::Enabled,
-        }
-    }
-}
-
-impl From<AccelerationAssistStateDto> for AccelerationAssistState {
-    fn from(state: AccelerationAssistStateDto) -> Self {
-        match state {
-            AccelerationAssistStateDto::Disabled => Self::Disabled,
-            AccelerationAssistStateDto::Enabled => Self::Enabled,
-        }
-    }
-}
-
-/// UniFFI-ready pedal stiffness mode.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PedalModeDto {
-    /// Firm pedal response.
-    Hard,
-
-    /// Mid-range pedal response.
-    Medium,
-
-    /// Soft pedal response.
-    Soft,
-}
-
-impl From<PedalMode> for PedalModeDto {
-    fn from(mode: PedalMode) -> Self {
-        match mode {
-            PedalMode::Hard => Self::Hard,
-            PedalMode::Medium => Self::Medium,
-            PedalMode::Soft => Self::Soft,
-        }
-    }
-}
-
-impl From<PedalModeDto> for PedalMode {
-    fn from(mode: PedalModeDto) -> Self {
-        match mode {
-            PedalModeDto::Hard => Self::Hard,
-            PedalModeDto::Medium => Self::Medium,
-            PedalModeDto::Soft => Self::Soft,
-        }
-    }
-}
-
-/// UniFFI-ready Falcon roll-angle sensitivity.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RollAngleDto {
-    /// Low roll-angle sensitivity.
-    Low,
-
-    /// Medium roll-angle sensitivity.
-    Medium,
-
-    /// High roll-angle sensitivity.
-    High,
-}
-
-impl From<RollAngle> for RollAngleDto {
-    fn from(angle: RollAngle) -> Self {
-        match angle {
-            RollAngle::Low => Self::Low,
-            RollAngle::Medium => Self::Medium,
-            RollAngle::High => Self::High,
-        }
-    }
-}
-
-impl From<RollAngleDto> for RollAngle {
-    fn from(angle: RollAngleDto) -> Self {
-        match angle {
-            RollAngleDto::Low => Self::Low,
-            RollAngleDto::Medium => Self::Medium,
-            RollAngleDto::High => Self::High,
-        }
-    }
-}
-
-/// UniFFI-ready Begode speed-alarm mode.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SpeedAlarmModeDto {
-    /// Both speed alarms are enabled.
-    Both,
-    /// Only the first-stage speed alarm is enabled.
-    StageOneOnly,
-    /// Speed alarms are disabled.
-    Off,
-    /// Firmware-controlled PWM tiltback mode.
-    PwmTiltback,
-}
-
-impl From<SpeedAlarmMode> for SpeedAlarmModeDto {
-    fn from(mode: SpeedAlarmMode) -> Self {
-        match mode {
-            SpeedAlarmMode::Both => Self::Both,
-            SpeedAlarmMode::StageOneOnly => Self::StageOneOnly,
-            SpeedAlarmMode::Off => Self::Off,
-            SpeedAlarmMode::PwmTiltback => Self::PwmTiltback,
-        }
-    }
-}
-
-impl From<SpeedAlarmModeDto> for SpeedAlarmMode {
-    fn from(mode: SpeedAlarmModeDto) -> Self {
-        match mode {
-            SpeedAlarmModeDto::Both => Self::Both,
-            SpeedAlarmModeDto::StageOneOnly => Self::StageOneOnly,
-            SpeedAlarmModeDto::Off => Self::Off,
-            SpeedAlarmModeDto::PwmTiltback => Self::PwmTiltback,
-        }
-    }
-}
-
 impl From<LightState> for LightStateDto {
     fn from(state: LightState) -> Self {
         match state {
@@ -1644,29 +1512,6 @@ impl From<VerificationStatusDto> for VerificationStatus {
             VerificationStatusDto::SourceVerified => Self::SourceVerified,
             VerificationStatusDto::HardwareVerified => Self::HardwareVerified,
             VerificationStatusDto::SourceAndHardwareVerified => Self::SourceAndHardwareVerified,
-        }
-    }
-}
-
-/// UniFFI-ready diagnostic severity.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DiagnosticSeverityDto {
-    /// Informational diagnostic.
-    Info,
-
-    /// Warning diagnostic.
-    Warning,
-
-    /// Error diagnostic.
-    Error,
-}
-
-impl From<DiagnosticSeverity> for DiagnosticSeverityDto {
-    fn from(severity: DiagnosticSeverity) -> Self {
-        match severity {
-            DiagnosticSeverity::Info => Self::Info,
-            DiagnosticSeverity::Warning => Self::Warning,
-            DiagnosticSeverity::Error => Self::Error,
         }
     }
 }
@@ -2074,33 +1919,6 @@ measured_reading_dto!(
     "UniFFI-ready duty-cycle reading with provenance."
 );
 
-/// UniFFI-ready firmware or protocol version component with provenance.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct VersionComponentDto {
-    /// Version component value.
-    pub value: u16,
-
-    /// Value source.
-    pub source: ValueSourceDto,
-
-    /// Value quality.
-    pub quality: ValueQualityDto,
-
-    /// Value verification status.
-    pub verification: VerificationStatusDto,
-}
-
-impl From<Measured<u16>> for VersionComponentDto {
-    fn from(measured: Measured<u16>) -> Self {
-        Self {
-            value: measured.value,
-            source: measured.source.into(),
-            quality: measured.quality.into(),
-            verification: measured.verification.into(),
-        }
-    }
-}
-
 macro_rules! measured_reading_from_i32 {
     ($name:ident) => {
         impl From<Measured<i32>> for $name {
@@ -2168,17 +1986,6 @@ measured_reading_from_i32!(VoltageReadingDto);
 measured_reading_from_i32!(PhaseCurrentReadingDto);
 measured_reading_from_i32!(TemperatureReadingDto);
 measured_reading_from_i32!(AngleReadingDto);
-
-impl From<Measured<i32>> for VersionComponentDto {
-    fn from(measured: Measured<i32>) -> Self {
-        Self {
-            value: u16::try_from(measured.value.clamp(0, i32::from(u16::MAX))).unwrap_or_default(),
-            source: measured.source.into(),
-            quality: measured.quality.into(),
-            verification: measured.verification.into(),
-        }
-    }
-}
 
 /// UniFFI-ready charging-state reading with provenance.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2505,84 +2312,6 @@ impl BatteryInfoDto {
     }
 }
 
-/// UniFFI-ready firmware or protocol version response.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FirmwareInfoDto {
-    /// Protocol version, when reported.
-    pub protocol_version: Option<VersionComponentDto>,
-
-    /// Firmware major version, when reported.
-    pub firmware_major: Option<VersionComponentDto>,
-
-    /// Firmware minor version, when reported.
-    pub firmware_minor: Option<VersionComponentDto>,
-
-    /// Firmware patch version, when reported.
-    pub firmware_patch: Option<VersionComponentDto>,
-
-    /// Raw build identifier, when present.
-    pub build_id: Option<RawFieldValueDto>,
-}
-
-impl From<FirmwareInfo> for FirmwareInfoDto {
-    fn from(firmware: FirmwareInfo) -> Self {
-        Self {
-            protocol_version: firmware.protocol_version.map(Into::into),
-            firmware_major: firmware.firmware_major.map(Into::into),
-            firmware_minor: firmware.firmware_minor.map(Into::into),
-            firmware_patch: firmware.firmware_patch.map(Into::into),
-            build_id: firmware.build_id.map(Into::into),
-        }
-    }
-}
-
-/// UniFFI-ready settings readback response.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SettingsReadbackDto {
-    /// Whether the requested settings readback is available for display.
-    pub availability: SettingsReadbackAvailabilityDto,
-
-    /// Present settings entries.
-    pub entries: Vec<SettingsEntryDto>,
-}
-
-/// UniFFI-ready settings readback availability.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SettingsReadbackAvailabilityDto {
-    /// Settings were reported by the device.
-    Available,
-
-    /// Settings are expected for this device/profile but were not reported.
-    Unavailable,
-
-    /// Settings are not supported for this device/profile.
-    Unsupported,
-}
-
-impl From<SettingsReadbackAvailability> for SettingsReadbackAvailabilityDto {
-    fn from(availability: SettingsReadbackAvailability) -> Self {
-        match availability {
-            SettingsReadbackAvailability::Available => Self::Available,
-            SettingsReadbackAvailability::Unavailable => Self::Unavailable,
-            SettingsReadbackAvailability::Unsupported => Self::Unsupported,
-        }
-    }
-}
-
-impl From<SettingsReadback> for SettingsReadbackDto {
-    fn from(settings: SettingsReadback) -> Self {
-        Self {
-            availability: settings.availability().into(),
-            entries: settings
-                .entries()
-                .into_iter()
-                .flatten()
-                .map(Into::into)
-                .collect(),
-        }
-    }
-}
-
 /// UniFFI-ready fault-history readback.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FaultHistoryReadbackDto {
@@ -2671,53 +2400,6 @@ impl From<FaultCode> for FaultCodeDto {
     }
 }
 
-/// UniFFI-ready settings entry.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SettingsEntryDto {
-    /// Raw settings field.
-    pub field: RawFieldValueDto,
-
-    /// Value source.
-    pub source: ValueSourceDto,
-
-    /// Value quality.
-    pub quality: ValueQualityDto,
-
-    /// Value verification status.
-    pub verification: VerificationStatusDto,
-}
-
-impl From<SettingsEntry> for SettingsEntryDto {
-    fn from(entry: SettingsEntry) -> Self {
-        Self {
-            field: entry.field.into(),
-            source: entry.source.into(),
-            quality: entry.quality.into(),
-            verification: entry.verification.into(),
-        }
-    }
-}
-
-/// UniFFI-ready diagnostic readback response.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DiagnosticReadbackDto {
-    /// Present diagnostic details.
-    pub details: Vec<DiagnosticDetailDto>,
-}
-
-impl From<DiagnosticReadback> for DiagnosticReadbackDto {
-    fn from(diagnostics: DiagnosticReadback) -> Self {
-        Self {
-            details: diagnostics
-                .details
-                .into_iter()
-                .flatten()
-                .map(Into::into)
-                .collect(),
-        }
-    }
-}
-
 /// UniFFI-ready raw telemetry readback DTO.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawTelemetryReadbackDto {
@@ -2748,33 +2430,6 @@ impl From<RawTelemetryReadback> for RawTelemetryReadbackDto {
                     value_bits: field.value_bits,
                 })
                 .collect(),
-        }
-    }
-}
-
-/// UniFFI-ready diagnostic detail.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DiagnosticDetailDto {
-    /// Raw diagnostic field.
-    pub field: RawFieldValueDto,
-
-    /// Diagnostic severity.
-    pub severity: DiagnosticSeverityDto,
-
-    /// Diagnostic quality.
-    pub quality: ValueQualityDto,
-
-    /// Diagnostic verification status.
-    pub verification: VerificationStatusDto,
-}
-
-impl From<DiagnosticDetail> for DiagnosticDetailDto {
-    fn from(detail: DiagnosticDetail) -> Self {
-        Self {
-            field: detail.field.into(),
-            severity: detail.severity.into(),
-            quality: detail.quality.into(),
-            verification: detail.verification.into(),
         }
     }
 }
@@ -3355,7 +3010,7 @@ pub enum SessionEventDto {
     Diagnostics(ParserDiagnosticsDto),
 
     /// Detailed parser diagnostic error emitted by a protocol session.
-    DiagnosticError(DiagnosticErrorDto),
+    DiagnosticError,
 }
 
 #[allow(
@@ -3389,8 +3044,8 @@ impl SessionEventDto {
             DeviceEvent::Diagnostics(diagnostics) => {
                 SessionEventProjection::Event(SessionEventDto::Diagnostics(diagnostics.into()))
             }
-            DeviceEvent::DiagnosticError(error) => {
-                SessionEventProjection::Event(SessionEventDto::DiagnosticError(error.into()))
+            DeviceEvent::DiagnosticError(_) => {
+                SessionEventProjection::Event(SessionEventDto::DiagnosticError)
             }
             DeviceEvent::ReadOnlyResponse(response) => SessionEventProjection::ReadOnly(response),
         }
@@ -4098,78 +3753,15 @@ impl From<ParserDiagnostics> for ParserDiagnosticsDto {
     }
 }
 
-/// UniFFI-ready diagnostic error kind.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DiagnosticErrorKindDto {
-    /// A frame claimed or accumulated more bytes than allowed.
-    OversizedFrame,
-
-    /// A frame checksum did not match its payload.
-    BadChecksum,
-
-    /// Input bytes could not form a valid frame.
-    MalformedFrame,
-
-    /// A parser deadline elapsed before expected data arrived.
-    Timeout,
-
-    /// A reply could not be matched to an in-flight request.
-    UnmatchedReply,
-}
-
-impl From<DiagnosticErrorKind> for DiagnosticErrorKindDto {
-    fn from(kind: DiagnosticErrorKind) -> Self {
-        match kind {
-            DiagnosticErrorKind::OversizedFrame => Self::OversizedFrame,
-            DiagnosticErrorKind::BadChecksum => Self::BadChecksum,
-            DiagnosticErrorKind::MalformedFrame => Self::MalformedFrame,
-            DiagnosticErrorKind::Timeout => Self::Timeout,
-            DiagnosticErrorKind::UnmatchedReply => Self::UnmatchedReply,
-        }
-    }
-}
-
-/// UniFFI-ready diagnostic error.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DiagnosticErrorDto {
-    /// Stable diagnostic error discriminator.
-    pub kind: DiagnosticErrorKindDto,
-
-    /// Claimed or observed frame length for oversized-frame errors.
-    pub claimed_len: Option<ParserFrameLenDto>,
-
-    /// Configured maximum frame length for oversized-frame errors.
-    pub max_len: Option<ParserFrameLenDto>,
-
-    /// Elapsed monotonic milliseconds for timeout errors.
-    pub elapsed_ms: Option<MonotonicMillisDto>,
-
-    /// Timeout threshold in monotonic milliseconds for timeout errors.
-    pub timeout_ms: Option<MonotonicMillisDto>,
-}
-
-impl From<DiagnosticError> for DiagnosticErrorDto {
-    fn from(error: DiagnosticError) -> Self {
-        Self {
-            kind: error.kind.into(),
-            claimed_len: error.claimed_len.map(ParserFrameLenDto::from_core),
-            max_len: error.max_len.map(ParserFrameLenDto::from_core),
-            elapsed_ms: error.elapsed_ms.map(MonotonicMillisDto::from_core),
-            timeout_ms: error.timeout_ms.map(MonotonicMillisDto::from_core),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{
         BatteryCurrent, BatteryInfo, BatteryLevel, BatteryPageMetadata, BatteryPagePayload,
-        BatteryReadback, DeviceCommand, DeviceEvent, DiagnosticDetail, DiagnosticReadback,
-        DiagnosticSeverity, Distance, DutyCycle, FirmwareInfo, GattChannel, LinkInfo, Measured,
-        ProtocolSelector, RawFieldValue, ReadOnlyResponse, RideOperatingState, SessionInput,
-        SessionOutput, SettingsEntry, SettingsReadback, Speed, TelemetrySnapshot, Temperature,
-        TransportAction, ValueQuality, ValueSource, VerificationStatus, Voltage, WriteMode,
-        WritePayload,
+        BatteryReadback, DeviceCommand, DeviceEvent, Distance, DutyCycle, GattChannel, LinkInfo,
+        Measured, ProtocolSelector, RawFieldValue, ReadOnlyResponse, RideOperatingState,
+        SessionInput, SessionOutput, SettingsEntry, SettingsReadback, Speed, TelemetrySnapshot,
+        Temperature, TransportAction, ValueQuality, ValueSource, VerificationStatus, Voltage,
+        WriteMode, WritePayload,
     };
 
     use super::*;
@@ -4281,71 +3873,6 @@ mod tests {
     }
 
     #[test]
-    fn read_only_firmware_output_preserves_optional_fields() {
-        let response = ReadOnlyResponse::Firmware(FirmwareInfo {
-            protocol_version: Some(Measured::reported(2)),
-            firmware_major: Some(Measured::reported(43)),
-            firmware_minor: None,
-            firmware_patch: Some(Measured::reported(7)),
-            build_id: Some(RawFieldValue::new(0x002a, 99)),
-        });
-
-        let output = project_read_only_response(response);
-
-        assert_eq!(output.command_kind, CommandKindDto::RequestFirmwareInfo);
-        let ReadOnlyOutputPayload::Firmware(firmware) = output.payload else {
-            panic!("expected firmware DTO");
-        };
-        assert_eq!(firmware.protocol_version.expect("protocol").value, 2);
-        assert_eq!(firmware.firmware_major.expect("major").value, 43);
-        assert_eq!(firmware.firmware_minor, None);
-        assert_eq!(firmware.firmware_patch.expect("patch").value, 7);
-        assert_eq!(
-            firmware.build_id,
-            Some(RawFieldValueDto {
-                id: 0x002a,
-                value: 99
-            })
-        );
-    }
-
-    #[test]
-    fn read_only_settings_output_owns_present_entries_only() {
-        let response = ReadOnlyResponse::Settings(SettingsReadback::available([
-            Some(SettingsEntry {
-                field: RawFieldValue::new(0x0014, 30),
-                source: ValueSource::Reported,
-                quality: ValueQuality::Known,
-                verification: VerificationStatus::HardwareVerified,
-            }),
-            None,
-            Some(SettingsEntry {
-                field: RawFieldValue::new(0x0018, 45),
-                source: ValueSource::Estimated,
-                quality: ValueQuality::Inferred,
-                verification: VerificationStatus::Inferred,
-            }),
-            None,
-        ]));
-
-        let output = project_read_only_response(response);
-
-        assert_eq!(output.command_kind, CommandKindDto::RequestSettings);
-        let ReadOnlyOutputPayload::Settings(settings) = output.payload else {
-            panic!("expected settings DTO");
-        };
-        assert_eq!(
-            settings.availability,
-            SettingsReadbackAvailabilityDto::Available
-        );
-        assert_eq!(settings.entries.len(), 2);
-        assert_eq!(settings.entries[0].field.id, 0x0014);
-        assert_eq!(settings.entries[0].source, ValueSourceDto::Reported);
-        assert_eq!(settings.entries[1].field.value, 45);
-        assert_eq!(settings.entries[1].quality, ValueQualityDto::Inferred);
-    }
-
-    #[test]
     fn fault_history_output_preserves_structured_unknown_code_and_distance() {
         let readback = FaultHistoryReadback::fault_since(
             FaultHistoryEntry::reported_unknown(FaultCode::unknown(RawFieldValue::new(0x0040, 1))),
@@ -4369,39 +3896,6 @@ mod tests {
             }
         );
         assert_eq!(dto.since_distance.expect("distance").value, 61_456_941);
-    }
-
-    #[test]
-    fn read_only_diagnostics_output_owns_present_details_only() {
-        let response = ReadOnlyResponse::Diagnostics(DiagnosticReadback {
-            details: [
-                Some(DiagnosticDetail {
-                    field: RawFieldValue::new(0x0005, 1),
-                    severity: DiagnosticSeverity::Warning,
-                    quality: ValueQuality::Known,
-                    verification: VerificationStatus::SourceVerified,
-                }),
-                None,
-                None,
-                None,
-            ],
-        });
-
-        let output = project_read_only_response(response);
-
-        assert_eq!(output.command_kind, CommandKindDto::RequestDiagnostics);
-        let ReadOnlyOutputPayload::Diagnostics(diagnostics) = output.payload else {
-            panic!("expected diagnostics DTO");
-        };
-        assert_eq!(diagnostics.details.len(), 1);
-        assert_eq!(
-            diagnostics.details[0].severity,
-            DiagnosticSeverityDto::Warning
-        );
-        assert_eq!(
-            diagnostics.details[0].verification,
-            VerificationStatusDto::SourceVerified
-        );
     }
 
     #[test]
@@ -4541,15 +4035,7 @@ mod tests {
             panic!("read-only responses must not be nested under event outputs");
         };
         assert_eq!(response.command_kind, CommandKindDto::RequestSettings);
-        let ReadOnlyOutputPayload::Settings(settings) = response.payload else {
-            panic!("expected settings readback");
-        };
-        assert_eq!(
-            settings.availability,
-            SettingsReadbackAvailabilityDto::Available
-        );
-        assert_eq!(settings.entries[0].field.id, 0x0014);
-        assert_eq!(settings.entries[0].field.value, 30);
+        assert_eq!(response.payload, ReadOnlyOutputPayload::Settings);
     }
 
     fn telemetry_snapshot_with_optional_fields() -> TelemetrySnapshot {

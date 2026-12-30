@@ -15253,9 +15253,9 @@ impl MobileSessionOutputDto {
     fn read_only(payload: ReadOnlyOutputPayload) -> Self {
         let mut output = Self::empty(MobileSessionOutputKindDto::Event);
         match payload {
-            ReadOnlyOutputPayload::Settings(_)
-            | ReadOnlyOutputPayload::Firmware(_)
-            | ReadOnlyOutputPayload::Diagnostics(_) => {}
+            ReadOnlyOutputPayload::Settings
+            | ReadOnlyOutputPayload::Firmware
+            | ReadOnlyOutputPayload::Diagnostics => {}
             ReadOnlyOutputPayload::FaultHistory(fault_history) => {
                 output.kind = MobileSessionOutputKindDto::FaultHistoryReadback;
                 output.fault_history_readback = Some(fault_history.into());
@@ -19742,18 +19742,7 @@ mod tests {
     fn generic_firmware_output_does_not_invent_veteran_protocol_model_id() {
         let output = SessionOutputDto::ReadOnly(cutout_core::ReadOnlyOutput {
             command_kind: CommandKindDto::RequestFirmwareInfo,
-            payload: ReadOnlyOutputPayload::Firmware(cutout_core::FirmwareInfoDto {
-                protocol_version: None,
-                firmware_major: Some(cutout_core::VersionComponentDto {
-                    value: 43,
-                    source: ValueSourceDto::Reported,
-                    quality: ValueQualityDto::Known,
-                    verification: VerificationStatusDto::HardwareVerified,
-                }),
-                firmware_minor: None,
-                firmware_patch: None,
-                build_id: None,
-            }),
+            payload: ReadOnlyOutputPayload::Firmware,
         });
 
         let mobile = MobileSessionOutputDto::from(output);

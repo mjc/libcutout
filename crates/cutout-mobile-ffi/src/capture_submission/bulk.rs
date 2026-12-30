@@ -37,19 +37,7 @@ pub enum MobileCaptureSubmissionBatchSourceKindDto {
     ManagedFile,
 }
 
-impl From<persistence::CaptureSubmissionBatchSourceKind>
-    for MobileCaptureSubmissionBatchSourceKindDto
-{
-    fn from(value: persistence::CaptureSubmissionBatchSourceKind) -> Self {
-        match value {
-            persistence::CaptureSubmissionBatchSourceKind::LiveCapture => Self::LiveCapture,
-            persistence::CaptureSubmissionBatchSourceKind::RecordedArtifact => {
-                Self::RecordedArtifact
-            }
-            persistence::CaptureSubmissionBatchSourceKind::ManagedFile => Self::ManagedFile,
-        }
-    }
-}
+mirror_unit_enum!(persistence::CaptureSubmissionBatchSourceKind => MobileCaptureSubmissionBatchSourceKindDto { LiveCapture, RecordedArtifact, ManagedFile });
 
 /// One canonical-source event emitted by the serial batch owner.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]

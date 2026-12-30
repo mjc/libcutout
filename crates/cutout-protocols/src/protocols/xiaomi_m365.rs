@@ -24,7 +24,7 @@ use crate::NotificationBufferState;
 use crate::gatt::{
     NORDIC_UART_NOTIFY_CHANNEL, NORDIC_UART_SERVICE_CHANNEL, NORDIC_UART_WRITE_CHANNEL,
 };
-use crate::protocols::stream::{BoundedStreamBuffer, FrameScan};
+use crate::protocols::stream::{BoundedStreamBuffer, FRAME_55_AA_SPEC};
 use crate::protocols::{
     ProtocolEndpointRole, ReadOnlyProtocolCodec, bounded_array_string,
     current_from_positive_charge_ma, source_verified, wire,
@@ -58,8 +58,6 @@ pub const M365_REPLY_BMS: u8 = 0x25;
 pub const M365_MAX_PAYLOAD_LEN: usize = 238;
 
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[M365_NOTIFY_CHANNEL];
-const MAGIC: [u8; 2] = [0x55, 0xaa];
-const MAX_LEN_BYTE: usize = 240;
 const MAX_BUFFER_LEN: usize = 512;
 const MAX_CELLS: usize = 24;
 
@@ -100,35 +98,21 @@ pub struct M365Frame {
 }
 
 impl M365Frame {
+    fn from_parts([addr, cmd, reg]: [u8; 3], payload: ArrayVec<u8, M365_MAX_PAYLOAD_LEN>) -> Self {
+        Self {
+            addr,
+            cmd,
+            reg,
+            payload,
+        }
+    }
+
     /// Parses one complete `55 AA` M365 frame with `complemented_sum16` over `[2..L+4)`.
     #[must_use]
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() < 8 || bytes.get(0..2) != Some(&MAGIC[..]) {
-            return None;
-        }
-        let len_byte = usize::from(*bytes.get(2)?);
-        if !(2..=MAX_LEN_BYTE).contains(&len_byte) {
-            return None;
-        }
-        let total_len = len_byte.checked_add(6)?;
-        if bytes.len() != total_len {
-            return None;
-        }
-        let crc_offset = total_len.checked_sub(2)?;
-        let expected = wire::le_u16(bytes, crc_offset)?;
-        if complemented_sum16(bytes.get(2..crc_offset)?) != expected {
-            return None;
-        }
-        let mut payload = ArrayVec::new();
-        payload
-            .try_extend_from_slice(bytes.get(6..crc_offset)?)
-            .ok()?;
-        Some(Self {
-            addr: *bytes.get(3)?,
-            cmd: *bytes.get(4)?,
-            reg: *bytes.get(5)?,
-            payload,
-        })
+        FRAME_55_AA_SPEC
+            .decode_frame(bytes)
+            .map(|(header, payload)| Self::from_parts(header, payload))
     }
 
     /// Encodes a read-only M365 register request frame (`cmd = 0x01`, `payload = [byte_count]`).
@@ -144,21 +128,7 @@ impl M365Frame {
     /// Encodes a reply frame (used for tests and fixture generation).
     #[must_use]
     pub fn encode(&self) -> Option<Vec<u8>> {
-        let len_usize = self.payload.len().checked_add(2)?;
-        if len_usize > MAX_LEN_BYTE {
-            return None;
-        }
-        let len_byte = u8::try_from(len_usize).ok()?;
-        let mut frame = Vec::with_capacity(len_usize.saturating_add(6));
-        frame.extend_from_slice(&MAGIC);
-        frame.push(len_byte);
-        frame.push(self.addr);
-        frame.push(self.cmd);
-        frame.push(self.reg);
-        frame.extend_from_slice(&self.payload);
-        let checksum = complemented_sum16(frame.get(2..)?);
-        frame.extend_from_slice(&checksum.to_le_bytes());
-        Some(frame)
+        FRAME_55_AA_SPEC.encode_vec(&[self.addr, self.cmd, self.reg], &self.payload)
     }
 }
 
@@ -182,34 +152,7 @@ impl M365FrameDecoder {
 
     /// Feeds raw notification bytes and invokes `on_frame` for each validated frame without allocating.
     pub fn feed_bytes(&mut self, bytes: &[u8], on_frame: impl FnMut(M365Frame)) {
-        self.buffer.feed_with_magic(
-            bytes,
-            &MAGIC,
-            |buf| {
-                let Some(&len_raw) = buf.get(2) else {
-                    return FrameScan::NeedMore;
-                };
-                let len_byte = usize::from(len_raw);
-                if !(2..=MAX_LEN_BYTE).contains(&len_byte) {
-                    return FrameScan::Invalid;
-                }
-                let total_len = len_byte.saturating_add(6);
-                if buf.len() < total_len {
-                    return FrameScan::NeedMore;
-                }
-                let Some(candidate) = buf.get(..total_len) else {
-                    return FrameScan::Invalid;
-                };
-                match M365Frame::decode(candidate) {
-                    Some(frame) => FrameScan::Complete {
-                        frame,
-                        consumed: total_len,
-                    },
-                    None => FrameScan::Invalid,
-                }
-            },
-            on_frame,
-        );
+        FRAME_55_AA_SPEC.feed_frame(&mut self.buffer, bytes, M365Frame::from_parts, on_frame);
     }
 
     /// Feeds raw notification bytes and collects all validated frames.

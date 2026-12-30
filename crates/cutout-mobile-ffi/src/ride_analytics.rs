@@ -247,7 +247,15 @@ pub fn mobile_ride_replay_bounds(
     }
 }
 
-mirror_unit_enum!(MobileRideReplayRateDto => RideReplayRate { Half, Normal, Double, Quadruple });
+mirror_unit_enum_bi!(
+    MobileRideReplayRateDto,
+    RideReplayRate {
+        Half,
+        Normal,
+        Double,
+        Quadruple
+    }
+);
 
 /// Position to project through the same cursor used for manual scrubbing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
@@ -260,20 +268,9 @@ pub struct MobileRideReplayStateDto {
     pub rate: MobileRideReplayRateDto,
 }
 
-impl From<RideReplayState> for MobileRideReplayStateDto {
-    fn from(state: RideReplayState) -> Self {
-        Self {
-            elapsed_ms: state.elapsed_ms,
-            playing: state.playing,
-            rate: match state.rate {
-                RideReplayRate::Half => MobileRideReplayRateDto::Half,
-                RideReplayRate::Normal => MobileRideReplayRateDto::Normal,
-                RideReplayRate::Double => MobileRideReplayRateDto::Double,
-                RideReplayRate::Quadruple => MobileRideReplayRateDto::Quadruple,
-            },
-        }
-    }
-}
+mirror_struct_from!(RideReplayState => MobileRideReplayStateDto {
+    elapsed_ms, playing, rate: into,
+});
 
 /// Clock scoped to one open saved ride. Supply monotonic milliseconds for all actions.
 #[derive(Debug, uniffi::Object)]
@@ -625,18 +622,9 @@ impl MobileRideHistorySelection {
     }
 }
 
-impl From<libcutout_persistence::RideHistoryAnalyticsSnapshot> for MobileRideHistoryAnalyticsDto {
-    fn from(snapshot: libcutout_persistence::RideHistoryAnalyticsSnapshot) -> Self {
-        Self {
-            weekly_buckets: snapshot
-                .weekly_buckets
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-            personal_records: snapshot.personal_records.into(),
-        }
-    }
-}
+mirror_struct_from!(libcutout_persistence::RideHistoryAnalyticsSnapshot => MobileRideHistoryAnalyticsDto {
+    weekly_buckets: vec_into, personal_records: into,
+});
 
 #[uniffi::export]
 impl RideDatabaseHandle {
@@ -1076,17 +1064,9 @@ pub struct MobileRideHistoryRecordCandidateDto {
     pub elevation_gain_mm: Option<u64>,
 }
 
-impl From<MobileRideHistoryRecordCandidateDto> for RideHistoryRecordCandidate {
-    fn from(value: MobileRideHistoryRecordCandidateDto) -> Self {
-        Self {
-            ride_id: value.ride_id,
-            vehicle_kind: value.vehicle_kind.map(VehicleKind::from),
-            distance_mm: value.distance_mm,
-            max_speed_mm_per_s: value.max_speed_mm_per_s,
-            elevation_gain_mm: value.elevation_gain_mm,
-        }
-    }
-}
+mirror_struct_from!(MobileRideHistoryRecordCandidateDto => RideHistoryRecordCandidate {
+    ride_id, vehicle_kind: opt_into, distance_mm, max_speed_mm_per_s, elevation_gain_mm,
+});
 
 /// Truthful personal records across matching candidate rides.
 #[derive(Clone, Debug, Default, Eq, PartialEq, uniffi::Record)]

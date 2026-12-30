@@ -71,21 +71,9 @@ pub struct MobileGarageVehicleUpsertDto {
     pub battery_observed_at_ms: Option<u64>,
 }
 
-impl From<MobileGarageVehicleUpsertDto> for GarageVehicleRecord {
-    fn from(value: MobileGarageVehicleUpsertDto) -> Self {
-        Self {
-            platform_identifier: value.platform_identifier,
-            display_name: value.display_name,
-            nickname: value.nickname,
-            vehicle_kind: VehicleKind::from(value.vehicle_kind),
-            last_connected_at_ms: value.last_connected_at_ms,
-            last_battery_percent: value.last_battery_percent,
-            last_voltage_mv: value.last_voltage_mv,
-            last_odometer_mm: value.last_odometer_mm,
-            battery_observed_at_ms: value.battery_observed_at_ms,
-        }
-    }
-}
+mirror_struct_from!(MobileGarageVehicleUpsertDto => GarageVehicleRecord {
+    platform_identifier, display_name, nickname, vehicle_kind: into, last_connected_at_ms, last_battery_percent, last_voltage_mv, last_odometer_mm, battery_observed_at_ms,
+});
 
 /// Connection and telemetry input fed into [`MobileGarageSnapshotRecorder`].
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]

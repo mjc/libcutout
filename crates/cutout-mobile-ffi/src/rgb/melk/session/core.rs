@@ -302,33 +302,20 @@ mirror_struct_from!(MobileMelkLightingCharacteristicEvidenceDto => application::
     uuid: into, write_without_response, notify_or_indicate,
 });
 
-impl From<MobileMelkLightingWriteDto> for application_melk::LightingWrite {
-    fn from(value: MobileMelkLightingWriteDto) -> Self {
-        Self {
-            characteristic: value.characteristic.into(),
-            payload: value.payload,
-            mode: match value.mode {
-                MobileMelkLightingWriteModeDto::WithoutResponse => {
-                    application_melk::LightingWriteMode::WithoutResponse
-                }
-            },
-            confirmation_characteristic: value.confirmation_characteristic.into(),
-            minimum_interval_ms: value.minimum_interval_ms,
-        }
+mirror_unit_enum_bi!(
+    MobileMelkLightingWriteModeDto,
+    application_melk::LightingWriteMode { WithoutResponse }
+);
+mirror_struct_bi!(
+    MobileMelkLightingWriteDto,
+    application_melk::LightingWrite {
+        characteristic: into,
+        payload,
+        mode: into,
+        confirmation_characteristic: into,
+        minimum_interval_ms,
     }
-}
-
-impl From<application_melk::LightingWrite> for MobileMelkLightingWriteDto {
-    fn from(value: application_melk::LightingWrite) -> Self {
-        Self {
-            characteristic: value.characteristic.into(),
-            payload: value.payload,
-            mode: MobileMelkLightingWriteModeDto::WithoutResponse,
-            confirmation_characteristic: value.confirmation_characteristic.into(),
-            minimum_interval_ms: value.minimum_interval_ms,
-        }
-    }
-}
+);
 
 mirror_struct_from!(application::LightingSessionSnapshot => MobileMelkLightingSessionSnapshotDto {
     state: into, platform_identifier, name, command_status, notification_ready,

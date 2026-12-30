@@ -18,10 +18,9 @@ use cutout_core::{
 use crate::protocols::{
     ProtocolEndpointRole, ReadOnlyProtocolCodec, current_from_positive_charge_ma,
     current_from_positive_discharge_ma, source_verified,
-    stream::{BoundedStreamBuffer, FrameScan},
+    stream::{BoundedStreamBuffer, FRAME_5A_A5_INCLUDE_LEN_SPEC},
     wire,
 };
-use crate::wire_crc::complemented_sum16;
 use crate::{
     NORDIC_UART_NOTIFY_CHANNEL, NORDIC_UART_SERVICE_CHANNEL, NORDIC_UART_WRITE_CHANNEL,
     NotificationBufferState,
@@ -42,7 +41,6 @@ pub const ADDR_BMS1: u8 = 0x11;
 pub const ADDR_BMS2: u8 = 0x12;
 
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[NINEBOT_Z_NOTIFY_CHANNEL];
-const MAGIC: [u8; 2] = [0x5a, 0xa5];
 const MAX_PAYLOAD_LEN: usize = 240;
 const MAX_BUFFER_LEN: usize = 512;
 
@@ -62,54 +60,29 @@ pub struct NinebotZFrame {
 }
 
 impl NinebotZFrame {
+    fn from_parts([src, dst, cmd, reg]: [u8; 4], payload: ArrayVec<u8, MAX_PAYLOAD_LEN>) -> Self {
+        Self {
+            src,
+            dst,
+            cmd,
+            reg,
+            payload,
+        }
+    }
+
     /// Parses one complete `5A A5` One Z frame, verifying `complemented_sum16` over `[2..L+7)`.
     #[must_use]
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() < 9 || bytes.get(0..2) != Some(&MAGIC[..]) {
-            return None;
-        }
-        let payload_len = usize::from(*bytes.get(2)?);
-        if payload_len > MAX_PAYLOAD_LEN {
-            return None;
-        }
-        let total_len = payload_len.checked_add(9)?;
-        if bytes.len() != total_len {
-            return None;
-        }
-        let checksum_offset = total_len.checked_sub(2)?;
-        if complemented_sum16(bytes.get(2..checksum_offset)?)
-            != wire::le_u16(bytes, checksum_offset)?
-        {
-            return None;
-        }
-        let mut payload = ArrayVec::new();
-        payload
-            .try_extend_from_slice(bytes.get(7..checksum_offset)?)
-            .ok()?;
-        Some(Self {
-            src: *bytes.get(3)?,
-            dst: *bytes.get(4)?,
-            cmd: *bytes.get(5)?,
-            reg: *bytes.get(6)?,
-            payload,
-        })
+        FRAME_5A_A5_INCLUDE_LEN_SPEC
+            .decode_frame(bytes)
+            .map(|(header, payload)| Self::from_parts(header, payload))
     }
 
     /// Encodes a `Ninebot` One Z frame with checksum including `L`.
     #[must_use]
     pub fn encode(&self) -> Option<Vec<u8>> {
-        let len_byte = u8::try_from(self.payload.len()).ok()?;
-        let mut frame = Vec::with_capacity(self.payload.len().saturating_add(9));
-        frame.extend_from_slice(&MAGIC);
-        frame.push(len_byte);
-        frame.push(self.src);
-        frame.push(self.dst);
-        frame.push(self.cmd);
-        frame.push(self.reg);
-        frame.extend_from_slice(&self.payload);
-        let checksum = complemented_sum16(frame.get(2..)?);
-        frame.extend_from_slice(&checksum.to_le_bytes());
-        Some(frame)
+        FRAME_5A_A5_INCLUDE_LEN_SPEC
+            .encode_vec(&[self.src, self.dst, self.cmd, self.reg], &self.payload)
     }
 }
 
@@ -133,29 +106,10 @@ impl NinebotZFrameDecoder {
 
     /// Feeds raw notification bytes and delivers each validated frame without allocating.
     pub fn feed_bytes(&mut self, bytes: &[u8], on_frame: impl FnMut(NinebotZFrame)) {
-        self.buffer.feed_with_magic(
+        FRAME_5A_A5_INCLUDE_LEN_SPEC.feed_frame(
+            &mut self.buffer,
             bytes,
-            &MAGIC,
-            |buf| {
-                let Some(&len_u8) = buf.get(2) else {
-                    return FrameScan::NeedMore;
-                };
-                let payload_len = usize::from(len_u8);
-                if payload_len > MAX_PAYLOAD_LEN {
-                    return FrameScan::Invalid;
-                }
-                let total_len = payload_len.saturating_add(9);
-                if buf.len() < total_len {
-                    return FrameScan::NeedMore;
-                }
-                match buf.get(..total_len).and_then(NinebotZFrame::decode) {
-                    Some(frame) => FrameScan::Complete {
-                        frame,
-                        consumed: total_len,
-                    },
-                    None => FrameScan::Invalid,
-                }
-            },
+            NinebotZFrame::from_parts,
             on_frame,
         );
     }
@@ -517,7 +471,7 @@ mod tests {
         let payload = [0x10_u8; 4];
         let mut es_frame = vec![0x5a, 0xa5, 0x04, ADDR_CONTROLLER, 0x3e, 0x04, 0xb0];
         es_frame.extend_from_slice(&payload);
-        let es_checksum = complemented_sum16(&es_frame[3..]);
+        let es_checksum = crate::wire_crc::complemented_sum16(&es_frame[3..]);
         es_frame.extend_from_slice(&es_checksum.to_le_bytes());
 
         assert_eq!(NinebotZFrame::decode(&es_frame), None);

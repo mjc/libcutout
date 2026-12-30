@@ -1319,7 +1319,7 @@ mod tests {
         assert!(session.drain_outputs().iter().any(|output| {
             matches!(
                 output,
-                SessionOutputDto::Event(SessionEventDto::DiagnosticError(_))
+                SessionOutputDto::Event(SessionEventDto::DiagnosticError)
             )
         }));
     }

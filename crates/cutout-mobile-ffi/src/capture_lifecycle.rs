@@ -23,12 +23,7 @@ macro_rules! capture_enum {
         /// Binding representation of the shared capture lifecycle vocabulary.
         #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
         pub enum $mobile { $($variant),+ }
-        impl From<$core> for $mobile {
-            fn from(value: $core) -> Self { match value { $($core::$variant => Self::$variant),+ } }
-        }
-        impl From<$mobile> for $core {
-            fn from(value: $mobile) -> Self { match value { $($mobile::$variant => Self::$variant),+ } }
-        }
+        mirror_unit_enum_bi!($core, $mobile { $($variant),+ });
     };
 }
 
@@ -105,17 +100,11 @@ pub enum MobileCaptureTransportReleaseDto {
     },
 }
 
-impl From<libcutout_persistence::CaptureFlushOutcome> for MobileCaptureFlushOutcomeDto {
-    fn from(outcome: libcutout_persistence::CaptureFlushOutcome) -> Self {
-        match outcome {
-            libcutout_persistence::CaptureFlushOutcome::Flushed => Self::Flushed,
-            libcutout_persistence::CaptureFlushOutcome::Rejected => Self::Rejected,
-            libcutout_persistence::CaptureFlushOutcome::Failed { message } => {
-                Self::Failed { message }
-            }
-        }
-    }
-}
+mirror_enum!(libcutout_persistence::CaptureFlushOutcome => MobileCaptureFlushOutcomeDto {
+    Flushed,
+    Rejected,
+    Failed { message },
+});
 
 fn apply_writer_health(
     handle: &CutoutSessionStateHandle,

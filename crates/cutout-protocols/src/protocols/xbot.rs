@@ -19,12 +19,11 @@ use cutout_core::{
 use crate::NotificationBufferState;
 
 use crate::gatt::{NORDIC_UART_NOTIFY_CHANNEL, NORDIC_UART_SERVICE_CHANNEL};
-use crate::protocols::stream::{BoundedStreamBuffer, FrameScan};
+use crate::protocols::stream::{BoundedStreamBuffer, FRAME_55_AA_SPEC};
 use crate::protocols::{
     ProtocolEndpointRole, ReadOnlyProtocolCodec, current_from_positive_discharge_ma,
     source_verified, wire,
 };
-use crate::wire_crc::complemented_sum16;
 
 /// Nordic UART Service UUID used by `XBOT` Variant 3 controllers (one of several documented profiles).
 pub const XBOT_SERVICE_CHANNEL: GattChannel = NORDIC_UART_SERVICE_CHANNEL;
@@ -43,8 +42,6 @@ pub const XBOT_VARIANT3_XOR_KEY: u8 = 0x34;
 pub const XBOT_MAX_PAYLOAD_LEN: usize = 238;
 
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[XBOT_NOTIFY_CHANNEL];
-const MAGIC: [u8; 2] = [0x55, 0xaa];
-const MAX_LEN_BYTE: usize = 240;
 const MAX_BUFFER_LEN: usize = 512;
 
 /// Explicit wire obfuscation mode for `XBOT` frames.
@@ -81,54 +78,28 @@ pub struct XbotFrame {
 }
 
 impl XbotFrame {
+    fn from_parts([dst, cmd, reg]: [u8; 3], payload: ArrayVec<u8, XBOT_MAX_PAYLOAD_LEN>) -> Self {
+        Self {
+            dst,
+            cmd,
+            reg,
+            payload,
+        }
+    }
+
     /// Parses one complete unmasked `XBOT` `55 AA` frame verifying `complemented_sum16`.
     #[must_use]
     pub fn decode_unmasked(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() < 8 || bytes.get(0..2) != Some(&MAGIC[..]) {
-            return None;
-        }
-        let len_byte = usize::from(*bytes.get(2)?);
-        if !(2..=MAX_LEN_BYTE).contains(&len_byte) {
-            return None;
-        }
-        let total_len = len_byte.checked_add(6)?;
-        if bytes.len() != total_len {
-            return None;
-        }
-        let crc_offset = total_len.checked_sub(2)?;
-        let expected = wire::le_u16(bytes, crc_offset)?;
-        if complemented_sum16(bytes.get(2..crc_offset)?) != expected {
-            return None;
-        }
-        let mut payload = ArrayVec::new();
-        payload
-            .try_extend_from_slice(bytes.get(6..crc_offset)?)
-            .ok()?;
-        Some(Self {
-            dst: *bytes.get(3)?,
-            cmd: *bytes.get(4)?,
-            reg: *bytes.get(5)?,
-            payload,
-        })
+        FRAME_55_AA_SPEC
+            .decode_frame(bytes)
+            .map(|(header, payload)| Self::from_parts(header, payload))
     }
 
     /// Encodes an `XBOT` frame onto the wire under the explicit [`XbotWireMode`].
     #[must_use]
     pub fn encode(&self, mode: XbotWireMode) -> Option<Vec<u8>> {
-        let len_usize = self.payload.len().checked_add(2)?;
-        if len_usize > MAX_LEN_BYTE {
-            return None;
-        }
-        let len_byte = u8::try_from(len_usize).ok()?;
-        let mut frame = Vec::with_capacity(len_usize.saturating_add(6));
-        frame.extend_from_slice(&MAGIC);
-        frame.push(len_byte);
-        frame.push(self.dst);
-        frame.push(self.cmd);
-        frame.push(self.reg);
-        frame.extend_from_slice(&self.payload);
-        let checksum = complemented_sum16(frame.get(2..)?);
-        frame.extend_from_slice(&checksum.to_le_bytes());
+        let mut frame =
+            FRAME_55_AA_SPEC.encode_vec(&[self.dst, self.cmd, self.reg], &self.payload)?;
         let key = mode.key();
         if key != 0 {
             for b in &mut frame {
@@ -187,34 +158,7 @@ impl XbotFrameDecoder {
     }
 
     fn feed_unmasked(&mut self, unmasked: &[u8], on_frame: &mut impl FnMut(XbotFrame)) {
-        self.buffer.feed_with_magic(
-            unmasked,
-            &MAGIC,
-            |buf| {
-                let Some(&len_raw) = buf.get(2) else {
-                    return FrameScan::NeedMore;
-                };
-                let len_byte = usize::from(len_raw);
-                if !(2..=MAX_LEN_BYTE).contains(&len_byte) {
-                    return FrameScan::Invalid;
-                }
-                let total_len = len_byte.saturating_add(6);
-                if buf.len() < total_len {
-                    return FrameScan::NeedMore;
-                }
-                let Some(candidate) = buf.get(..total_len) else {
-                    return FrameScan::Invalid;
-                };
-                match XbotFrame::decode_unmasked(candidate) {
-                    Some(frame) => FrameScan::Complete {
-                        frame,
-                        consumed: total_len,
-                    },
-                    None => FrameScan::Invalid,
-                }
-            },
-            on_frame,
-        );
+        FRAME_55_AA_SPEC.feed_frame(&mut self.buffer, unmasked, XbotFrame::from_parts, on_frame);
     }
 
     /// Feeds raw notification bytes and collects all validated frames.

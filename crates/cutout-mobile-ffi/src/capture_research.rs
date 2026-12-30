@@ -151,42 +151,20 @@ pub enum MobileCaptureResearchError {
     #[error("Could not save settings values")]
     WriterFailed,
 }
-impl From<MobileCaptureResearchProfileDto> for CaptureResearchProfile {
-    fn from(v: MobileCaptureResearchProfileDto) -> Self {
-        Self {
-            profile_id: v.profile_id,
-            pev_category: v.pev_category,
-            model: v.model,
-            firmware: v.firmware,
-            selection: match v.selection {
-                MobileCaptureResearchProfileSelectionDto::Manual => {
-                    CaptureResearchProfileSelection::Manual
-                }
-                MobileCaptureResearchProfileSelectionDto::Resolved => {
-                    CaptureResearchProfileSelection::Resolved
-                }
-            },
-        }
+mirror_unit_enum_bi!(
+    MobileCaptureResearchProfileSelectionDto,
+    CaptureResearchProfileSelection { Manual, Resolved }
+);
+mirror_struct_bi!(
+    MobileCaptureResearchProfileDto,
+    CaptureResearchProfile {
+        profile_id,
+        pev_category,
+        model,
+        firmware,
+        selection: into,
     }
-}
-impl From<CaptureResearchProfile> for MobileCaptureResearchProfileDto {
-    fn from(v: CaptureResearchProfile) -> Self {
-        Self {
-            profile_id: v.profile_id,
-            pev_category: v.pev_category,
-            model: v.model,
-            firmware: v.firmware,
-            selection: match v.selection {
-                CaptureResearchProfileSelection::Manual => {
-                    MobileCaptureResearchProfileSelectionDto::Manual
-                }
-                CaptureResearchProfileSelection::Resolved => {
-                    MobileCaptureResearchProfileSelectionDto::Resolved
-                }
-            },
-        }
-    }
-}
+);
 mirror_unit_enum_bi!(
     MobileCaptureObservationSourceDto,
     CaptureObservationSource {

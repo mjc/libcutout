@@ -14,10 +14,9 @@ use cutout_core::{
 use crate::protocols::{
     ProtocolEndpointRole, ReadOnlyProtocolCodec, bounded_array_string,
     current_from_positive_discharge_ma, source_verified,
-    stream::{BoundedStreamBuffer, FrameScan},
+    stream::{BoundedStreamBuffer, FRAME_55_AA_SPEC},
     wire,
 };
-use crate::wire_crc::complemented_sum16;
 use crate::{NotificationBufferState, SHARED_FFE0_SERVICE_CHANNEL, SHARED_FFE1_DATA_CHANNEL};
 
 /// Shared `FFE0` service UUID used by `Ninebot` One wheels.
@@ -27,7 +26,6 @@ pub const NINEBOT_ONE_SERVICE_CHANNEL: GattChannel = SHARED_FFE0_SERVICE_CHANNEL
 pub const NINEBOT_ONE_DATA_CHANNEL: GattChannel = SHARED_FFE1_DATA_CHANNEL;
 
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[NINEBOT_ONE_DATA_CHANNEL];
-const MAGIC: [u8; 2] = [0x55, 0xaa];
 const MAX_LENGTH_BYTE: usize = 240;
 const MAX_BUFFER_LEN: usize = 512;
 const EUC_REPLY_ADDR: u8 = 0x09;
@@ -47,56 +45,27 @@ pub struct NinebotOneFrame {
 }
 
 impl NinebotOneFrame {
+    fn from_parts([addr, cmd, reg]: [u8; 3], payload: ArrayVec<u8, MAX_LENGTH_BYTE>) -> Self {
+        Self {
+            addr,
+            cmd,
+            reg,
+            payload,
+        }
+    }
+
     /// Parses one complete `55 AA` frame and checks `complemented_sum16` including `L`.
     #[must_use]
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() < 8 || bytes.get(0..2) != Some(&MAGIC[..]) {
-            return None;
-        }
-        let len_byte = usize::from(*bytes.get(2)?);
-        if !(2..=MAX_LENGTH_BYTE).contains(&len_byte) {
-            return None;
-        }
-        let total_len = len_byte.checked_add(6)?;
-        if bytes.len() != total_len {
-            return None;
-        }
-        let checksum_offset = total_len.checked_sub(2)?;
-        if complemented_sum16(bytes.get(2..checksum_offset)?)
-            != wire::le_u16(bytes, checksum_offset)?
-        {
-            return None;
-        }
-        let mut payload = ArrayVec::new();
-        payload
-            .try_extend_from_slice(bytes.get(6..checksum_offset)?)
-            .ok()?;
-        Some(Self {
-            addr: *bytes.get(3)?,
-            cmd: *bytes.get(4)?,
-            reg: *bytes.get(5)?,
-            payload,
-        })
+        FRAME_55_AA_SPEC
+            .decode_frame(bytes)
+            .map(|(header, payload)| Self::from_parts(header, payload))
     }
 
     /// Encodes a `Ninebot` One frame onto the wire.
     #[must_use]
     pub fn encode(&self) -> Option<Vec<u8>> {
-        let len_usize = self.payload.len().checked_add(2)?;
-        if len_usize > MAX_LENGTH_BYTE {
-            return None;
-        }
-        let len_byte = u8::try_from(len_usize).ok()?;
-        let mut frame = Vec::with_capacity(len_usize.saturating_add(6));
-        frame.extend_from_slice(&MAGIC);
-        frame.push(len_byte);
-        frame.push(self.addr);
-        frame.push(self.cmd);
-        frame.push(self.reg);
-        frame.extend_from_slice(&self.payload);
-        let checksum = complemented_sum16(frame.get(2..)?);
-        frame.extend_from_slice(&checksum.to_le_bytes());
-        Some(frame)
+        FRAME_55_AA_SPEC.encode_vec(&[self.addr, self.cmd, self.reg], &self.payload)
     }
 }
 
@@ -120,29 +89,10 @@ impl NinebotOneFrameDecoder {
 
     /// Feeds raw notification bytes and delivers each validated frame without allocating.
     pub fn feed_bytes(&mut self, bytes: &[u8], on_frame: impl FnMut(NinebotOneFrame)) {
-        self.buffer.feed_with_magic(
+        FRAME_55_AA_SPEC.feed_frame(
+            &mut self.buffer,
             bytes,
-            &MAGIC,
-            |buf| {
-                let Some(&len_u8) = buf.get(2) else {
-                    return FrameScan::NeedMore;
-                };
-                let len_byte = usize::from(len_u8);
-                if !(2..=MAX_LENGTH_BYTE).contains(&len_byte) {
-                    return FrameScan::Invalid;
-                }
-                let total_len = len_byte.saturating_add(6);
-                if buf.len() < total_len {
-                    return FrameScan::NeedMore;
-                }
-                match buf.get(..total_len).and_then(NinebotOneFrame::decode) {
-                    Some(frame) => FrameScan::Complete {
-                        frame,
-                        consumed: total_len,
-                    },
-                    None => FrameScan::Invalid,
-                }
-            },
+            NinebotOneFrame::from_parts,
             on_frame,
         );
     }

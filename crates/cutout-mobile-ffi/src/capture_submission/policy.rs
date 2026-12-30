@@ -42,19 +42,13 @@ pub enum MobileCaptureDisclosureCategory {
     SettingsObservations,
 }
 
-impl From<cutout_core::CaptureDisclosureCategory> for MobileCaptureDisclosureCategory {
-    fn from(category: cutout_core::CaptureDisclosureCategory) -> Self {
-        match category {
-            cutout_core::CaptureDisclosureCategory::DeviceIdentifiers => Self::DeviceIdentifiers,
-            cutout_core::CaptureDisclosureCategory::Location => Self::Location,
-            cutout_core::CaptureDisclosureCategory::Notes => Self::Notes,
-            cutout_core::CaptureDisclosureCategory::Annotations => Self::Annotations,
-            cutout_core::CaptureDisclosureCategory::SettingsObservations => {
-                Self::SettingsObservations
-            }
-        }
-    }
-}
+mirror_unit_enum!(cutout_core::CaptureDisclosureCategory => MobileCaptureDisclosureCategory {
+    DeviceIdentifiers,
+    Location,
+    Notes,
+    Annotations,
+    SettingsObservations,
+});
 
 /// Categories present in this payload, in disclosure order.
 #[must_use]

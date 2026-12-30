@@ -378,38 +378,15 @@ pub enum MobileVescApplicationQueryStateDto {
     Resolved,
 }
 
-impl From<cutout_protocols::VescApplicationQueryState> for MobileVescApplicationQueryStateDto {
-    fn from(value: cutout_protocols::VescApplicationQueryState) -> Self {
-        use cutout_protocols::VescApplicationQueryState;
-        match value {
-            VescApplicationQueryState::NotRequested => Self::NotRequested,
-            VescApplicationQueryState::Queued {
-                query_id,
-                submit_before_ms,
-            } => Self::Queued {
-                query_id,
-                submit_before_ms,
-            },
-            VescApplicationQueryState::AwaitingResponse {
-                query_id,
-                submitted_at_ms,
-                response_deadline_ms,
-            } => Self::AwaitingResponse {
-                query_id,
-                submitted_at_ms,
-                response_deadline_ms,
-            },
-            VescApplicationQueryState::KnownUnsent { query_id } => Self::KnownUnsent { query_id },
-            VescApplicationQueryState::PartialUncertain { query_id } => {
-                Self::PartialUncertain { query_id }
-            }
-            VescApplicationQueryState::ResponseExpired { query_id } => {
-                Self::ResponseExpired { query_id }
-            }
-            VescApplicationQueryState::Resolved => Self::Resolved,
-        }
-    }
-}
+mirror_enum!(cutout_protocols::VescApplicationQueryState => MobileVescApplicationQueryStateDto {
+    NotRequested,
+    Queued { query_id, submit_before_ms },
+    AwaitingResponse { query_id, submitted_at_ms, response_deadline_ms },
+    KnownUnsent { query_id },
+    PartialUncertain { query_id },
+    ResponseExpired { query_id },
+    Resolved,
+});
 
 /// Failure to durably attach a physical type to the intended VESC connection.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error, uniffi::Error)]
@@ -430,31 +407,9 @@ pub enum MobileVehicleSelectionError {
 
 mirror_unit_enum!(cutout_protocols::VescApplicationDiscovery => MobileVescApplicationDiscoveryDto { Pending, Refloat, Float, Absent });
 
-impl From<cutout_core::VehicleClassificationProvenance>
-    for MobileVehicleClassificationProvenanceDto
-{
-    fn from(value: cutout_core::VehicleClassificationProvenance) -> Self {
-        use cutout_core::VehicleClassificationProvenance;
-        match value {
-            VehicleClassificationProvenance::Unknown => Self::Unknown,
-            VehicleClassificationProvenance::Protocol => Self::Protocol,
-            VehicleClassificationProvenance::UserProvided => Self::UserProvided,
-        }
-    }
-}
+mirror_unit_enum!(cutout_core::VehicleClassificationProvenance => MobileVehicleClassificationProvenanceDto { Unknown, Protocol, UserProvided });
 
-impl From<cutout_core::VehicleClassificationRequirement>
-    for MobileVehicleClassificationRequirementDto
-{
-    fn from(value: cutout_core::VehicleClassificationRequirement) -> Self {
-        use cutout_core::VehicleClassificationRequirement;
-        match value {
-            VehicleClassificationRequirement::Pending => Self::Pending,
-            VehicleClassificationRequirement::UserSelectionRequired => Self::UserSelectionRequired,
-            VehicleClassificationRequirement::Resolved => Self::Resolved,
-        }
-    }
-}
+mirror_unit_enum!(cutout_core::VehicleClassificationRequirement => MobileVehicleClassificationRequirementDto { Pending, UserSelectionRequired, Resolved });
 
 /// Canonical physical types that may be selected for a specific device.
 #[uniffi::export]

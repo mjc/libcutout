@@ -51,33 +51,28 @@ pub enum MobileChargingErrorKindDto {
     Network,
 }
 
-mirror_unit_enum!(MobileChargingError => MobileChargingErrorKindDto { InvalidPin, AccessNoteBlank, AccessNoteTooLong, AccessNoteControlCharacter, InvalidMetadata, InvalidIdentifier, InvalidLimit, Conflict, NotOwned, NotFound, OutboxFull, Unavailable, StorageFailure, Unauthorized, Rejected, Throttled, Network });
-
-impl From<MobileChargingErrorKindDto> for MobileChargingError {
-    fn from(kind: MobileChargingErrorKindDto) -> Self {
-        match kind {
-            MobileChargingErrorKindDto::InvalidPin => Self::InvalidPin,
-            MobileChargingErrorKindDto::AccessNoteBlank => Self::AccessNoteBlank,
-            MobileChargingErrorKindDto::AccessNoteTooLong => Self::AccessNoteTooLong,
-            MobileChargingErrorKindDto::AccessNoteControlCharacter => {
-                Self::AccessNoteControlCharacter
-            }
-            MobileChargingErrorKindDto::InvalidMetadata => Self::InvalidMetadata,
-            MobileChargingErrorKindDto::InvalidIdentifier => Self::InvalidIdentifier,
-            MobileChargingErrorKindDto::InvalidLimit => Self::InvalidLimit,
-            MobileChargingErrorKindDto::Conflict => Self::Conflict,
-            MobileChargingErrorKindDto::NotOwned => Self::NotOwned,
-            MobileChargingErrorKindDto::NotFound => Self::NotFound,
-            MobileChargingErrorKindDto::OutboxFull => Self::OutboxFull,
-            MobileChargingErrorKindDto::Unavailable => Self::Unavailable,
-            MobileChargingErrorKindDto::StorageFailure => Self::StorageFailure,
-            MobileChargingErrorKindDto::Unauthorized => Self::Unauthorized,
-            MobileChargingErrorKindDto::Rejected => Self::Rejected,
-            MobileChargingErrorKindDto::Throttled => Self::Throttled,
-            MobileChargingErrorKindDto::Network => Self::Network,
-        }
+mirror_unit_enum_bi!(
+    MobileChargingError,
+    MobileChargingErrorKindDto {
+        InvalidPin,
+        AccessNoteBlank,
+        AccessNoteTooLong,
+        AccessNoteControlCharacter,
+        InvalidMetadata,
+        InvalidIdentifier,
+        InvalidLimit,
+        Conflict,
+        NotOwned,
+        NotFound,
+        OutboxFull,
+        Unavailable,
+        StorageFailure,
+        Unauthorized,
+        Rejected,
+        Throttled,
+        Network,
     }
-}
+);
 
 /// Which stage of shared database execution produced an unexpected non-cancellation error.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
