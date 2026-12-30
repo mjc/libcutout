@@ -648,7 +648,8 @@ final class MusicFeatureModelTests: XCTestCase {
             XCTAssertTrue(accepted)
             XCTAssertEqual(initial.preferredHistoryPolicy, policy)
             XCTAssertEqual(initial.historyPolicy, .disabled)
-            XCTAssertTrue(initial.ingestObservation(observation(atMs: 50)))
+            let ingested = await initial.ingestObservationAsync(observation(atMs: 50))
+            XCTAssertTrue(ingested)
             XCTAssertNil(initial.historySaveError)
             XCTAssertTrue(initial.timelineEvents.isEmpty)
 
@@ -986,7 +987,9 @@ final class MusicFeatureModelTests: XCTestCase {
         XCTAssertFalse(model.historyUnavailable)
         XCTAssertNil(model.historySaveError)
 
-        XCTAssertTrue(model.ingestObservation(observation(atMs: 200), wallClockAtMs: 1_700_000_000_100))
+        let ingested = await model.ingestObservationAsync(
+            observation(atMs: 200), wallClockAtMs: 1_700_000_000_100)
+        XCTAssertTrue(ingested)
         XCTAssertEqual(state.currentMusicHistory()?.status, .redacted)
         XCTAssertNil(state.currentMusicEvents().first?.title)
     }
@@ -1074,7 +1077,8 @@ final class MusicFeatureModelTests: XCTestCase {
             stateProvider: { historyQuery },
             storageErrorProvider: { nil }
         )
-        XCTAssertTrue(music.ingestObservation(observation(atMs: 1_000)))
+        let ingested = await music.ingestObservationAsync(observation(atMs: 1_000))
+        XCTAssertTrue(ingested)
         let playingProjection = try XCTUnwrap(music.settingsNowPlaying)
 
         history.reload(selecting: rideID)
@@ -1196,8 +1200,11 @@ final class MusicFeatureModelTests: XCTestCase {
             },
             clearSelectedHistoryMusic: { order.append("selection-clear") }
         )
-        XCTAssertTrue(model.setHistoryPolicy(.humanReadable))
-        XCTAssertTrue(model.ingestObservation(observation(atMs: 200), wallClockAtMs: 1_700_000_000_000))
+        let policySet = await model.setHistoryPolicyAsync(.humanReadable)
+        XCTAssertTrue(policySet)
+        let ingested = await model.ingestObservationAsync(
+            observation(atMs: 200), wallClockAtMs: 1_700_000_000_000)
+        XCTAssertTrue(ingested)
         let rideID = try XCTUnwrap(state.currentSnapshot()?.rideID)
 
         let didForget = await model.forgetHistory(for: rideID)
@@ -1210,7 +1217,7 @@ final class MusicFeatureModelTests: XCTestCase {
         XCTAssertTrue(state.currentMusicEvents().isEmpty)
     }
 
-    func testHiddenPlayerKeepsSettingsProjectionAndMonitoringIntentIndependent() throws {
+    func testHiddenPlayerKeepsSettingsProjectionAndMonitoringIntentIndependent() async throws {
         let suite = try makeDefaults()
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }
         let visibility = MusicPlayerVisibilityStore()
@@ -1220,7 +1227,8 @@ final class MusicFeatureModelTests: XCTestCase {
         let monitoring = MusicMonitoringPreferenceStore(defaults: suite.defaults)
         monitoring.setEnabled(false)
         let model = makeModel(defaults: suite.defaults, monitoringPreferenceStore: monitoring)
-        XCTAssertTrue(model.ingestObservation(observation(atMs: 10)))
+        let ingested = await model.ingestObservationAsync(observation(atMs: 10))
+        XCTAssertTrue(ingested)
         let settingsProjection = model.settingsNowPlaying
 
         model.dismissPlayer()
@@ -1274,7 +1282,7 @@ final class MusicFeatureModelTests: XCTestCase {
         XCTAssertEqual(policyStore.policy, .opaqueItem)
     }
 
-    func testRestoringPlayerAfterHiddenProviderSwitchDoesNotShowPreviousProvider() throws {
+    func testRestoringPlayerAfterHiddenProviderSwitchDoesNotShowPreviousProvider() async throws {
         let suite = try makeDefaults()
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }
         let visibility = MusicPlayerVisibilityStore()
@@ -1283,7 +1291,8 @@ final class MusicFeatureModelTests: XCTestCase {
         defer { visibility.setHidden(wasHidden) }
         let model = makeModel(defaults: suite.defaults)
         model.restorePlayer()
-        XCTAssertTrue(model.ingestObservation(observation(atMs: 10)))
+        let ingested = await model.ingestObservationAsync(observation(atMs: 10))
+        XCTAssertTrue(ingested)
         model.dismissPlayer()
         model.selectProvider(.spotify)
 
@@ -1478,7 +1487,8 @@ final class MusicFeatureModelTests: XCTestCase {
             let unauthorized = MusicProviderObservation(
                 snapshot: monitor.unauthorizedSnapshot(observedAtMs: 1_000)
             )
-            XCTAssertTrue(model.ingestObservation(unauthorized))
+            let ingested = await model.ingestObservationAsync(unauthorized)
+            XCTAssertTrue(ingested)
 
             model.connect()
             await waitUntil("explicit authorization monitor poll after unauthorized snapshot") {
@@ -1510,7 +1520,8 @@ final class MusicFeatureModelTests: XCTestCase {
                         await pollWaiter.wait(until: deadlineMs)
                     }
                 )
-                XCTAssertTrue(model.ingestObservation(observation(atMs: 1_000, state: state)), "seed \(state)")
+                let ingested = await model.ingestObservationAsync(observation(atMs: 1_000, state: state))
+                XCTAssertTrue(ingested, "seed \(state)")
 
                 model.connect()
                 await waitUntil("passive reconnect for \(state)") { pollWaiter.startedCount == 1 }
@@ -1658,7 +1669,7 @@ final class MusicFeatureModelTests: XCTestCase {
             XCTAssertEqual(model.nowPlaying?.provider, .appleMusic)
         }
 
-        func testValidObservationClearsRecoveredValidationErrorWithoutATransition() throws {
+        func testValidObservationClearsRecoveredValidationErrorWithoutATransition() async throws {
             let suite = try makeDefaults()
             defer { suite.defaults.removePersistentDomain(forName: suite.name) }
             let model = makeModel(defaults: suite.defaults)
@@ -1687,31 +1698,31 @@ final class MusicFeatureModelTests: XCTestCase {
                     ))
             }
 
-            XCTAssertTrue(
-                model.ingestObservation(
-                    observation(
-                        atMs: 1,
-                        positionMilliseconds: 10,
-                        durationMilliseconds: 100
-                    )))
-            XCTAssertFalse(
-                model.ingestObservation(
-                    observation(
-                        atMs: 2,
-                        positionMilliseconds: 101,
-                        durationMilliseconds: 100
-                    )))
+            let firstIngested = await model.ingestObservationAsync(
+                observation(
+                    atMs: 1,
+                    positionMilliseconds: 10,
+                    durationMilliseconds: 100
+                ))
+            XCTAssertTrue(firstIngested)
+            let invalidIngested = await model.ingestObservationAsync(
+                observation(
+                    atMs: 2,
+                    positionMilliseconds: 101,
+                    durationMilliseconds: 100
+                ))
+            XCTAssertFalse(invalidIngested)
             XCTAssertNotNil(model.historySaveError)
             XCTAssertEqual(model.settingsNowPlaying?.state, .stale)
             XCTAssertFalse(model.settingsNowPlaying?.capabilities.pause ?? true)
 
-            XCTAssertTrue(
-                model.ingestObservation(
-                    observation(
-                        atMs: 3,
-                        positionMilliseconds: 10,
-                        durationMilliseconds: 100
-                    )))
+            let recoveredIngested = await model.ingestObservationAsync(
+                observation(
+                    atMs: 3,
+                    positionMilliseconds: 10,
+                    durationMilliseconds: 100
+                ))
+            XCTAssertTrue(recoveredIngested)
             XCTAssertNil(model.historySaveError)
             XCTAssertEqual(model.settingsNowPlaying?.state, .playing)
             XCTAssertTrue(model.settingsNowPlaying?.capabilities.pause ?? false)

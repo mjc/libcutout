@@ -3,9 +3,7 @@ import CutoutMobileFFI
 import SwiftUI
 
 struct DevicePickerView: View {
-    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ResolvedRideCockpitPalette private var palette
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let scanState: DevicePickerScanState?
@@ -35,15 +33,6 @@ struct DevicePickerView: View {
     var onOpenMap: () -> Void = {}
     private var renderedScanState: DevicePickerScanState {
         scanState ?? DevicePickerScanState(status: .idle, rows: [])
-    }
-
-    private var palette: RideCockpitPaletteTokens {
-        environmentPalette
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
     }
 
     private var sections: DevicePickerSections {
@@ -645,9 +634,7 @@ struct GarageVehicleDetailView: View {
 }
 
 struct NearbyVehicleScanView: View {
-    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ResolvedRideCockpitPalette private var palette
 
     let scanState: DevicePickerScanState?
     var connectionPhase: SessionConnectionPhase? = nil
@@ -657,15 +644,6 @@ struct NearbyVehicleScanView: View {
 
     private var renderedScanState: DevicePickerScanState {
         scanState ?? DevicePickerScanState(status: .idle, rows: [])
-    }
-
-    private var palette: RideCockpitPaletteTokens {
-        environmentPalette
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
     }
 
     private var isBluetoothBlocked: Bool {

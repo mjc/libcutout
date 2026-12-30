@@ -4,13 +4,13 @@ import Foundation
 import MediaPlayer
 import Observation
 
-private final class SoundCloudNoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+final class NoRedirectURLSessionDelegate: NSObject, URLSessionTaskDelegate {
     func urlSession(
         _: URLSession, task _: URLSessionTask,
         willPerformHTTPRedirection _: HTTPURLResponse, newRequest _: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        // OAuth is used only on the fixed API host, never forwarded to media/CDN hosts.
+        // Keep bearer credentials on the fixed API host; never forward them across redirects.
         completionHandler(nil)
     }
 }
@@ -49,7 +49,7 @@ public final class SoundCloudNativePlayer {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 25
         configuration.urlCache = nil
-        session = URLSession(configuration: configuration, delegate: SoundCloudNoRedirectDelegate(), delegateQueue: nil)
+        session = URLSession(configuration: configuration, delegate: NoRedirectURLSessionDelegate(), delegateQueue: nil)
         #if DEBUG && targetEnvironment(simulator)
             // Development provisioning only. Release token exchange is tracked in LIBCU-909.
             developmentToken = ProcessInfo.processInfo.environment["CUTOUT_SOUNDCLOUD_ACCESS_TOKEN"]

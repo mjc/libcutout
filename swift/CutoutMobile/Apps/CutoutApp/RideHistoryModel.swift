@@ -259,30 +259,14 @@ final class RideHistoryModel {
         viewportCancellation = cancellation
         guard let viewport else {
             if owner.failViewport(ticket: ticket, error: "invalidRouteProjection", isCancelled: false) {
-                detailRouteError = .invalidRouteProjection
-                detailRoutePresence = .emptyRide
-                detailDisplayPoints = []
-                detailSpeedColoredSegments = []
-                detailCameraRegion = nil
-                detailEndpointMetadata = .empty
-                detailSegments = []
-                detailBackgroundGapCount = 0
-                syncFromOwner()
+                clearDetailViewport(error: .invalidRouteProjection)
             }
             return
         }
         guard let state = stateProvider() else {
             let message = "Rust ride database is unavailable"
             if owner.failViewport(ticket: ticket, error: message, isCancelled: false) {
-                detailRouteError = .storageError(message)
-                detailRoutePresence = .emptyRide
-                detailDisplayPoints = []
-                detailSpeedColoredSegments = []
-                detailCameraRegion = nil
-                detailEndpointMetadata = .empty
-                detailSegments = []
-                detailBackgroundGapCount = 0
-                syncFromOwner()
+                clearDetailViewport(error: .storageError(message))
             }
             return
         }
@@ -326,15 +310,7 @@ final class RideHistoryModel {
                         isCancelled: Task.isCancelled
                     )
                 else { return }
-                self.detailRouteError = mappedError
-                self.detailRoutePresence = .emptyRide
-                self.detailDisplayPoints = []
-                self.detailSpeedColoredSegments = []
-                self.detailCameraRegion = nil
-                self.detailEndpointMetadata = .empty
-                self.detailSegments = []
-                self.detailBackgroundGapCount = 0
-                self.syncFromOwner()
+                self.clearDetailViewport(error: mappedError)
             }
         }
     }
@@ -767,6 +743,18 @@ final class RideHistoryModel {
         selectionCancellation?.cancel()
         viewportCancellation?.cancel()
         viewportTask?.cancel()
+    }
+
+    private func clearDetailViewport(error: MobileRideMapError) {
+        detailRouteError = error
+        detailRoutePresence = .emptyRide
+        detailDisplayPoints = []
+        detailSpeedColoredSegments = []
+        detailCameraRegion = nil
+        detailEndpointMetadata = .empty
+        detailSegments = []
+        detailBackgroundGapCount = 0
+        syncFromOwner()
     }
 
     private func clearRouteProjectionViews() {

@@ -19,51 +19,16 @@ extension CameraConnectionPresentation {
 }
 
 /// Foreground preview truth, kept independent from onboard recording.
-public enum CameraPreviewPresentation: Equatable, Sendable {
-    case stopped
-    case buffering
-    case live
-    case stale
-    case interrupted
-    case unavailable
-}
+public typealias CameraPreviewPresentation = MobileCameraPreviewStateDto
 
 /// Authoritative camera recording truth when available.
-public enum CameraRecordingPresentation: Equatable, Sendable {
-    case unknown
-    case stopped
-    case recording
-}
+public typealias CameraRecordingPresentation = MobileCameraOnboardRecordingStateDto
 
 /// Identity of the camera transport that produced a media record.
-public enum CameraSourceKind: Equatable, Sendable {
-    case novatekR3Pro
-    case rtsp
-    case fixture
-}
+public typealias CameraSourceKind = MobileCameraSourceKindDto
 
 extension CameraSourceKind {
-    init(_ dto: MobileCameraSourceKindDto) {
-        switch dto {
-        case .novatekR3Pro:
-            self = .novatekR3Pro
-        case .rtsp:
-            self = .rtsp
-        case .fixture:
-            self = .fixture
-        }
-    }
-
-    public var mobileDto: MobileCameraSourceKindDto {
-        switch self {
-        case .novatekR3Pro:
-            .novatekR3Pro
-        case .rtsp:
-            .rtsp
-        case .fixture:
-            .fixture
-        }
-    }
+    public var mobileDto: MobileCameraSourceKindDto { self }
 }
 
 /// Result of a camera control request, kept distinct from recording readback.
@@ -106,45 +71,11 @@ extension CameraCommandStatusEvidence {
 }
 
 /// One bounded media record returned by the Rust Novatek parser.
-public struct CameraMediaEvidence: Equatable, Identifiable, Sendable {
-    public let name: String
-    public let path: String
-    public let sizeBytes: UInt64
-    public let timecode: UInt64
-    public let time: String
-    public let attributes: UInt32
+public typealias CameraMediaEvidence = MobileNovatekMediaEntryDto
 
+extension MobileNovatekMediaEntryDto: @retroactive Identifiable {
     /// The camera path is the stable identity of a media record.
     public var id: String { path }
-
-    public init(
-        name: String,
-        path: String,
-        sizeBytes: UInt64,
-        timecode: UInt64,
-        time: String,
-        attributes: UInt32
-    ) {
-        self.name = name
-        self.path = path
-        self.sizeBytes = sizeBytes
-        self.timecode = timecode
-        self.time = time
-        self.attributes = attributes
-    }
-}
-
-extension CameraMediaEvidence {
-    init(_ dto: MobileNovatekMediaEntryDto) {
-        self.init(
-            name: dto.name,
-            path: dto.path,
-            sizeBytes: dto.sizeBytes,
-            timecode: dto.timecode,
-            time: dto.time,
-            attributes: dto.attributes
-        )
-    }
 }
 
 /// The confidence available for the relationship between camera and phone
@@ -203,7 +134,7 @@ public struct CameraMediaReference: Equatable, Sendable {
     /// Projects Rust-owned provenance while retaining the local presentation URL.
     public init(provenance: MobileCameraMediaProvenanceDto, localURL: URL) {
         self.init(
-            source: CameraSourceKind(provenance.source),
+            source: provenance.source,
             cameraPath: provenance.cameraPath,
             localURL: localURL,
             sizeBytes: provenance.sizeBytes,
@@ -227,7 +158,7 @@ public struct CameraReadOnlyEvidence: Equatable, Sendable {
     }
     public var storagePresent: Bool { snapshot.storagePresent }
     public var media: [CameraMediaEvidence] {
-        (snapshot.media ?? []).map(CameraMediaEvidence.init)
+        snapshot.media ?? []
     }
 
     public var isMediaListLoaded: Bool { snapshot.media != nil }
@@ -291,16 +222,7 @@ public struct CameraReadOnlyEvidence: Equatable, Sendable {
                 MobileNovatekCommandStatusDto(commandId: $0.commandID, status: $0.status)
             },
             storagePresent: storagePresent,
-            media: media.map {
-                MobileNovatekMediaEntryDto(
-                    name: $0.name,
-                    path: $0.path,
-                    sizeBytes: $0.sizeBytes,
-                    timecode: $0.timecode,
-                    time: $0.time,
-                    attributes: $0.attributes
-                )
-            }
+            media: media
         )
     }
 

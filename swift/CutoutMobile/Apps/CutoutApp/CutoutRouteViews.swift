@@ -1514,17 +1514,6 @@ extension MelkLightingPeripheralState {
     }
 }
 
-extension MobileMelkLightingCommandStatusDto {
-    fileprivate var routeCommandStatus: MelkLightingCommandStatus {
-        switch self {
-        case .idle: .idle
-        case .requested: .requested
-        case .confirmed: .confirmed
-        case .unconfirmed: .unconfirmed
-        }
-    }
-}
-
 @MainActor
 @Observable
 final class LightingRouteModel {
@@ -1550,7 +1539,7 @@ final class LightingRouteModel {
     private var callbackGeneration = 0
 
     var commandStatus: MelkLightingCommandStatus {
-        routeSnapshot.commandStatus.routeCommandStatus
+        routeSnapshot.commandStatus
     }
 
     private var requestedState: MobileMelkLightingRestoreStateDto {
@@ -2160,12 +2149,7 @@ extension MelkLightingPeripheralState {
         var onCandidateRemoved: ((String) -> Void)?
 
         var commandStatus: MelkLightingCommandStatus {
-            switch core.snapshot().commandStatus {
-            case 0: .idle
-            case 1: .requested
-            case 2: .confirmed
-            default: .unconfirmed
-            }
+            mobileMelkCommandStatus(raw: core.snapshot().commandStatus)
         }
 
         private static func channel(_ short: UInt64) -> MobileBluetoothUuid {

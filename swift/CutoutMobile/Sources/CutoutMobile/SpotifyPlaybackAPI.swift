@@ -37,7 +37,7 @@ actor SpotifyPlaybackAPI {
         configuration.httpCookieStorage = nil
         configuration.timeoutIntervalForRequest = 10
         configuration.timeoutIntervalForResource = 10
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: NoRedirectURLSessionDelegate(), delegateQueue: nil)
     }()
 
     private static func sendRequest(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {

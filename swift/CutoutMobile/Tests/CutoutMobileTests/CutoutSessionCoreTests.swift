@@ -641,15 +641,19 @@ final class CutoutSessionCoreTests: XCTestCase {
         )
 
         XCTAssertFalse(
-            CutoutSessionRideMapPresentation.shouldPublishSnapshot(
-                current: current,
-                incoming: older
+            shouldPublishRideSnapshot(
+                currentRide: current.rideID,
+                incomingRide: older.rideID,
+                currentRevision: current.revision,
+                incomingRevision: older.revision
             )
         )
         XCTAssertTrue(
-            CutoutSessionRideMapPresentation.shouldPublishSnapshot(
-                current: current,
-                incoming: replacement
+            shouldPublishRideSnapshot(
+                currentRide: current.rideID,
+                incomingRide: replacement.rideID,
+                currentRevision: current.revision,
+                incomingRevision: replacement.revision
             )
         )
     }
@@ -685,7 +689,7 @@ final class CutoutSessionCoreTests: XCTestCase {
                 generation: CaptureGeneration(rawValue: UInt64(index + 1)),
                 outcome: outcome
             )
-            let effects = CutoutSessionLocationEffects(
+            let effects: CutoutSessionCore.LocationEffectsHook = (
                 recordCaptureUpdate: { received in
                     observations.withLock {
                         $0.events.append("capture")
@@ -1276,25 +1280,18 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     #if canImport(CoreBluetooth)
-        func testCoreBluetoothRestorationPolicyOptsInAndSelectsOnlySavedDevice() {
+        func testCoreBluetoothRestorationSelectsOnlySavedDevice() {
+            let defaults = UserDefaults(suiteName: #function)!
+            defer { defaults.removePersistentDomain(forName: #function) }
+            let store = DevicePickerSelectionStore(defaults: defaults)
+            store.save(platformIdentifier: "wheel-b")
+            let core = CutoutSessionCore(clock: MonotonicClock(), selectedDeviceStore: store)
             XCTAssertEqual(
-                CoreBluetoothRestorationPolicy.centralManagerOptions[CBCentralManagerOptionRestoreIdentifierKey]
-                    as? String,
-                "io.cutout.central"
-            )
-            XCTAssertEqual(
-                CoreBluetoothRestorationPolicy.selectedPlatformIdentifier(
-                    savedPlatformIdentifier: "wheel-b",
-                    restoredPlatformIdentifiers: ["wheel-a", "wheel-b"]
-                ),
+                core.prepareRestoredConnection(from: ["wheel-a", "wheel-b"]),
                 "wheel-b"
             )
-            XCTAssertNil(
-                CoreBluetoothRestorationPolicy.selectedPlatformIdentifier(
-                    savedPlatformIdentifier: "wheel-c",
-                    restoredPlatformIdentifiers: ["wheel-a", "wheel-b"]
-                )
-            )
+            store.save(platformIdentifier: "wheel-c")
+            XCTAssertNil(core.prepareRestoredConnection(from: ["wheel-a", "wheel-b"]))
         }
     #endif
 
@@ -1497,7 +1494,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         var events = [String]()
         let capture = CaptureRecorderSpy()
         capture.recordLinkUpResult = .failed
-        let effects = CutoutSessionNotificationEffects(
+        let effects: CutoutSessionCore.NotificationEffectsHook = (
             applyActions: { _ in
                 events.append("actions")
                 return []
@@ -1817,33 +1814,6 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertEqual(core.captureElapsedMilliseconds(since: startedAt), 2_001)
     }
 
-    func testReconnectTimerCancelsSupersededAndExplicitWork() {
-        let scheduler = RecordingReconnectScheduler()
-        let timer = ConnectionReconnectController(scheduler: scheduler)
-        var completed = [String]()
-
-        XCTAssertEqual(
-            timer.schedule(after: 200) { completed.append("first") },
-            ConnectionReconnectSchedule(delayMilliseconds: 200)
-        )
-        XCTAssertEqual(
-            timer.schedule(after: 500) { completed.append("second") },
-            ConnectionReconnectSchedule(delayMilliseconds: 500)
-        )
-
-        scheduler.runAll()
-        XCTAssertEqual(completed, ["second"])
-
-        XCTAssertEqual(
-            timer.schedule(after: 1_200) { completed.append("cancelled") },
-            ConnectionReconnectSchedule(delayMilliseconds: 1_200)
-        )
-        timer.cancel()
-        scheduler.runAll()
-
-        XCTAssertEqual(completed, ["second"])
-    }
-
     func testNordicNotificationUUIDsRemainFullWidthForPevcap() {
         let service = CBUUID(string: "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
         let notify = CBUUID(string: "6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
@@ -1861,7 +1831,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testObservedAdvertisementsUpdatePickerScanState() {
-        let scanUuids = Set(CoreBluetoothScanPolicy.aeroFalcon.serviceUuids)
+        let scanUuids = Set(coreBluetoothScanServiceUuids.compactMap(BluetoothUuid.init(coreBluetoothUuid:)))
         let requiredLegacy: [BluetoothUuid] = [
             .eucSerialFfe0, .vescSerialFff0, .vescNordicUartService, .backfireService,
         ]
@@ -2505,7 +2475,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             testScript: CutoutSessionTestScript(
                 candidate: scriptedAeroCandidate, telemetry: nil, connectionDelayMilliseconds: 60_000
             ),
-            reconnectScheduler: scheduler, reconnectJitter: { 0 }, captureRecorder: capture
+            reconnectScheduler: scheduler.schedule, reconnectJitter: { 0 }, captureRecorder: capture
         )
         defer { core.disconnectAndScan() }
         core.start()
@@ -2553,7 +2523,7 @@ final class CutoutSessionCoreTests: XCTestCase {
                 telemetry: nil,
                 connectionDelayMilliseconds: 60_000
             ),
-            reconnectScheduler: scheduler,
+            reconnectScheduler: scheduler.schedule,
             reconnectJitter: { 0 }
         )
         core.start()
@@ -2593,7 +2563,7 @@ final class CutoutSessionCoreTests: XCTestCase {
                 testScript: CutoutSessionTestScript(
                     candidate: candidate, telemetry: nil, connectionDelayMilliseconds: 60_000
                 ),
-                reconnectScheduler: scheduler,
+                reconnectScheduler: scheduler.schedule,
                 reconnectJitter: { 0 },
                 captureRecorder: capture
             )
@@ -2640,7 +2610,7 @@ final class CutoutSessionCoreTests: XCTestCase {
                 telemetry: nil,
                 connectionDelayMilliseconds: 60_000
             ),
-            reconnectScheduler: scheduler,
+            reconnectScheduler: scheduler.schedule,
             reconnectJitter: { 0 }
         )
         core.onReconnectScheduled = { scheduled in
@@ -2679,7 +2649,7 @@ final class CutoutSessionCoreTests: XCTestCase {
                 clock: MonotonicClock { MonotonicMilliseconds(1_000) },
                 testScript: CutoutSessionTestScript(
                     candidate: scriptedVescCandidate, telemetry: nil, connectionDelayMilliseconds: 60_000),
-                reconnectScheduler: scheduler,
+                reconnectScheduler: scheduler.schedule,
                 reconnectJitter: { 0 }
             )
             var reconnectCount = 0
@@ -2698,7 +2668,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             clock: MonotonicClock { MonotonicMilliseconds(1_000) },
             testScript: CutoutSessionTestScript(
                 candidate: scriptedVescCandidate, telemetry: nil, connectionDelayMilliseconds: 60_000),
-            reconnectScheduler: scheduler,
+            reconnectScheduler: scheduler.schedule,
             reconnectJitter: { 0 }
         )
         var reconnectCount = 0
@@ -2722,7 +2692,7 @@ final class CutoutSessionCoreTests: XCTestCase {
                 telemetry: nil,
                 connectionDelayMilliseconds: 60_000
             ),
-            reconnectScheduler: scheduler,
+            reconnectScheduler: scheduler.schedule,
             reconnectJitter: { 0 }
         )
 
@@ -2764,7 +2734,7 @@ final class CutoutSessionCoreTests: XCTestCase {
                 telemetry: nil,
                 connectionDelayMilliseconds: 60_000
             ),
-            reconnectScheduler: scheduler,
+            reconnectScheduler: scheduler.schedule,
             reconnectJitter: { 0 }
         )
 
@@ -3014,7 +2984,7 @@ final class CutoutSessionCoreTests: XCTestCase {
     func testNotificationAdmissionForwardsTheDecodedConnectionAttempt() throws {
         var observedAttempts = [ConnectionAttemptToken?]()
         var observedSpeeds = [MobileRideMapSpeedObservationDto?]()
-        let effects = CutoutSessionNotificationEffects(
+        let effects: CutoutSessionCore.NotificationEffectsHook = (
             applyActions: { _ in [] },
             observeRideMapConnection: { attempt, _, speed in
                 observedAttempts.append(attempt)
@@ -3176,7 +3146,7 @@ final class CutoutSessionCoreTests: XCTestCase {
 
     func testNotificationEffectsRunBeforeDisplayPublicationInOneCanonicalOrder() {
         var events = [String]()
-        let effects = CutoutSessionNotificationEffects(
+        let effects: CutoutSessionCore.NotificationEffectsHook = (
             applyActions: { _ in
                 events.append("actions")
                 return []
@@ -3217,7 +3187,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         var events = [String]()
         let capture = CaptureRecorderSpy()
         capture.onPublishFailure = { events.append("capture-failure") }
-        let effects = CutoutSessionNotificationEffects(
+        let effects: CutoutSessionCore.NotificationEffectsHook = (
             applyActions: { _ in
                 events.append("actions")
                 return [.failed]
@@ -3256,7 +3226,7 @@ final class CutoutSessionCoreTests: XCTestCase {
 
     func testLinkUpRunsSharedEffectsBeforeOneNonNotificationDisplayReduction() throws {
         var events = [String]()
-        let effects = CutoutSessionNotificationEffects(
+        let effects: CutoutSessionCore.NotificationEffectsHook = (
             applyActions: { _ in
                 events.append("actions")
                 return []
@@ -6398,7 +6368,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         let observed = Mutex((capture: Optional<PhoneLocationUpdate>.none, rideMap: Optional<PhoneLocationUpdate>.none))
         let recorded = expectation(description: "Both recording sinks completed")
         let published = expectation(description: "Normalized phone sample published")
-        let locationEffects = CutoutSessionLocationEffects(
+        let locationEffects: CutoutSessionCore.LocationEffectsHook = (
             recordCaptureUpdate: { update in
                 observed.withLock { $0.capture = update }
                 return CaptureLocationWriteResult(generation: nil, outcome: .accepted)
@@ -6620,27 +6590,25 @@ extension [EucRideVisibleFieldCoverage] {
     }
 }
 
-private final class RecordingReconnectScheduler: ConnectionReconnectScheduling {
-    private final class Token: ConnectionReconnectCancellable {
-        var isCancelled = false
-
-        func cancel() {
-            isCancelled = true
-        }
+private final class RecordingReconnectScheduler {
+    private final class Entry {
+        var cancelled = false
+        let operation: () -> Void
+        init(_ operation: @escaping () -> Void) { self.operation = operation }
     }
 
-    private var scheduled: [(token: Token, operation: () -> Void)] = []
+    private var entries: [Entry] = []
 
-    func schedule(after _: UInt64, operation: @escaping () -> Void) -> any ConnectionReconnectCancellable {
-        let token = Token()
-        scheduled.append((token, operation))
-        return token
+    func schedule(_ delayMilliseconds: UInt64, _ operation: @escaping () -> Void) -> () -> Void {
+        let entry = Entry(operation)
+        entries.append(entry)
+        return { entry.cancelled = true }
     }
 
     func runAll(includingCancelled: Bool = false) {
-        let scheduled = scheduled
-        self.scheduled.removeAll()
-        for entry in scheduled where includingCancelled || !entry.token.isCancelled {
+        let pending = entries
+        entries.removeAll()
+        for entry in pending where includingCancelled || !entry.cancelled {
             entry.operation()
         }
     }

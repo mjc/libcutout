@@ -267,22 +267,6 @@ private final class HeldNilInitialSnapshotQuery: LiveRideQuerying {
         state.currentSnapshot(atMs: atMs)
     }
 
-    func projectStoredPoints(
-        rideID: String,
-        budget: UInt32,
-        viewport: MobileGeoBoundsDto?,
-        privacy: MobileRideMapRoutePrivacyPolicy,
-        cancellation: MobileRideMapProjectionCancellation?
-    ) throws -> MobileRideMapRouteProjection {
-        try state.projectStoredPoints(
-            rideID: rideID,
-            budget: budget,
-            viewport: viewport,
-            privacy: privacy,
-            cancellation: cancellation
-        )
-    }
-
     func projectCurrentRoutePoints(
         budget: UInt32,
         rideID: String?,

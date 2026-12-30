@@ -397,8 +397,9 @@ final class LiveRideModelTests: XCTestCase {
         await model.restore()?.value
         XCTAssertNil(model.snapshot)
 
-        _ = try state.startGpsOnly(atMs: 1_000)
-        let paused = try state.pause(atMs: 2_000)
+        let started = try state.startGpsOnly(atMs: 1_000)
+        let paused = try await state.performLifecycleCommand(
+            event: .pause, expected: try XCTUnwrap(started.commandToken), atMs: 2_000)
         model.applySnapshot(paused)
         XCTAssertEqual(query.calls.withLock { $0 }, 0)
 
@@ -536,13 +537,15 @@ final class LiveRideModelTests: XCTestCase {
         await model.refreshDuration()?.value
         XCTAssertEqual(model.snapshot?.summary.durationMilliseconds, 3_000)
 
-        let paused = try state.pause(atMs: now.withLock { $0 })
+        let paused = try await state.performLifecycleCommand(
+            event: .pause, expected: try XCTUnwrap(started.commandToken), atMs: now.withLock { $0 })
         model.applyCommandSnapshot(paused, resetPoints: false)
         now.withLock { $0 = 9_000 }
         await model.refreshDuration()?.value
         XCTAssertEqual(model.snapshot?.summary.durationMilliseconds, 3_000)
 
-        let resumed = try state.resume(atMs: 10_000)
+        let resumed = try await state.performLifecycleCommand(
+            event: .resume, expected: try XCTUnwrap(paused.commandToken), atMs: 10_000)
         model.applyCommandSnapshot(resumed, resetPoints: false)
         now.withLock { $0 = 15_000 }
         await model.refreshDuration()?.value
@@ -557,7 +560,7 @@ final class LiveRideModelTests: XCTestCase {
 
     @MainActor
     func testVisiblePausedMapTickerRefreshesRustTelemetryHealthWithoutAdvancingDuration() async throws {
-        let (state, paused) = try await Self.pausedRideWithFreshTelemetry()
+        let (state, paused, connection, token) = try await Self.pausedRideWithFreshTelemetry()
         let now = Mutex<UInt64>(3_000)
         let query = CountingLiveRideQuery(state: state)
         let model = LiveRideModel(
@@ -581,7 +584,10 @@ final class LiveRideModelTests: XCTestCase {
         XCTAssertEqual(model.snapshot?.summary.durationMilliseconds, 1_200)
         XCTAssertEqual(model.snapshot?.rideID, paused.rideID)
 
-        XCTAssertEqual(try state.observeTelemetry(atMs: 5_000), .observed)
+        XCTAssertEqual(
+            try state.observeTelemetryForVerifiedConnection(
+                connectionState: connection, token: token, atMs: 5_000, speedObservation: nil),
+            .observed)
         now.withLock { $0 = 5_000 }
         await model.refreshDuration()?.value
         XCTAssertEqual(model.snapshot?.telemetryState, .associatedFresh)
@@ -590,7 +596,7 @@ final class LiveRideModelTests: XCTestCase {
 
     @MainActor
     func testPausedMapHealthQueriesSleepWhenHiddenOrBackgroundedAndCatchUpOnReturn() async throws {
-        let (state, paused) = try await Self.pausedRideWithFreshTelemetry()
+        let (state, paused, connection, token) = try await Self.pausedRideWithFreshTelemetry()
         let now = Mutex<UInt64>(4_201)
         let query = CountingLiveRideQuery(state: state)
         let model = LiveRideModel(
@@ -613,7 +619,10 @@ final class LiveRideModelTests: XCTestCase {
 
         model.setMapVisible(false)
         let callsWhenHidden = query.durationCalls.withLock { $0 }
-        XCTAssertEqual(try state.observeTelemetry(atMs: 5_000), .observed)
+        XCTAssertEqual(
+            try state.observeTelemetryForVerifiedConnection(
+                connectionState: connection, token: token, atMs: 5_000, speedObservation: nil),
+            .observed)
         now.withLock { $0 = 5_000 }
         let hiddenRefresh = model.refreshDuration()
         await hiddenRefresh?.value
@@ -644,7 +653,7 @@ final class LiveRideModelTests: XCTestCase {
     @MainActor
     func testInFlightPausedHealthResultCannotPublishAfterMapHidesOrSceneBackgrounds() async throws {
         for hidesMap in [true, false] {
-            let (state, paused) = try await Self.pausedRideWithFreshTelemetry()
+            let (state, paused, _, _) = try await Self.pausedRideWithFreshTelemetry()
             let queryEntered = expectation(description: "Rust evaluated the paused health snapshot")
             let release = DispatchSemaphore(value: 0)
             defer { release.signal() }
@@ -712,7 +721,7 @@ final class LiveRideModelTests: XCTestCase {
 
     @MainActor
     private static func pausedRideWithFreshTelemetry() async throws
-        -> (MobileRideMapState, MobileRideMapSnapshotDto)
+        -> (MobileRideMapState, MobileRideMapSnapshotDto, CutoutSessionStateHandle, ConnectionAttemptToken)
     {
         let state = MobileRideMapState()
         let started = try state.startGpsOnly(atMs: 1_000)
@@ -721,7 +730,6 @@ final class LiveRideModelTests: XCTestCase {
         let startedRecord = try XCTUnwrap(state.storedHistoryRide(rideID: started.rideID))
         let vehicle = startedRecord.candidateVehicle ?? "paused-map-wheel"
         let connection = CutoutSessionStateHandle()
-        defer { withExtendedLifetime(connection) {} }
         let token = try XCTUnwrap(
             connection.beginConnectionAttempt(platformIdentifier: vehicle, nowMs: 1_100).token
         )
@@ -740,12 +748,16 @@ final class LiveRideModelTests: XCTestCase {
         let settled = try await settleAdmission(state, admission)
         let associated = try XCTUnwrap(settled)
         XCTAssertEqual(try XCTUnwrap(associated.associatedVehicle), vehicle)
-        XCTAssertEqual(try state.observeTelemetry(atMs: 2_000), .observed)
-        let paused = try state.pause(atMs: 2_200)
+        XCTAssertEqual(
+            try state.observeTelemetryForVerifiedConnection(
+                connectionState: connection, token: token, atMs: 2_000, speedObservation: nil),
+            .observed)
+        let paused = try await state.performLifecycleCommand(
+            event: .pause, expected: try XCTUnwrap(associated.commandToken), atMs: 2_200)
         XCTAssertEqual(paused.associatedVehicle, vehicle)
         XCTAssertEqual(paused.telemetryState, .associatedFresh)
         XCTAssertEqual(paused.summary.durationMilliseconds, 1_200)
-        return (state, paused)
+        return (state, paused, connection, token)
     }
 
     private func point(sequence: UInt64) -> MobileRideMapPointDto {
@@ -781,22 +793,6 @@ private final class CountingLiveRideQuery: LiveRideQuerying {
         let snapshot = state.currentSnapshot(atMs: atMs)
         afterTimedSnapshot?()
         return snapshot
-    }
-
-    func projectStoredPoints(
-        rideID: String,
-        budget: UInt32,
-        viewport: MobileGeoBoundsDto?,
-        privacy: MobileRideMapRoutePrivacyPolicy,
-        cancellation: MobileRideMapProjectionCancellation?
-    ) throws -> MobileRideMapRouteProjection {
-        try state.projectStoredPoints(
-            rideID: rideID,
-            budget: budget,
-            viewport: viewport,
-            privacy: privacy,
-            cancellation: cancellation
-        )
     }
 
     func projectCurrentRoutePoints(
@@ -853,22 +849,6 @@ private final class HeldLiveRideQuery: LiveRideQuerying {
     func currentSnapshot(atMs: UInt64) -> MobileRideMapSnapshotDto? {
         guard !ignoreTimedSnapshots else { return nil }
         return state.currentSnapshot(atMs: atMs)
-    }
-
-    func projectStoredPoints(
-        rideID: String,
-        budget: UInt32,
-        viewport: MobileGeoBoundsDto?,
-        privacy: MobileRideMapRoutePrivacyPolicy,
-        cancellation: MobileRideMapProjectionCancellation?
-    ) throws -> MobileRideMapRouteProjection {
-        try state.projectStoredPoints(
-            rideID: rideID,
-            budget: budget,
-            viewport: viewport,
-            privacy: privacy,
-            cancellation: cancellation
-        )
     }
 
     func projectCurrentRoutePoints(
@@ -957,39 +937,6 @@ private final class HeldRestoreRideQuery: LiveRideQuerying {
 
     func currentSnapshot(atMs: UInt64) -> MobileRideMapSnapshotDto? {
         state.currentSnapshot(atMs: atMs)
-    }
-
-    func projectStoredPoints(
-        rideID: String,
-        budget: UInt32,
-        viewport: MobileGeoBoundsDto?,
-        privacy: MobileRideMapRoutePrivacyPolicy,
-        cancellation: MobileRideMapProjectionCancellation?
-    ) throws -> MobileRideMapRouteProjection {
-        restoreStarted.fulfill()
-        releaseRestore.wait()
-        let cancelled = cancellationObserved {
-            try state.projectStoredPoints(
-                rideID: rideID,
-                budget: budget,
-                viewport: viewport,
-                privacy: privacy,
-                cancellation: cancellation
-            )
-        }
-        tokensCancelled.withLock { $0 = (live: false, durable: cancelled) }
-        restoreFinished.fulfill()
-        return MobileRideMapRouteProjection(
-            points: [],
-            segments: [],
-            sourcePointCount: 0,
-            sourceSegmentCount: 0,
-            candidatePointCount: 0,
-            candidateSegmentCount: 0,
-            displayedSegmentCount: 0,
-            backgroundGapCount: 0,
-            presence: .emptyRide
-        )
     }
 
     func projectCurrentRoutePoints(

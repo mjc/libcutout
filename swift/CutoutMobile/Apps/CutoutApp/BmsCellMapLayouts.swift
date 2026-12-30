@@ -788,11 +788,7 @@ extension View {
 }
 
 func bmsLocalizedFallback(_ key: String, fallback: String, _ arguments: CVarArg...) -> String {
-    let resolved = localizedAppText(key, arguments: arguments, bundle: appLocalizationBundle, locale: .current)
-    if resolved == key {
-        return String(format: fallback, locale: .current, arguments: arguments)
-    }
-    return resolved
+    localizedAppText(key, fallback: fallback, arguments: arguments)
 }
 
 private struct OptionalAccessibilityIdentifier: ViewModifier {

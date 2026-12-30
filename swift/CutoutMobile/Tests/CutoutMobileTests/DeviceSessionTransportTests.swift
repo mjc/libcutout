@@ -46,11 +46,7 @@ final class DeviceSessionTransportTests: XCTestCase {
             sink.peripheralIsReadyToSendWithoutResponse()
             XCTAssertFalse(
                 sink.submittedWrites.contains(current), "Final native submission must reject the expired setpoint")
-            XCTAssertTrue(
-                transport.records.contains { record in
-                    if case .writeReceipt(_, _, .cancelled) = record { return true }
-                    return false
-                })
+            XCTAssertEqual(sink.deliveredReceipts.last, .cancelled)
             now.withLock { $0 = 3_151 }
             transport.handleTimer()
             XCTAssertFalse(
@@ -272,18 +268,15 @@ final class DeviceSessionTransportTests: XCTestCase {
                 .knownUnsent(queryId: query.queryId)
             )
             let lateNativeReceipt = try XCTUnwrap(sink.receipts.dropFirst().first)
-            let receiptCount = transport.records.count
+            let receiptCount = transport.liveRecordCount
             lateNativeReceipt(.submitted)
-            XCTAssertEqual(transport.records.count, receiptCount + 1)
+            XCTAssertEqual(transport.liveRecordCount, receiptCount + 1)
             XCTAssertEqual(
                 state.deviceSessionSnapshot().identity?.vescApplicationQuery,
                 .partialUncertain(queryId: query.queryId),
                 "Contrary late native evidence must replace a zero-submission claim without starting response time"
             )
             XCTAssertEqual(state.deviceSessionSnapshot().identity?.vescApplication, .pending)
-            guard case .writeReceipt(_, _, .submitted)? = transport.records.last else {
-                return XCTFail("The late actual submission receipt must remain in transport evidence")
-            }
         }
     }
 
@@ -465,11 +458,7 @@ final class DeviceSessionTransportTests: XCTestCase {
             XCTAssertEqual(setting.transport, .submitted)
             XCTAssertEqual(setting.status, .sentWithoutConfirmation)
             XCTAssertNil(setting.current)
-            XCTAssertTrue(
-                transport.records.contains { record in
-                    if case .writeReceipt(_, _, .submitted) = record { return true }
-                    return false
-                })
+            XCTAssertTrue(sink.deliveredReceipts.contains(.submitted))
         }
     }
 
@@ -533,11 +522,7 @@ final class DeviceSessionTransportTests: XCTestCase {
                     else { return nil }
                     return operationID
                 }.first)
-            XCTAssertTrue(
-                transport.records.contains { record in
-                    if case .writeReceipt(_, _, .rejected) = record { return true }
-                    return false
-                })
+            XCTAssertTrue(sink.deliveredReceipts.contains(.rejected))
             XCTAssertFalse(
                 state.settingReadTransportIsCurrent(
                     token: transport.token, operationId: readOperationID, monotonicMs: 100))
@@ -580,11 +565,7 @@ final class DeviceSessionTransportTests: XCTestCase {
                     return operationID
                 }.first)
             sink.cancelQueuedWrites()
-            XCTAssertTrue(
-                transport.records.contains { record in
-                    if case .writeReceipt(_, _, .cancelled) = record { return true }
-                    return false
-                })
+            XCTAssertTrue(sink.deliveredReceipts.contains(.cancelled))
             XCTAssertFalse(
                 state.settingReadTransportIsCurrent(
                     token: transport.token, operationId: readOperationID, monotonicMs: 100))
@@ -1274,6 +1255,7 @@ private final class TransportSink: CoreBluetoothOperationSink {
     var clears = 0
     var onSubscribe: ((BluetoothUuid) -> Void)?
     var dispositions: [CoreBluetoothWriteDisposition] = []
+    var deliveredReceipts: [CoreBluetoothWriteDisposition] = []
     var receipts: [(CoreBluetoothWriteDisposition) -> Void] = []
     var submittedWrites: [Data] = []
     var priorities: [CoreBluetoothWritePriority] = []
@@ -1288,17 +1270,21 @@ private final class TransportSink: CoreBluetoothOperationSink {
         channel: BluetoothUuid, bytes: Data, priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
         onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
     ) -> CoreBluetoothWriteDisposition {
+        let trackedReceipt: (CoreBluetoothWriteDisposition) -> Void = { [weak self] disposition in
+            self?.deliveredReceipts.append(disposition)
+            onReceipt(disposition)
+        }
         guard isCurrent() else {
-            onReceipt(.cancelled)
+            trackedReceipt(.cancelled)
             return .cancelled
         }
         writes.append(bytes)
         priorities.append(priority)
-        receipts.append(onReceipt)
+        receipts.append(trackedReceipt)
         let disposition = dispositions.isEmpty ? .submitted : dispositions.removeFirst()
-        if disposition == .queued { pending.append((bytes, isCurrent, onReceipt)) }
+        if disposition == .queued { pending.append((bytes, isCurrent, trackedReceipt)) }
         if disposition == .submitted { submittedWrites.append(bytes) }
-        onReceipt(disposition)
+        trackedReceipt(disposition)
         return disposition
     }
     func disconnect() {}

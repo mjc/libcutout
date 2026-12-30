@@ -32,7 +32,6 @@
 		CA9400000000000000000003 /* Apps/CutoutApp/CaptureSubmissionSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA9400000000000000000004 /* Apps/CutoutApp/CaptureSubmissionSection.swift */; };
 		D65000000000000000000001 /* Apps/CutoutApp/MusicFeatureModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D65000000000000000000002 /* Apps/CutoutApp/MusicFeatureModel.swift */; };
 		30000000000000000000000C /* Apps/CutoutApp/DeviceGlyphs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40000000000000000000000C /* Apps/CutoutApp/DeviceGlyphs.swift */; };
-		30000000000000000000000D /* Apps/CutoutApp/DevicePickerControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40000000000000000000000D /* Apps/CutoutApp/DevicePickerControls.swift */; };
 		30000000000000000000000E /* Apps/CutoutApp/DevicePickerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40000000000000000000000E /* Apps/CutoutApp/DevicePickerViews.swift */; };
 		30000000000000000000000F /* Apps/CutoutApp/CaptureDeviceSelectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40000000000000000000000F /* Apps/CutoutApp/CaptureDeviceSelectionView.swift */; };
 		300000000000000000000011 /* Apps/CutoutApp/EucRideViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000011 /* Apps/CutoutApp/EucRideViews.swift */; };
@@ -54,7 +53,6 @@
 		BCA771000000000000000001 /* Apps/CutoutApp/BatteryCapacitySetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCA771000000000000000002 /* Apps/CutoutApp/BatteryCapacitySetupView.swift */; };
 		30000000000000000000001D /* Apps/CutoutApp/CaptureQuickLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40000000000000000000001D /* Apps/CutoutApp/CaptureQuickLabel.swift */; };
 		30000000000000000000001E /* Apps/CutoutApp/CutoutSessionDriving.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40000000000000000000001E /* Apps/CutoutApp/CutoutSessionDriving.swift */; };
-		300000000000000000000031 /* Apps/CutoutApp/CutoutSessionCallbackRegistrar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000031 /* Apps/CutoutApp/CutoutSessionCallbackRegistrar.swift */; };
 		300000000000000000000032 /* Apps/CutoutApp/RideHistoryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000032 /* Apps/CutoutApp/RideHistoryModel.swift */; };
 		300000000000000000000034 /* Apps/CutoutApp/LiveRideModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000034 /* Apps/CutoutApp/LiveRideModel.swift */; };
 		300000000000000000000035 /* Apps/CutoutApp/AppRideMapError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000035 /* Apps/CutoutApp/AppRideMapError.swift */; };
@@ -225,7 +223,6 @@
 		CA9400000000000000000004 /* Apps/CutoutApp/CaptureSubmissionSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/CaptureSubmissionSection.swift; sourceTree = SOURCE_ROOT; };
 		D65000000000000000000002 /* Apps/CutoutApp/MusicFeatureModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/MusicFeatureModel.swift; sourceTree = SOURCE_ROOT; };
 		40000000000000000000000C /* Apps/CutoutApp/DeviceGlyphs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/DeviceGlyphs.swift; sourceTree = SOURCE_ROOT; };
-		40000000000000000000000D /* Apps/CutoutApp/DevicePickerControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/DevicePickerControls.swift; sourceTree = SOURCE_ROOT; };
 		40000000000000000000000E /* Apps/CutoutApp/DevicePickerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/DevicePickerViews.swift; sourceTree = SOURCE_ROOT; };
 		40000000000000000000000F /* Apps/CutoutApp/CaptureDeviceSelectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/CaptureDeviceSelectionView.swift; sourceTree = SOURCE_ROOT; };
 		400000000000000000000011 /* Apps/CutoutApp/EucRideViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/EucRideViews.swift; sourceTree = SOURCE_ROOT; };
@@ -247,7 +244,6 @@
 		BCA771000000000000000002 /* Apps/CutoutApp/BatteryCapacitySetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/BatteryCapacitySetupView.swift; sourceTree = SOURCE_ROOT; };
 		40000000000000000000001D /* Apps/CutoutApp/CaptureQuickLabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/CaptureQuickLabel.swift; sourceTree = SOURCE_ROOT; };
 		40000000000000000000001E /* Apps/CutoutApp/CutoutSessionDriving.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/CutoutSessionDriving.swift; sourceTree = SOURCE_ROOT; };
-		400000000000000000000031 /* Apps/CutoutApp/CutoutSessionCallbackRegistrar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/CutoutSessionCallbackRegistrar.swift; sourceTree = SOURCE_ROOT; };
 		400000000000000000000032 /* Apps/CutoutApp/RideHistoryModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/RideHistoryModel.swift; sourceTree = SOURCE_ROOT; };
 		400000000000000000000034 /* Apps/CutoutApp/LiveRideModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/LiveRideModel.swift; sourceTree = SOURCE_ROOT; };
 		400000000000000000000035 /* Apps/CutoutApp/AppRideMapError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/AppRideMapError.swift; sourceTree = SOURCE_ROOT; };
@@ -457,7 +453,6 @@
 				400000000000000000000033 /* Apps/CutoutApp/RideMapMetricFormatting.swift */,
 				40000000000000000000001D /* Apps/CutoutApp/CaptureQuickLabel.swift */,
 				40000000000000000000001E /* Apps/CutoutApp/CutoutSessionDriving.swift */,
-				400000000000000000000031 /* Apps/CutoutApp/CutoutSessionCallbackRegistrar.swift */,
 				400000000000000000000032 /* Apps/CutoutApp/RideHistoryModel.swift */,
 				400000000000000000000034 /* Apps/CutoutApp/LiveRideModel.swift */,
 				400000000000000000000035 /* Apps/CutoutApp/AppRideMapError.swift */,
@@ -482,7 +477,6 @@
 				CA9400000000000000000004 /* Apps/CutoutApp/CaptureSubmissionSection.swift */,
 				D65000000000000000000002 /* Apps/CutoutApp/MusicFeatureModel.swift */,
 				40000000000000000000000C /* Apps/CutoutApp/DeviceGlyphs.swift */,
-				40000000000000000000000D /* Apps/CutoutApp/DevicePickerControls.swift */,
 				40000000000000000000000E /* Apps/CutoutApp/DevicePickerViews.swift */,
 				40000000000000000000000F /* Apps/CutoutApp/CaptureDeviceSelectionView.swift */,
 				400000000000000000000011 /* Apps/CutoutApp/EucRideViews.swift */,
@@ -816,7 +810,6 @@
 				300000000000000000000033 /* Apps/CutoutApp/RideMapMetricFormatting.swift in Sources */,
 				30000000000000000000001D /* Apps/CutoutApp/CaptureQuickLabel.swift in Sources */,
 				30000000000000000000001E /* Apps/CutoutApp/CutoutSessionDriving.swift in Sources */,
-				300000000000000000000031 /* Apps/CutoutApp/CutoutSessionCallbackRegistrar.swift in Sources */,
 				300000000000000000000032 /* Apps/CutoutApp/RideHistoryModel.swift in Sources */,
 				300000000000000000000034 /* Apps/CutoutApp/LiveRideModel.swift in Sources */,
 				300000000000000000000035 /* Apps/CutoutApp/AppRideMapError.swift in Sources */,
@@ -841,7 +834,6 @@
 				CA9400000000000000000003 /* Apps/CutoutApp/CaptureSubmissionSection.swift in Sources */,
 				D65000000000000000000001 /* Apps/CutoutApp/MusicFeatureModel.swift in Sources */,
 				30000000000000000000000C /* Apps/CutoutApp/DeviceGlyphs.swift in Sources */,
-				30000000000000000000000D /* Apps/CutoutApp/DevicePickerControls.swift in Sources */,
 				30000000000000000000000E /* Apps/CutoutApp/DevicePickerViews.swift in Sources */,
 				30000000000000000000000F /* Apps/CutoutApp/CaptureDeviceSelectionView.swift in Sources */,
 				300000000000000000000011 /* Apps/CutoutApp/EucRideViews.swift in Sources */,

@@ -84,22 +84,11 @@ struct RideMapCanvasView: View {
     var previouslyFittedCameraID: String? = nil
     var cameraFitDidApply: (String) -> Void = { _ in }
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ResolvedRideCockpitPalette private var palette
     @State private var segmentPaths = [SegmentPath]()
     @State private var contextSegmentPaths = [ContextSegmentPath]()
     @State private var renderedKey: PathKey?
     @State private var fittedRouteID: String?
-
-    private var palette: RideCockpitPaletteTokens {
-        environmentPalette
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
-    }
 
     static func markerOffsets(
         for coordinates: [CLLocationCoordinate2D],

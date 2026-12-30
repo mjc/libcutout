@@ -215,27 +215,6 @@ struct IdentificationProbeTransportCoordinator {
     }
 }
 
-enum CoreBluetoothRestorationPolicy {
-    static let restorationIdentifier = "io.cutout.central"
-
-    static var centralManagerOptions: [String: Any] {
-        [CBCentralManagerOptionRestoreIdentifierKey: restorationIdentifier]
-    }
-
-    static func selectedPlatformIdentifier(
-        savedPlatformIdentifier: String?,
-        restoredPlatformIdentifiers: [String]
-    ) -> String? {
-        guard
-            let savedPlatformIdentifier,
-            restoredPlatformIdentifiers.contains(savedPlatformIdentifier)
-        else {
-            return nil
-        }
-        return savedPlatformIdentifier
-    }
-}
-
 #if DEBUG
     public enum CutoutSessionTestInitialBluetoothState: Sendable {
         case scanning
@@ -535,12 +514,28 @@ public final class CutoutSessionCore: NSObject {
     private var vehicleKindRestoreTask: Task<Void, Never>?
     private var vescDrivetrainRestore: (token: ConnectionAttemptToken, task: Task<Void, Never>)?
     private var publishedDeviceSessionSnapshot: MobileDeviceSessionSnapshotDto?
-    private let injectedNotificationEffects: CutoutSessionNotificationEffects?
-    private let injectedLocationEffects: CutoutSessionLocationEffects?
+    #if DEBUG
+        typealias LocationEffectsHook = (
+            recordCaptureUpdate: @Sendable (PhoneLocationUpdate) -> CaptureLocationWriteResult,
+            ingestRideMapUpdate: @Sendable (PhoneLocationUpdate) -> Void,
+            handleCaptureResult: @Sendable (CaptureLocationWriteResult) -> Void
+        )
+        typealias NotificationEffectsHook = (
+            applyActions: ([SessionAction]) -> [MobileCaptureWriteOutcomeDto],
+            observeRideMapConnection: (
+                ConnectionAttemptToken?, MonotonicMilliseconds, MobileRideMapSpeedObservationDto?
+            ) -> Void,
+            persistBmsSamples: ([BmsRawVoltageObservation]) -> Void,
+            reduceDisplayState: (
+                RideDisplayState, TelemetrySnapshot?, MonotonicMilliseconds, RideDisplayUpdateKind
+            ) -> RideDisplayState
+        )
+        private let notificationEffectsHook: NotificationEffectsHook?
+        private let locationEffectsHook: LocationEffectsHook?
+    #endif
     private let injectedCaptureRecorder: (any CutoutSessionCaptureRecording)?
-    private let injectedDisplayPublisher: (any CutoutSessionDisplayPublishing)?
     private let injectedPhoneLocationAdapter: (any CutoutSessionPhoneLocationAdapting)?
-    private let injectedRideMapRecorder: (any CutoutSessionRideMapRecording)?
+    private let injectedRideMapRecorder: CutoutSessionRideMapRecorder?
     private var central: CBCentralManager?
     private var peripheral: CBPeripheral?
     private var connectionAttempt: CoreBluetoothConnectionAttempt?
@@ -586,7 +581,8 @@ public final class CutoutSessionCore: NSObject {
     private var pendingSavedConnectTimeoutWorkItem: DispatchWorkItem?
     private let savedVehicleConnectTimeoutMilliseconds: UInt64?
     private var admittedRetryTokenForPreparation: ConnectionAttemptToken?
-    private let reconnectController: ConnectionReconnectController
+    private let reconnectScheduler: (UInt64, @escaping () -> Void) -> () -> Void
+    private var cancelPendingReconnectWork: (() -> Void)?
     private let reconnectJitter: () -> Double
     private lazy var captureRecorder: any CutoutSessionCaptureRecording =
         injectedCaptureRecorder
@@ -614,57 +610,19 @@ public final class CutoutSessionCore: NSObject {
     private let identificationProbeTransport: IdentificationProbeTransportCoordinator
     private var begodeProbeExpiryWorkItem: DispatchWorkItem?
     private var protocolDetectionExpiryWorkItem: DispatchWorkItem?
-    private lazy var displayPublisher: any CutoutSessionDisplayPublishing =
-        injectedDisplayPublisher
-        ?? CutoutSessionDisplayPublisher(
-            clock: clock,
-            backgroundIntervalMilliseconds: rustSessionState.rideSessionSnapshot().staleAfterMs / 2,
-            onDisplayStateChange: { [weak self] value in
-                guard let self else { return }
-                self.onDisplayStateChange?(self.displayStateWithLogicalRide(value))
-            },
-            onRecord: { [weak self] message in
-                self?.onRecord?(message)
-            }
-        )
-    private lazy var notificationEffects: CutoutSessionNotificationEffects =
-        injectedNotificationEffects
-        ?? CutoutSessionNotificationEffects(
-            applyActions: { [weak self] actions in
-                actions.compactMap { self?.applySessionAction($0) }
-            },
-            observeRideMapConnection: { [weak self] token, receivedAt, speedObservation in
-                self?.observeRideMapConnection(
-                    at: receivedAt, token: token, speedObservation: speedObservation)
-            },
-            persistBmsSamples: { [weak self] observations in
-                self?.persistBmsSamples(observations)
-            },
-            reduceDisplayState: { state, snapshot, receivedAt, updateKind in
-                switch updateKind {
-                case .linkUp:
-                    state.reducingLinkUpSnapshot(snapshot, receivedAt: receivedAt)
-                case .notification:
-                    state.reducing(snapshot: snapshot, receivedAt: receivedAt)
-                }
-            }
-        )
-    private lazy var locationEffects: CutoutSessionLocationEffects =
-        injectedLocationEffects
-        ?? CutoutSessionLocationEffects(
-            recordCaptureUpdate: { [reference = WeakCutoutSessionCoreReference(self)] update in
-                reference.value?.captureRecorder.recordLocationUpdate(update)
-                    ?? CaptureLocationWriteResult(generation: nil, outcome: .accepted)
-            },
-            ingestRideMapUpdate: { [reference = WeakCutoutSessionCoreReference(self)] update in
-                reference.value?.rideMapRecorder.ingestLocation(update)
-            },
-            handleCaptureResult: { [reference = WeakCutoutSessionCoreReference(self)] result in
-                reference.value?.handleCaptureLocationWriteResult(result)
-            }
-        )
+    private lazy var displayPublisher = CutoutSessionDisplayPublisher(
+        clock: clock,
+        backgroundIntervalMilliseconds: rustSessionState.rideSessionSnapshot().staleAfterMs / 2,
+        onDisplayStateChange: { [weak self] value in
+            guard let self else { return }
+            self.onDisplayStateChange?(self.displayStateWithLogicalRide(value))
+        },
+        onRecord: { [weak self] message in
+            self?.onRecord?(message)
+        }
+    )
     private let rideMapStateForInitialization: MobileRideMapState?
-    private lazy var rideMapRecorder: any CutoutSessionRideMapRecording = {
+    private lazy var rideMapRecorder: CutoutSessionRideMapRecorder = {
         guard let injectedRideMapRecorder else {
             let reference = WeakCutoutSessionCoreReference(self)
             return CutoutSessionRideMapRecorder(
@@ -756,20 +714,7 @@ public final class CutoutSessionCore: NSObject {
                 reference.value?.publishRideMapAvailabilityOnMain()
             }
         )
-    @MainActor private lazy var rideMapPresentation = CutoutSessionRideMapPresentation(
-        onSnapshot: { [weak self] snapshot in
-            self?.publishOnMain { self?.onRideMapSnapshotChange?(snapshot) }
-        },
-        onDecision: { [weak self] snapshot, decision in
-            self?.publishOnMain { self?.onRideMapDecisionChange?(snapshot, decision) }
-        },
-        onError: { [weak self] event in
-            self?.publishOnMain { self?.onRideMapErrorChange?(event) }
-        },
-        onAvailability: { [weak self] availability in
-            self?.publishOnMain { self?.onRideMapAvailabilityChange?(availability) }
-        }
-    )
+    @MainActor private var latestRideMapSnapshot: MobileRideMapSnapshotDto?
     private var didResolveBluetoothRestoration = false
     #if DEBUG
         /// Immutable script facts for explicit Simulator fixture diagnostics; never queries transport/storage.
@@ -840,18 +785,17 @@ public final class CutoutSessionCore: NSObject {
         init(
             clock: MonotonicClock,
             testScript: CutoutSessionTestScript? = nil,
-            reconnectScheduler: (any ConnectionReconnectScheduling)? = nil,
+            reconnectScheduler: ((UInt64, @escaping () -> Void) -> () -> Void)? = nil,
             reconnectJitter: @escaping () -> Double = { Double.random(in: 0...1) },
             selectedDeviceStore: DevicePickerSelectionStore = DevicePickerSelectionStore(),
             wallClock: @escaping @Sendable () -> Date = { Date() },
             rideMapState: MobileRideMapState? = nil,
             database: RideDatabaseHandle? = nil,
-            notificationEffects: CutoutSessionNotificationEffects? = nil,
-            locationEffects: CutoutSessionLocationEffects? = nil,
+            notificationEffects: NotificationEffectsHook? = nil,
+            locationEffects: LocationEffectsHook? = nil,
             captureRecorder: (any CutoutSessionCaptureRecording)? = nil,
-            displayPublisher: (any CutoutSessionDisplayPublishing)? = nil,
             phoneLocationAdapter: (any CutoutSessionPhoneLocationAdapting)? = nil,
-            rideMapRecorder: (any CutoutSessionRideMapRecording)? = nil,
+            rideMapRecorder: CutoutSessionRideMapRecorder? = nil,
             savedVehicleConnectTimeoutMilliseconds: UInt64? = nil,
             bleQueue: DispatchQueue = DispatchQueue(label: "io.cutout.corebluetooth")
         ) {
@@ -872,14 +816,20 @@ public final class CutoutSessionCore: NSObject {
             self.bleQueue = bleQueue
             self.testScript = testScript
             self.captureDirectoryForTesting = testScript.map { _ in FileManager.default.temporaryDirectory }
-            self.reconnectController = ConnectionReconnectController(
-                scheduler: reconnectScheduler ?? DispatchQueueReconnectScheduler(queue: bleQueue))
+            self.reconnectScheduler =
+                reconnectScheduler ?? { delayMilliseconds, operation in
+                    let workItem = DispatchWorkItem(block: operation)
+                    bleQueue.asyncAfter(
+                        deadline: .now() + .milliseconds(Int(delayMilliseconds)),
+                        execute: workItem
+                    )
+                    return { workItem.cancel() }
+                }
             self.reconnectJitter = reconnectJitter
             self.selectedDeviceStore = selectedDeviceStore
-            self.injectedNotificationEffects = notificationEffects
-            self.injectedLocationEffects = locationEffects
+            self.notificationEffectsHook = notificationEffects
+            self.locationEffectsHook = locationEffects
             self.injectedCaptureRecorder = captureRecorder
-            self.injectedDisplayPublisher = displayPublisher
             self.injectedPhoneLocationAdapter = phoneLocationAdapter
             self.injectedRideMapRecorder = rideMapRecorder
             self.savedVehicleConnectTimeoutMilliseconds = savedVehicleConnectTimeoutMilliseconds
@@ -910,14 +860,17 @@ public final class CutoutSessionCore: NSObject {
             let bleQueue = DispatchQueue(label: "io.cutout.corebluetooth")
             self.bleQueue = bleQueue
             self.rideMapStateForInitialization = rideMapState
-            self.reconnectController = ConnectionReconnectController(
-                scheduler: DispatchQueueReconnectScheduler(queue: bleQueue))
+            self.reconnectScheduler = { delayMilliseconds, operation in
+                let workItem = DispatchWorkItem(block: operation)
+                bleQueue.asyncAfter(
+                    deadline: .now() + .milliseconds(Int(delayMilliseconds)),
+                    execute: workItem
+                )
+                return { workItem.cancel() }
+            }
             self.reconnectJitter = { Double.random(in: 0...1) }
             self.selectedDeviceStore = selectedDeviceStore
-            self.injectedNotificationEffects = nil
-            self.injectedLocationEffects = nil
             self.injectedCaptureRecorder = nil
-            self.injectedDisplayPublisher = nil
             self.injectedPhoneLocationAdapter = nil
             self.injectedRideMapRecorder = nil
             self.savedVehicleConnectTimeoutMilliseconds = nil
@@ -939,7 +892,6 @@ public final class CutoutSessionCore: NSObject {
         // Initialize immutable recording sinks before the location owner can call them.
         _ = captureRecorder
         _ = rideMapRecorder
-        _ = locationEffects
         phoneLocationAdapter.start()
         let queue = bleQueue
         let reference = WeakCutoutSessionCoreReference(self)
@@ -965,7 +917,7 @@ public final class CutoutSessionCore: NSObject {
                 central = CBCentralManager(
                     delegate: self,
                     queue: bleQueue,
-                    options: CoreBluetoothRestorationPolicy.centralManagerOptions
+                    options: [CBCentralManagerOptionRestoreIdentifierKey: "io.cutout.central"]
                 )
             #else
                 central = CBCentralManager(delegate: self, queue: bleQueue)
@@ -1103,7 +1055,7 @@ public final class CutoutSessionCore: NSObject {
         if let central, central.state == .poweredOn {
             if !central.isScanning {
                 central.scanForPeripherals(
-                    withServices: CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids
+                    withServices: coreBluetoothScanServiceUuids
                 )
                 record("central_scan=\(central.isScanning)")
             }
@@ -1465,7 +1417,7 @@ public final class CutoutSessionCore: NSObject {
             guard let central = self.central, central.state == .poweredOn else { return }
             if !central.isScanning {
                 central.scanForPeripherals(
-                    withServices: CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids)
+                    withServices: coreBluetoothScanServiceUuids)
                 self.record("central_nearby_scan=\(central.isScanning)")
             }
             self.scanState = DevicePickerScanState(
@@ -2211,7 +2163,7 @@ public final class CutoutSessionCore: NSObject {
         #endif
         publishScanState()
         setPhase(.scanning)
-        central?.scanForPeripherals(withServices: CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids)
+        central?.scanForPeripherals(withServices: coreBluetoothScanServiceUuids)
     }
 
     @discardableResult
@@ -2256,21 +2208,34 @@ public final class CutoutSessionCore: NSObject {
         let bmsObservations = step.actions.compactMap { action in
             action.kind == .bmsSnapshot ? action.bmsSnapshot : nil
         }.flatMap(\.rawObservations)
-        let captureOutcomes = notificationEffects.applyActions(step.actions)
-        let snapshot = step.snapshot
-        notificationEffects.observeRideMapConnection(
-            step.connectionAttempt,
-            receivedAt,
-            step.speedObservation
-        )
-        notificationEffects.persistBmsSamples(bmsObservations)
-        displayState = notificationEffects.reduceDisplayState(
-            displayState,
-            snapshot,
-            receivedAt,
-            displayUpdateKind
-        )
-        hasObservedSpeedSnapshot = hasObservedSpeedSnapshot || snapshot?.speed?.value != nil
+        let captureOutcomes: [MobileCaptureWriteOutcomeDto]
+        #if DEBUG
+            if let hook = notificationEffectsHook {
+                captureOutcomes = hook.applyActions(step.actions)
+                hook.observeRideMapConnection(step.connectionAttempt, receivedAt, step.speedObservation)
+                hook.persistBmsSamples(bmsObservations)
+                displayState = hook.reduceDisplayState(displayState, step.snapshot, receivedAt, displayUpdateKind)
+            } else {
+                captureOutcomes = step.actions.compactMap { applySessionAction($0) }
+                observeRideMapConnection(
+                    at: receivedAt, token: step.connectionAttempt, speedObservation: step.speedObservation)
+                persistBmsSamples(bmsObservations)
+                displayState =
+                    displayUpdateKind == .linkUp
+                    ? displayState.reducingLinkUpSnapshot(step.snapshot, receivedAt: receivedAt)
+                    : displayState.reducing(snapshot: step.snapshot, receivedAt: receivedAt)
+            }
+        #else
+            captureOutcomes = step.actions.compactMap { applySessionAction($0) }
+            observeRideMapConnection(
+                at: receivedAt, token: step.connectionAttempt, speedObservation: step.speedObservation)
+            persistBmsSamples(bmsObservations)
+            displayState =
+                displayUpdateKind == .linkUp
+                ? displayState.reducingLinkUpSnapshot(step.snapshot, receivedAt: receivedAt)
+                : displayState.reducing(snapshot: step.snapshot, receivedAt: receivedAt)
+        #endif
+        hasObservedSpeedSnapshot = hasObservedSpeedSnapshot || step.snapshot?.speed?.value != nil
         publishDeviceSessionSnapshot(rustSessionState.deviceSessionSnapshot())
         publishDisplayState()
         publishPhoneAlarmActionsAvailable()
@@ -2530,10 +2495,8 @@ public final class CutoutSessionCore: NSObject {
 
     func prepareRestoredConnection(from restoredPlatformIdentifiers: [String]) -> String? {
         guard
-            let selectedIdentifier = CoreBluetoothRestorationPolicy.selectedPlatformIdentifier(
-                savedPlatformIdentifier: selectedDeviceStore.platformIdentifier,
-                restoredPlatformIdentifiers: restoredPlatformIdentifiers
-            )
+            let selectedIdentifier = selectedDeviceStore.platformIdentifier,
+            restoredPlatformIdentifiers.contains(selectedIdentifier)
         else {
             return nil
         }
@@ -2676,7 +2639,6 @@ public final class CutoutSessionCore: NSObject {
             )
             liveOwner = owner
             attachSettingsCallback()
-            owner.recordInventory(CoreBluetoothGattInventory(services: peripheral.services ?? []))
             applyLinkUpStep(try owner.handleLinkUp(at: clock.now()))
         } catch {
             setPhase(.failed(.sessionFailed(error.sessionMessage)))
@@ -2769,7 +2731,7 @@ public final class CutoutSessionCore: NSObject {
             _ = rustSessionState.disconnectConnectionAttempt()
             connectionAttempt = nil
             setPhase(.scanning)
-            central?.scanForPeripherals(withServices: CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids)
+            central?.scanForPeripherals(withServices: coreBluetoothScanServiceUuids)
             return
         }
 
@@ -2823,9 +2785,10 @@ public final class CutoutSessionCore: NSObject {
             }
             record("reconnect_attempt=\(retry.attempt) delay_ms=\(delay)")
         case .exhausted:
-            reconnectController.cancel()
+            cancelPendingReconnectWork?()
+            cancelPendingReconnectWork = nil
             setPhase(.failed(.connectFailed(error.sessionMessage)))
-            central?.scanForPeripherals(withServices: CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids)
+            central?.scanForPeripherals(withServices: coreBluetoothScanServiceUuids)
         case .rejected:
             break
         }
@@ -2839,7 +2802,8 @@ public final class CutoutSessionCore: NSObject {
     ) -> UInt64 {
         let now = clock.now().rawValue
         let delay = retry.deadlineMs > now ? retry.deadlineMs - now : 0
-        _ = reconnectController.schedule(after: delay) { [weak self] in
+        cancelPendingReconnectWork?()
+        cancelPendingReconnectWork = reconnectScheduler(delay) { [weak self] in
             guard let self else { return }
             self.onBleQueue {
                 guard self.connectionSnapshot.generation == connectionGeneration
@@ -2880,7 +2844,8 @@ public final class CutoutSessionCore: NSObject {
     }
 
     private func cancelPendingReconnect() {
-        reconnectController.cancel()
+        cancelPendingReconnectWork?()
+        cancelPendingReconnectWork = nil
         if let token = rustSessionState.linkView().retry?.token {
             _ = rustSessionState.cancelConnectionRetry(token: token)
         }
@@ -3102,14 +3067,22 @@ public final class CutoutSessionCore: NSObject {
                     context: MobileRideMapErrorContext(snapshot: outcome.snapshot)
                 )
             case .pending, .accepted, .rejected, .ignored:
-                rideMapPresentation.publishDecision(outcome.decision, for: outcome.snapshot)
+                publishOnMain { self.onRideMapDecisionChange?(outcome.snapshot, outcome.decision) }
             }
         }
     }
 
     @MainActor
     private func publishRideMapSnapshot(_ snapshot: MobileRideMapSnapshotDto) {
-        rideMapPresentation.publishSnapshot(snapshot)
+        if shouldPublishRideSnapshot(
+            currentRide: latestRideMapSnapshot?.rideID,
+            incomingRide: snapshot.rideID,
+            currentRevision: latestRideMapSnapshot?.revision ?? 0,
+            incomingRevision: snapshot.revision
+        ) {
+            latestRideMapSnapshot = snapshot
+            publishOnMain { self.onRideMapSnapshotChange?(snapshot) }
+        }
         publishRideMapAvailabilityOnMain()
     }
 
@@ -3119,7 +3092,7 @@ public final class CutoutSessionCore: NSObject {
         context: MobileRideMapErrorContext
     ) {
         let event = MobileRideMapErrorEvent(context: context, error: error)
-        rideMapPresentation.publishError(event)
+        publishOnMain { self.onRideMapErrorChange?(event) }
     }
 
     private func publishRideMapAvailability(
@@ -3215,7 +3188,7 @@ public final class CutoutSessionCore: NSObject {
                 availability = .checking
             }
         }
-        rideMapPresentation.publishAvailability(availability)
+        publishOnMain { self.onRideMapAvailabilityChange?(availability) }
     }
 
     func captureFrame(
@@ -3698,7 +3671,7 @@ extension CutoutSessionCore: CBCentralManagerDelegate {
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
         resolveBluetoothRestorationIfNeeded()
         handleCentralState(central.state) {
-            central.scanForPeripherals(withServices: CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids)
+            central.scanForPeripherals(withServices: coreBluetoothScanServiceUuids)
             record("central_scan=\(central.isScanning)")
         }
     }
@@ -3801,7 +3774,7 @@ extension CutoutSessionCore: CBCentralManagerDelegate {
         )
         publishScanState()
         setPhase(.scanning)
-        let services = CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids
+        let services = coreBluetoothScanServiceUuids
         record("scan_supported_services=\(services.map(\.uuidString).joined(separator: ","))")
         startScan()
         let link = rustSessionState.linkView()
@@ -4081,7 +4054,7 @@ extension CutoutSessionCore: CBPeripheralDelegate {
             record("speed=\(step.snapshot?.speed.map { String($0.value) } ?? "nil")")
             record("voltage=\(step.snapshot?.voltage.map { String($0.value) } ?? "nil")")
             record("battery_estimated=\(step.snapshot?.batteryLevelEstimated.map { String($0.value) } ?? "nil")")
-            record("live_records=\(liveOwner.records.count)")
+            record("live_records=\(liveOwner.liveRecordCount)")
             record("notification_ingest_ms=\(ingestMilliseconds)")
             record("rust_decode_ms=\(ingestMilliseconds)")
             applyNotificationStep(step, receivedAt: receivedAt, captureOutcome: captureOutcome)
@@ -4763,13 +4736,21 @@ extension CutoutSessionCore {
         public func deliverPhoneLocationsForTesting(_ locations: [CLLocation]) {
             _ = captureRecorder
             _ = rideMapRecorder
-            _ = locationEffects
             phoneLocationAdapter.deliverLocationsForTesting(locations)
         }
     #endif
 
     func handlePhoneLocationUpdate(_ update: PhoneLocationUpdate) {
-        locationEffects.ingest(update)
+        #if DEBUG
+            if let hook = locationEffectsHook {
+                let result = hook.recordCaptureUpdate(update)
+                hook.handleCaptureResult(result)
+                hook.ingestRideMapUpdate(update)
+                return
+            }
+        #endif
+        handleCaptureLocationWriteResult(captureRecorder.recordLocationUpdate(update))
+        rideMapRecorder.ingestLocation(update)
     }
 
     func handleCaptureLocationWriteResult(_ captureResult: CaptureLocationWriteResult) {

@@ -95,7 +95,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
             synchronize: { token in
                 recorder.tokens.append(token)
                 recorder.sawPersistedCredential = try await store.load() == .ready(credential)
-                return ChargingCommunitySyncCounts(
+                return MobileChargingSyncSummaryDto(
                     pendingCount: 2, downloaded: 3, uploaded: 1, outcome: .finished(result: .pending)
                 )
             },
@@ -132,7 +132,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
             },
             refreshDirectory: {
                 recorder.directoryRefreshes += 1
-                return ChargingCommunitySyncCounts(
+                return MobileChargingSyncSummaryDto(
                     pendingCount: 0, downloaded: 4, uploaded: 0, outcome: .finished(result: .synced)
                 )
             },
@@ -166,7 +166,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
             },
             refreshDirectory: {
                 recorder.directoryRefreshes += 1
-                return ChargingCommunitySyncCounts(
+                return MobileChargingSyncSummaryDto(
                     pendingCount: 1, downloaded: 0, uploaded: 0, outcome: .moreWork
                 )
             },
@@ -193,7 +193,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
                 return ChargingCommunityCredential(identityID: "identity", token: "secret")
             },
             synchronize: { _ in
-                ChargingCommunitySyncCounts(
+                MobileChargingSyncSummaryDto(
                     pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
                 )
             },
@@ -223,13 +223,13 @@ final class ChargingCommunitySyncTests: XCTestCase {
             },
             synchronize: { _ in
                 recorder.syncCalls += 1
-                return ChargingCommunitySyncCounts(
+                return MobileChargingSyncSummaryDto(
                     pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
                 )
             },
             refreshDirectory: {
                 recorder.directoryRefreshes += 1
-                return ChargingCommunitySyncCounts(
+                return MobileChargingSyncSummaryDto(
                     pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
                 )
             },
@@ -260,7 +260,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
             },
             synchronize: { token in
                 recorder.tokens.append(token)
-                return ChargingCommunitySyncCounts(
+                return MobileChargingSyncSummaryDto(
                     pendingCount: 0, downloaded: 0, uploaded: 0,
                     outcome: .finished(result: .synced)
                 )
@@ -322,14 +322,14 @@ final class ChargingCommunitySyncTests: XCTestCase {
             synchronize: { token in
                 recorder.syncCalls += 1
                 recorder.tokens.append(token)
-                return ChargingCommunitySyncCounts(
+                return MobileChargingSyncSummaryDto(
                     pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
                 )
             },
             refreshDirectory: {
                 recorder.directoryRefreshes += 1
                 await gate.suspend()
-                return ChargingCommunitySyncCounts(
+                return MobileChargingSyncSummaryDto(
                     pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
                 )
             },
@@ -362,13 +362,13 @@ final class ChargingCommunitySyncTests: XCTestCase {
             },
             synchronize: { _ in
                 recorder.syncCalls += 1
-                return ChargingCommunitySyncCounts(
+                return MobileChargingSyncSummaryDto(
                     pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
                 )
             },
             refreshDirectory: {
                 recorder.directoryRefreshes += 1
-                return ChargingCommunitySyncCounts(
+                return MobileChargingSyncSummaryDto(
                     pendingCount: 0, downloaded: 2, uploaded: 0, outcome: .finished(result: .synced)
                 )
             },
@@ -397,13 +397,13 @@ final class ChargingCommunitySyncTests: XCTestCase {
             },
             synchronize: { _ in
                 recorder.syncCalls += 1
-                return ChargingCommunitySyncCounts(
+                return MobileChargingSyncSummaryDto(
                     pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
                 )
             },
             refreshDirectory: {
                 recorder.directoryRefreshes += 1
-                return ChargingCommunitySyncCounts(
+                return MobileChargingSyncSummaryDto(
                     pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
                 )
             },
@@ -439,14 +439,14 @@ final class ChargingCommunitySyncTests: XCTestCase {
                 },
                 synchronize: { _ in
                     recorder.syncCalls += 1
-                    return ChargingCommunitySyncCounts(
+                    return MobileChargingSyncSummaryDto(
                         pendingCount: 0, downloaded: 0, uploaded: 0,
                         outcome: .finished(result: .synced)
                     )
                 },
                 refreshDirectory: {
                     recorder.directoryRefreshes += 1
-                    return ChargingCommunitySyncCounts(
+                    return MobileChargingSyncSummaryDto(
                         pendingCount: 0, downloaded: 0, uploaded: 0,
                         outcome: .finished(result: .synced)
                     )
@@ -503,7 +503,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
             synchronize: { _ in
                 syncCalls += 1
                 if syncCalls == 1 {
-                    return ChargingCommunitySyncCounts(
+                    return MobileChargingSyncSummaryDto(
                         pendingCount: 6, downloaded: 0, uploaded: 0, outcome: .finished(result: .pending)
                     )
                 }
@@ -534,7 +534,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
                 return .init(identityID: "", token: "")
             },
             synchronize: { _ in
-                ChargingCommunitySyncCounts(
+                MobileChargingSyncSummaryDto(
                     pendingCount: 2,
                     downloaded: 4,
                     uploaded: 3,
@@ -577,7 +577,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
             synchronize: { _ in
                 inFlightStatus = syncRef?.status
                 inFlightOwnerStatus = syncRef?.owner.syncSnapshot().status
-                return ChargingCommunitySyncCounts(
+                return MobileChargingSyncSummaryDto(
                     pendingCount: 0, downloaded: 1, uploaded: 0, outcome: .finished(result: .synced)
                 )
             },
@@ -615,7 +615,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
                 return .init(identityID: "", token: "")
             },
             synchronize: { _ in
-                ChargingCommunitySyncCounts(
+                MobileChargingSyncSummaryDto(
                     pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
                 )
             },
@@ -772,7 +772,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
                 throw MobileChargingError.Unauthorized
             },
             synchronize: { _ in
-                ChargingCommunitySyncCounts(
+                MobileChargingSyncSummaryDto(
                     pendingCount: 2, downloaded: 3, uploaded: 1,
                     outcome: .finished(result: .pending)
                 )
@@ -812,7 +812,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
                 },
                 refreshDirectory: {
                     publicRefreshes += 1
-                    return ChargingCommunitySyncCounts(
+                    return MobileChargingSyncSummaryDto(
                         pendingCount: 0, downloaded: 0, uploaded: 0,
                         outcome: .finished(result: .synced)
                     )
@@ -848,7 +848,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
             },
             synchronize: { _ in
                 syncCalls += 1
-                return ChargingCommunitySyncCounts(
+                return MobileChargingSyncSummaryDto(
                     pendingCount: 0, downloaded: 0, uploaded: 0,
                     outcome: .finished(result: .synced)
                 )
@@ -871,7 +871,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
                 return .init(identityID: "", token: "")
             },
             synchronize: { _ in
-                ChargingCommunitySyncCounts(
+                MobileChargingSyncSummaryDto(
                     pendingCount: 0, downloaded: 0, uploaded: 0,
                     outcome: .finished(result: .synced)
                 )

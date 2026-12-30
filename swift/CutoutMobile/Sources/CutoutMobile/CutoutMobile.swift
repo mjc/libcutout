@@ -4740,7 +4740,6 @@ public struct CoreBluetoothSessionStep: Equatable, Hashable, Sendable {
     /// New vehicle-speed sample only, retaining Rust's original sample time.
     public let speedObservation: MobileRideMapSpeedObservationDto?
     public let actions: [SessionAction]
-    public let captureContext: CoreBluetoothCaptureContext?
 
     public init(
         operations: [CoreBluetoothPlannedOperation],
@@ -4749,7 +4748,6 @@ public struct CoreBluetoothSessionStep: Equatable, Hashable, Sendable {
         captureNotificationEvidence: MobileCaptureNotificationEvidenceDto = .unclassified,
         speedObservation: MobileRideMapSpeedObservationDto? = nil,
         actions: [SessionAction] = [],
-        captureContext: CoreBluetoothCaptureContext? = nil,
         connectionAttempt: ConnectionAttemptToken? = nil
     ) {
         self.connectionAttempt = connectionAttempt
@@ -4759,7 +4757,6 @@ public struct CoreBluetoothSessionStep: Equatable, Hashable, Sendable {
         self.captureNotificationEvidence = captureNotificationEvidence
         self.speedObservation = speedObservation
         self.actions = actions
-        self.captureContext = captureContext
     }
 }
 
@@ -4797,6 +4794,51 @@ public enum CoreBluetoothWriteDisposition: Equatable, Hashable, Sendable {
     case rejected
     /// The native queue cancelled the write before it was submitted.
     case cancelled
+
+    init(_ dto: MobilePevcapWriteDispositionDto) {
+        switch dto {
+        case .queued: self = .queued
+        case .submitted: self = .submitted
+        case .rejected: self = .rejected
+        case .cancelled: self = .cancelled
+        }
+    }
+
+    var pevcapDisposition: MobilePevcapWriteDispositionDto {
+        switch self {
+        case .queued: .queued
+        case .submitted: .submitted
+        case .rejected: .rejected
+        case .cancelled: .cancelled
+        }
+    }
+
+    var settingTransportStatus: MobileSettingTransportStatusDto {
+        switch self {
+        case .queued: .queued
+        case .submitted: .submitted
+        case .rejected: .rejected
+        case .cancelled: .cancelled
+        }
+    }
+
+    var applicationQueryTransportStatus: MobileApplicationQueryTransportStatusDto {
+        switch self {
+        case .queued: .queued
+        case .submitted: .submitted
+        case .rejected: .rejected
+        case .cancelled: .cancelled
+        }
+    }
+
+    var phoneDriveTransportStatus: MobilePhoneDriveTransportStatusDto {
+        switch self {
+        case .queued: .queued
+        case .submitted: .submitted
+        case .rejected: .rejected
+        case .cancelled: .cancelled
+        }
+    }
 }
 
 extension CoreBluetoothOperationSink {
@@ -4928,177 +4970,11 @@ final class CoreBluetoothWriteQueue {
     }
 }
 
-public struct CoreBluetoothOperationExecutor {
-    private weak var sink: CoreBluetoothOperationSink?
-
-    public init(sink: CoreBluetoothOperationSink) {
-        self.sink = sink
-    }
-
-    @discardableResult
-    public func execute(
-        _ operation: CoreBluetoothPlannedOperation,
-        priority: CoreBluetoothWritePriority = .ordinary,
-        isCurrent: @escaping () -> Bool,
-        onWriteReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void = { _ in }
-    ) -> CoreBluetoothWriteDisposition? {
-        switch operation {
-        case .subscribe(let channel):
-            sink?.subscribe(channel: channel)
-            return nil
-        case .writeWithoutResponse(let channel, let bytes),
-            .writeWithoutResponseWithOperationID(let channel, let bytes, _):
-            guard let sink else {
-                onWriteReceipt(.rejected)
-                return .rejected
-            }
-            return sink.writeWithoutResponse(
-                channel: channel, bytes: bytes, priority: priority, isCurrent: isCurrent, onReceipt: onWriteReceipt)
-        case .writeWithResponse(let channel, let bytes),
-            .writeWithResponseWithOperationID(let channel, let bytes, _):
-            guard let sink else {
-                onWriteReceipt(.rejected)
-                return .rejected
-            }
-            return sink.writeWithResponse(
-                channel: channel, bytes: bytes, priority: priority, isCurrent: isCurrent, onReceipt: onWriteReceipt)
-        case .disconnect:
-            sink?.disconnect()
-            return nil
-        }
-    }
-}
-
-public struct CoreBluetoothPayloadByteCount: Equatable, Hashable, Sendable {
-    public let rawValue: Int
-
-    public init(_ rawValue: Int) {
-        self.rawValue = Swift.max(0, rawValue)
-    }
-}
-
-public enum CoreBluetoothLiveRecord: Equatable, Hashable, Sendable {
-    case linkUp(
-        platformIdentifier: CoreBluetoothPeripheralIdentifier,
-        writeLimit: TransportWriteLimitBytes
-    )
-    case gattInventory(
-        platformIdentifier: CoreBluetoothPeripheralIdentifier,
-        inventory: CoreBluetoothGattInventory
-    )
-    case operation(
-        platformIdentifier: CoreBluetoothPeripheralIdentifier,
-        operation: CoreBluetoothPlannedOperation
-    )
-    case writeReceipt(
-        platformIdentifier: CoreBluetoothPeripheralIdentifier,
-        operation: CoreBluetoothPlannedOperation,
-        disposition: CoreBluetoothWriteDisposition
-    )
-    case notification(
-        channel: BluetoothUuid,
-        byteCount: CoreBluetoothPayloadByteCount,
-        at: MonotonicMilliseconds
-    )
-    case linkDown(
-        platformIdentifier: CoreBluetoothPeripheralIdentifier,
-        at: MonotonicMilliseconds
-    )
-}
-
-public struct CoreBluetoothCaptureContext: Equatable, Hashable, Sendable {
-    public let platformIdentifier: CoreBluetoothPeripheralIdentifier
-    public let advertisedServiceUuids: [BluetoothUuid]
-    public let writeLimit: TransportWriteLimitBytes
-    public let resolvedModelHint: CutoutModelHint
-
-    public init(
-        platformIdentifier: CoreBluetoothPeripheralIdentifier,
-        advertisement: CoreBluetoothAdvertisement,
-        writeLimit: TransportWriteLimitBytes
-    ) {
-        self.platformIdentifier = platformIdentifier
-        self.advertisedServiceUuids = advertisement.advertisedServiceUuids
-        self.writeLimit = writeLimit
-        self.resolvedModelHint = advertisement.modelHint
-    }
-}
-
-public struct CoreBluetoothScanPolicy: Equatable, Hashable, Sendable {
-    public let serviceUuids: [BluetoothUuid]
-
-    public init(serviceUuids: [BluetoothUuid]) {
-        self.serviceUuids = serviceUuids
-    }
-
-    public static let aeroFalcon = CoreBluetoothScanPolicy(
-        serviceUuids: mobileDiscoveryScanServiceUuids().compactMap { BluetoothUuid(Data($0.bytes)) }
-    )
-}
-
-public enum CoreBluetoothCharacteristicProperty: Equatable, Hashable, Sendable {
-    case read
-    case write
-    case writeWithoutResponse
-    case notify
-    case indicate
-}
-
-public struct CoreBluetoothGattCharacteristic: Equatable, Hashable, Sendable {
-    public let uuid: BluetoothUuid
-    public let properties: Set<CoreBluetoothCharacteristicProperty>
-
-    public init(uuid: BluetoothUuid, properties: Set<CoreBluetoothCharacteristicProperty>) {
-        self.uuid = uuid
-        self.properties = properties
-    }
-}
-
-public struct CoreBluetoothGattService: Equatable, Hashable, Sendable {
-    public let uuid: BluetoothUuid
-    public let characteristics: [CoreBluetoothGattCharacteristic]
-
-    public init(uuid: BluetoothUuid, characteristics: [CoreBluetoothGattCharacteristic]) {
-        self.uuid = uuid
-        self.characteristics = characteristics
-    }
-}
-
-public struct CoreBluetoothGattInventory: Equatable, Hashable, Sendable {
-    public let services: [CoreBluetoothGattService]
-
-    public init(services: [CoreBluetoothGattService]) {
-        self.services = services
-    }
-}
-
-public enum CoreBluetoothCentralAction: Equatable, Hashable, Sendable {
-    case scan(serviceUuids: [BluetoothUuid])
-    case connect(peripheralIdentifier: CoreBluetoothPeripheralIdentifier)
-    case discoverServices([BluetoothUuid])
-    case discoverCharacteristics(service: BluetoothUuid, characteristics: [BluetoothUuid])
-}
-
 #if canImport(CoreBluetooth)
     import CoreBluetooth
 
-    extension CoreBluetoothScanPolicy {
-        public var coreBluetoothServiceUuids: [CBUUID] {
-            serviceUuids.map(\.coreBluetoothUuid)
-        }
-    }
-
-    extension CoreBluetoothCentralAction {
-        public var coreBluetoothServiceUuids: [CBUUID] {
-            switch self {
-            case .scan(let serviceUuids), .discoverServices(let serviceUuids):
-                serviceUuids.map(\.coreBluetoothUuid)
-            case .discoverCharacteristics(_, let characteristics):
-                characteristics.map(\.coreBluetoothUuid)
-            case .connect:
-                []
-            }
-        }
+    public var coreBluetoothScanServiceUuids: [CBUUID] {
+        mobileDiscoveryScanServiceUuids().compactMap { BluetoothUuid(Data($0.bytes))?.coreBluetoothUuid }
     }
 
     extension BluetoothUuid {
@@ -5197,195 +5073,11 @@ public enum CoreBluetoothCentralAction: Equatable, Hashable, Sendable {
                 let companyIdentifier = UInt16(advertisementData[0]) | (UInt16(advertisementData[1]) << 8)
                 self.init(
                     companyIdentifier: companyIdentifier,
-                    payloadLength: UInt64(advertisementData.count.saturatingSubtracting(2))
+                    payloadLength: UInt64(Swift.max(0, advertisementData.count - 2))
                 )
             } else {
                 return nil
             }
-        }
-    }
-
-    extension Int {
-        fileprivate func saturatingSubtracting(_ rhs: Int) -> Int {
-            Swift.max(0, self - rhs)
-        }
-    }
-
-    extension CoreBluetoothCharacteristicProperty {
-        public init?(coreBluetoothProperty: CBCharacteristicProperties) {
-            switch coreBluetoothProperty {
-            case .read:
-                self = .read
-            case .write:
-                self = .write
-            case .writeWithoutResponse:
-                self = .writeWithoutResponse
-            case .notify:
-                self = .notify
-            case .indicate:
-                self = .indicate
-            default:
-                return nil
-            }
-        }
-    }
-
-    extension CoreBluetoothGattCharacteristic {
-        public init?(characteristic: CBCharacteristic) {
-            guard let uuid = BluetoothUuid(coreBluetoothUuid: characteristic.uuid) else {
-                return nil
-            }
-            let candidateProperties: [CoreBluetoothCharacteristicProperty] = [
-                .read,
-                .write,
-                .writeWithoutResponse,
-                .notify,
-                .indicate,
-            ]
-            let properties = Set(
-                candidateProperties.filter {
-                    characteristic.properties.contains($0.coreBluetoothProperty)
-                })
-            self.init(uuid: uuid, properties: properties)
-        }
-    }
-
-    extension CoreBluetoothGattService {
-        public init?(service: CBService) {
-            guard let uuid = BluetoothUuid(coreBluetoothUuid: service.uuid) else {
-                return nil
-            }
-            self.init(
-                uuid: uuid,
-                characteristics: (service.characteristics ?? []).compactMap(CoreBluetoothGattCharacteristic.init)
-            )
-        }
-    }
-
-    extension CoreBluetoothGattInventory {
-        public init(services: [CBService]) {
-            self.init(services: services.compactMap(CoreBluetoothGattService.init))
-        }
-    }
-
-    extension CBPeripheral {
-        fileprivate var withoutResponseWriteLimit: UInt16 {
-            UInt16(clamping: maximumWriteValueLength(for: .withoutResponse))
-        }
-    }
-
-    extension CoreBluetoothCharacteristicProperty {
-        fileprivate var coreBluetoothProperty: CBCharacteristicProperties {
-            switch self {
-            case .read:
-                .read
-            case .write:
-                .write
-            case .writeWithoutResponse:
-                .writeWithoutResponse
-            case .notify:
-                .notify
-            case .indicate:
-                .indicate
-            }
-        }
-    }
-
-    public final class CoreBluetoothPeripheralOperationSink: CoreBluetoothOperationSink {
-        private let peripheral: CBPeripheral
-        private let pendingWithoutResponseWrites = CoreBluetoothWriteQueue(capacity: 64)
-
-        public init(peripheral: CBPeripheral) {
-            self.peripheral = peripheral
-        }
-
-        public func subscribe(channel: BluetoothUuid) {
-            guard let characteristic = peripheral.characteristic(for: channel) else {
-                return
-            }
-            peripheral.setNotifyValue(true, for: characteristic)
-        }
-
-        public func writeWithoutResponse(
-            channel: BluetoothUuid, bytes: Data, priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
-            onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
-        ) -> CoreBluetoothWriteDisposition {
-            submitWrite(
-                channel: channel, bytes: bytes, writeType: .withoutResponse,
-                priority: priority, isCurrent: isCurrent, onReceipt: onReceipt
-            )
-        }
-
-        public func writeWithResponse(
-            channel: BluetoothUuid, bytes: Data, priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
-            onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
-        ) -> CoreBluetoothWriteDisposition {
-            submitWrite(
-                channel: channel, bytes: bytes, writeType: .withResponse,
-                priority: priority, isCurrent: isCurrent, onReceipt: onReceipt
-            )
-        }
-
-        private func submitWrite(
-            channel: BluetoothUuid, bytes: Data, writeType: CBCharacteristicWriteType,
-            priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
-            onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
-        ) -> CoreBluetoothWriteDisposition {
-            guard let characteristic = peripheral.characteristic(for: channel) else {
-                onReceipt(.rejected)
-                return .rejected
-            }
-            let requiredProperty: CBCharacteristicProperties =
-                writeType == .withResponse ? .write : .writeWithoutResponse
-            guard characteristic.properties.contains(requiredProperty) else {
-                onReceipt(.rejected)
-                return .rejected
-            }
-            if writeType == .withResponse {
-                guard isCurrent() else {
-                    onReceipt(.cancelled)
-                    return .cancelled
-                }
-                peripheral.writeValue(bytes, for: characteristic, type: .withResponse)
-                onReceipt(.submitted)
-                return .submitted
-            }
-            return pendingWithoutResponseWrites.submit(
-                canSend: { peripheral.canSendWriteWithoutResponse },
-                priority: priority,
-                isCurrent: isCurrent,
-                write: { [peripheral] in
-                    peripheral.writeValue(bytes, for: characteristic, type: .withoutResponse)
-                },
-                onReceipt: onReceipt
-            )
-        }
-
-        public func canSubmitWithoutResponse() -> Bool {
-            peripheral.canSendWriteWithoutResponse
-        }
-
-        public func peripheralIsReadyToSendWithoutResponse() {
-            pendingWithoutResponseWrites.flush { peripheral.canSendWriteWithoutResponse }
-        }
-
-        public func clearPendingWithoutResponseWrites() {
-            pendingWithoutResponseWrites.clear()
-        }
-
-        public func disconnect() {
-            // Disconnect is owned by CBCentralManager; this sink only owns peripheral operations.
-        }
-    }
-
-    extension CBPeripheral {
-        fileprivate func characteristic(for channel: BluetoothUuid) -> CBCharacteristic? {
-            let uuid = channel.coreBluetoothUuid
-            return services?
-                .lazy
-                .compactMap { $0.characteristics }
-                .joined()
-                .first { $0.uuid == uuid }
         }
     }
 #endif

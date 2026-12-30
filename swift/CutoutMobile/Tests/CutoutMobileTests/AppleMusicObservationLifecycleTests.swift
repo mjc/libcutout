@@ -216,20 +216,6 @@ final class AppleMusicObservationBridgeTests: XCTestCase {
         effects.cancelAll()
     }
 
-    @MainActor
-    func testPlaybackNotificationGenerationBalancesBeginAndEnd() {
-        var generation = AppleMusicNotificationGeneration()
-        var events = [String]()
-
-        generation.begin { events.append("begin") }
-        generation.begin { events.append("duplicate-begin") }
-        generation.end { events.append("end") }
-        generation.end { events.append("duplicate-end") }
-
-        XCTAssertEqual(events, ["begin", "end"])
-        XCTAssertFalse(generation.isActive)
-    }
-
     func testPassiveObservationReadsOnlyTheCache() async {
         let service = AppleMusicObservationServiceSpy()
         let rustLifecycle = MobileMusicProviderLifecycle()

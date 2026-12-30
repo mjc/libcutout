@@ -15,13 +15,6 @@ extension MobileRideMapSnapshotDto {
 protocol LiveRideQuerying: Sendable {
     func currentSnapshot() -> MobileRideMapSnapshotDto?
     func currentSnapshot(atMs: UInt64) -> MobileRideMapSnapshotDto?
-    func projectStoredPoints(
-        rideID: String,
-        budget: UInt32,
-        viewport: MobileGeoBoundsDto?,
-        privacy: MobileRideMapRoutePrivacyPolicy,
-        cancellation: MobileRideMapProjectionCancellation?
-    ) throws -> MobileRideMapRouteProjection
     func projectCurrentRoutePoints(
         budget: UInt32,
         rideID: String?,

@@ -4,27 +4,6 @@ import Foundation
 import MapKit
 import Observation
 
-typealias ChargingMapPageQuery =
-    @Sendable (
-        MobileGeoBoundsDto, MobileChargingFilterDto, MobileMapPointCursorDto?, UInt32
-    ) async throws -> MobileChargingPageDto
-typealias ChargingMapSpotQuery = @Sendable (String) async throws -> MobileChargingSpotDto?
-typealias ChargingMapNearbyQuery =
-    @Sendable (
-        MobileGeoBoundsDto, MobileMapCoordinateDto, MobileChargingFilterDto, UInt32
-    ) async throws -> [MobileChargingSpotDto]
-typealias ChargingMapVoteWrite =
-    @Sendable (
-        String, UInt64, MobileChargingVoteDto?
-    ) async throws -> Void
-
-typealias ChargingMapWithdrawal = @Sendable (String, UInt64) async throws -> Void
-typealias ChargingBlockedOperationsQuery = @Sendable () async throws -> [MobileChargingSyncConflictDto]
-typealias ChargingOperationResolution =
-    @Sendable (
-        String, UInt64, MobileChargingResolutionDto
-    ) async throws -> Void
-
 func withChargingDatabase<Result: Sendable>(
     open: @Sendable () async throws -> RideDatabaseHandle = { try await RustPersistenceStore.open() },
     _ operation: @Sendable (RideDatabaseHandle) async throws -> Result
@@ -44,13 +23,17 @@ func withChargingDatabase<Result: Sendable>(
 @MainActor
 @Observable
 final class ChargingMapModel {
-    private let queryPage: ChargingMapPageQuery
-    private let readSpot: ChargingMapSpotQuery
-    private let nearbySpots: ChargingMapNearbyQuery
-    private let writeVote: ChargingMapVoteWrite
-    private let writeWithdrawal: ChargingMapWithdrawal
-    private let queryBlockedOperations: ChargingBlockedOperationsQuery
-    private let resolveOperation: ChargingOperationResolution
+    private let queryPage:
+        @Sendable (MobileGeoBoundsDto, MobileChargingFilterDto, MobileMapPointCursorDto?, UInt32) async throws ->
+            MobileChargingPageDto
+    private let readSpot: @Sendable (String) async throws -> MobileChargingSpotDto?
+    private let nearbySpots:
+        @Sendable (MobileGeoBoundsDto, MobileMapCoordinateDto, MobileChargingFilterDto, UInt32) async throws ->
+            [MobileChargingSpotDto]
+    private let writeVote: @Sendable (String, UInt64, MobileChargingVoteDto?) async throws -> Void
+    private let writeWithdrawal: @Sendable (String, UInt64) async throws -> Void
+    private let queryBlockedOperations: @Sendable () async throws -> [MobileChargingSyncConflictDto]
+    private let resolveOperation: @Sendable (String, UInt64, MobileChargingResolutionDto) async throws -> Void
     private let communitySync: ChargingCommunitySync?
     private let owner: MobileChargingMapOwner
     private var loadingTask: Task<Void, Never>?
@@ -76,13 +59,10 @@ final class ChargingMapModel {
     }
 
     var communitySyncStatus: ChargingCommunitySyncStatus {
-        let reported = communitySync?.status ?? .notStarted
-        return Self.communitySyncStatus(
-            from: mobileChargingEffectiveSyncStatus(
-                reported: Self.displaySyncStatus(reported),
-                blockedOperationsError: snapshot.blockedOperationsError,
-                blockedReasons: snapshot.blockedOperations.map(\.reason)
-            )
+        mobileChargingEffectiveSyncStatus(
+            reported: communitySync?.status ?? .notStarted,
+            blockedOperationsError: snapshot.blockedOperationsError,
+            blockedReasons: snapshot.blockedOperations.map(\.reason)
         )
     }
     var communitySyncPendingCount: UInt32 { communitySync?.pendingCount ?? 0 }
@@ -93,15 +73,20 @@ final class ChargingMapModel {
         filter: MobileChargingFilterDto = MobileChargingFilterDto(
             cost: nil, connector: nil, voltageVolts: nil, venue: nil
         ),
-        queryPage: @escaping ChargingMapPageQuery,
-        readSpot: @escaping ChargingMapSpotQuery,
-        nearbySpots: @escaping ChargingMapNearbyQuery = { _, _, _, _ in [] },
-        writeVote: @escaping ChargingMapVoteWrite,
-        writeWithdrawal: @escaping ChargingMapWithdrawal = { _, _ in
+        queryPage:
+            @escaping @Sendable (MobileGeoBoundsDto, MobileChargingFilterDto, MobileMapPointCursorDto?, UInt32)
+            async throws -> MobileChargingPageDto,
+        readSpot: @escaping @Sendable (String) async throws -> MobileChargingSpotDto?,
+        nearbySpots:
+            @escaping @Sendable (MobileGeoBoundsDto, MobileMapCoordinateDto, MobileChargingFilterDto, UInt32)
+            async throws -> [MobileChargingSpotDto] = { _, _, _, _ in [] },
+        writeVote: @escaping @Sendable (String, UInt64, MobileChargingVoteDto?) async throws -> Void,
+        writeWithdrawal: @escaping @Sendable (String, UInt64) async throws -> Void = { _, _ in
             throw mobileChargingFallbackError(stage: .open)
         },
-        queryBlockedOperations: @escaping ChargingBlockedOperationsQuery = { [] },
-        resolveOperation: @escaping ChargingOperationResolution = { _, _, _ in
+        queryBlockedOperations: @escaping @Sendable () async throws -> [MobileChargingSyncConflictDto] = { [] },
+        resolveOperation: @escaping @Sendable (String, UInt64, MobileChargingResolutionDto) async throws -> Void = {
+            _, _, _ in
             throw mobileChargingFallbackError(stage: .open)
         },
         communitySync: ChargingCommunitySync? = nil
@@ -274,7 +259,7 @@ final class ChargingMapModel {
             return
         }
         let step = owner.communitySyncRoundPlan(
-            result: Self.displaySyncStatus(result),
+            result: result,
             downloadedCount: downloadedCount
         )
         guard step.shouldLoadBlocked || step.shouldRefreshCache else { return }
@@ -637,46 +622,6 @@ final class ChargingMapModel {
         case .rejected: .Rejected
         case .throttled: .Throttled
         case .network: .Network
-        }
-    }
-
-    private static func displaySyncStatus(
-        _ status: ChargingCommunitySyncStatus
-    ) -> MobileChargingCommunitySyncStatusDto {
-        switch status {
-        case .notStarted: .notStarted
-        case .syncing: .syncing
-        case .synced: .synced
-        case .pending: .pending
-        case .conflict: .conflict
-        case .rejected: .rejected
-        case .offline: .offline
-        case .authenticationRequired: .authenticationRequired
-        case .throttled: .throttled
-        case .storageUnavailable: .storageUnavailable
-        case .registrationUncertain: .registrationUncertain
-        case .deletionPending: .deletionPending
-        case .deleted: .deleted
-        }
-    }
-
-    private static func communitySyncStatus(
-        from status: MobileChargingCommunitySyncStatusDto
-    ) -> ChargingCommunitySyncStatus {
-        switch status {
-        case .notStarted: .notStarted
-        case .syncing: .syncing
-        case .synced: .synced
-        case .pending: .pending
-        case .conflict: .conflict
-        case .rejected: .rejected
-        case .offline: .offline
-        case .authenticationRequired: .authenticationRequired
-        case .throttled: .throttled
-        case .storageUnavailable: .storageUnavailable
-        case .registrationUncertain: .registrationUncertain
-        case .deletionPending: .deletionPending
-        case .deleted: .deleted
         }
     }
 }

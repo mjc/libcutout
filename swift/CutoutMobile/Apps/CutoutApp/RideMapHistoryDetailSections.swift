@@ -666,9 +666,7 @@ struct RideMapDetailMetric: View {
 }
 
 private struct RideMapShareReviewSheet: View {
-    @Environment(\.rideCockpitPaletteTokens) private var paletteTokens
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ResolvedRideCockpitPalette private var palette
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let distance: String
@@ -684,15 +682,6 @@ private struct RideMapShareReviewSheet: View {
 
     @State private var includeRoute = false
     @State private var radiusM = ShareRoutePrivacySettings.defaultRadius
-
-    private var palette: RideCockpitPaletteTokens {
-        paletteTokens
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
-    }
 
     var body: some View {
         let sharedRoute = ShareRoutePrivacySettings.project(routePoints, radiusM: radiusM)

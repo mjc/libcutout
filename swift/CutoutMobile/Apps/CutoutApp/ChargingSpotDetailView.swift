@@ -17,18 +17,7 @@ struct ChargingSpotDetailView: View {
     @State private var contentHeight: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.rideCockpitPaletteTokens) private var paletteTokens
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-
-    private var palette: RideCockpitPaletteTokens {
-        paletteTokens
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
-    }
+    @ResolvedRideCockpitPalette private var palette
 
     private var input: MobileChargingInputDto? { spot.input }
     private var canEdit: Bool { spot.owned && (spot.status == .queued || spot.status == .published) }

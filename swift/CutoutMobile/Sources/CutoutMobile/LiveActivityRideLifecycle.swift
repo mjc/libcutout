@@ -83,22 +83,6 @@ public protocol LiveActivityRideLifecycleManaging: Sendable {
     func end(reason: LiveActivityRideLifecycleEndReason) async throws -> LiveActivityRideEndOutcome
 }
 
-struct LiveActivityRideReconciliation: Equatable, Sendable {
-    let adoptedIndex: Int?
-    let staleIndices: [Int]
-}
-
-func liveActivityRideReconciliation<Identity: Equatable & Sendable>(
-    existingIdentities: [Identity],
-    desiredIdentity: Identity
-) -> LiveActivityRideReconciliation {
-    let adoptedIndex = existingIdentities.firstIndex(of: desiredIdentity)
-    return LiveActivityRideReconciliation(
-        adoptedIndex: adoptedIndex,
-        staleIndices: existingIdentities.indices.filter { $0 != adoptedIndex }
-    )
-}
-
 public actor LiveActivityRideLifecycleCoordinator {
     private static let logger = Logger(subsystem: "io.cutout.mobile", category: "live-activity")
     private let manager: any LiveActivityRideLifecycleManaging
@@ -868,49 +852,12 @@ public actor LiveActivityRideLifecycleCoordinator {
 
     @available(iOS 16.2, *)
     public actor LiveActivityRideActivityKitManager: LiveActivityRideLifecycleManaging {
-        private let state = LiveActivityRideActivityKitState()
+        private var activity: Activity<LiveActivityRideAttributes>?
+        private var lastSnapshot: LiveActivityRideSnapshot?
 
         public init() {}
 
         public func start(
-            snapshot: LiveActivityRideSnapshot,
-            rideSessionIdentity: LiveActivityRideSessionIdentity,
-            staleAfterMilliseconds: UInt64,
-            freshnessExpiresAt: Date
-        ) async throws -> LiveActivityRideStartOutcome {
-            try await state.start(
-                snapshot: snapshot,
-                rideSessionIdentity: rideSessionIdentity,
-                staleAfterMilliseconds: staleAfterMilliseconds,
-                freshnessExpiresAt: freshnessExpiresAt
-            )
-        }
-
-        public func update(
-            snapshot: LiveActivityRideSnapshot,
-            staleAfterMilliseconds: UInt64,
-            freshnessExpiresAt: Date
-        ) async throws -> LiveActivityRideUpdateOutcome {
-            try await state.update(
-                snapshot: snapshot,
-                staleAfterMilliseconds: staleAfterMilliseconds,
-                freshnessExpiresAt: freshnessExpiresAt
-            )
-        }
-
-        public func end(reason: LiveActivityRideLifecycleEndReason) async throws
-            -> LiveActivityRideEndOutcome
-        {
-            try await state.end(reason: reason)
-        }
-    }
-
-    @available(iOS 16.2, *)
-    private actor LiveActivityRideActivityKitState {
-        private var activity: Activity<LiveActivityRideAttributes>?
-        private var lastSnapshot: LiveActivityRideSnapshot?
-
-        func start(
             snapshot: LiveActivityRideSnapshot,
             rideSessionIdentity: LiveActivityRideSessionIdentity,
             staleAfterMilliseconds: UInt64,
@@ -921,16 +868,15 @@ public actor LiveActivityRideLifecycleCoordinator {
             }
 
             let existingActivities = Activity<LiveActivityRideAttributes>.activities
-            let reconciliation = liveActivityRideReconciliation(
-                existingIdentities: existingActivities.map(\.attributes.rideSessionIdentity),
-                desiredIdentity: rideSessionIdentity
-            )
-            for staleIndex in reconciliation.staleIndices {
+            let adoptedIndex = existingActivities.firstIndex {
+                $0.attributes.rideSessionIdentity == rideSessionIdentity
+            }
+            for staleIndex in existingActivities.indices where staleIndex != adoptedIndex {
                 let staleActivity = existingActivities[staleIndex]
                 await staleActivity.end(staleActivity.content, dismissalPolicy: .immediate)
             }
 
-            if let adoptedIndex = reconciliation.adoptedIndex {
+            if let adoptedIndex {
                 activity = existingActivities[adoptedIndex]
                 _ = try await update(
                     snapshot: snapshot,
@@ -964,7 +910,7 @@ public actor LiveActivityRideLifecycleCoordinator {
             }
         }
 
-        func update(
+        public func update(
             snapshot: LiveActivityRideSnapshot,
             staleAfterMilliseconds: UInt64,
             freshnessExpiresAt: Date
@@ -984,7 +930,7 @@ public actor LiveActivityRideLifecycleCoordinator {
             return LiveActivityRideUpdateOutcome(activityID: activity.id)
         }
 
-        func end(reason _: LiveActivityRideLifecycleEndReason) async throws
+        public func end(reason _: LiveActivityRideLifecycleEndReason) async throws
             -> LiveActivityRideEndOutcome
         {
             let currentActivityID = activity?.id

@@ -65,9 +65,7 @@ struct RideMapControlsView: View {
         case start
     }
 
-    @Environment(\.rideCockpitPaletteTokens) private var paletteTokens
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ResolvedRideCockpitPalette private var palette
 
     let state: MobileRideMapStateDto?
     let allowedActions: [MobileRideMapActionDto]
@@ -77,15 +75,6 @@ struct RideMapControlsView: View {
     let save: () -> Void
     let stop: () -> Void
     let start: () -> Void
-
-    private var palette: RideCockpitPaletteTokens {
-        paletteTokens
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
-    }
 
     static func controlSet(for state: MobileRideMapStateDto?) -> ControlSet {
         switch state {

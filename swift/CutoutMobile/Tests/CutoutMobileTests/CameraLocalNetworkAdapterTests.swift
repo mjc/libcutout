@@ -1133,18 +1133,8 @@ final class CameraLocalNetworkAdapterTests: XCTestCase {
         let sameOrigin = try XCTUnwrap(URL(string: "http://192.168.1.254/?custom=1&cmd=3012"))
         let redirectedOrigin = try XCTUnwrap(URL(string: "http://192.168.1.253/?custom=1&cmd=3012"))
 
-        XCTAssertTrue(
-            cameraResponseMatchesOrigin(
-                URLResponse(url: sameOrigin, mimeType: nil, expectedContentLength: 0, textEncodingName: nil),
-                origin: origin
-            )
-        )
-        XCTAssertFalse(
-            cameraResponseMatchesOrigin(
-                URLResponse(url: redirectedOrigin, mimeType: nil, expectedContentLength: 0, textEncodingName: nil),
-                origin: origin
-            )
-        )
+        XCTAssertTrue(cameraURLMatchesOrigin(sameOrigin, origin: origin))
+        XCTAssertFalse(cameraURLMatchesOrigin(redirectedOrigin, origin: origin))
     }
 
     @MainActor

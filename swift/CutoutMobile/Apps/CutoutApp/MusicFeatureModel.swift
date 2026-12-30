@@ -28,15 +28,6 @@ typealias MusicProviderCommandHandler =
     ) async -> MusicCommandOutcome
 typealias MusicHistorySnapshotReader = @MainActor () async -> MobileRideMapSnapshotDto?
 
-@MainActor
-private final class MusicCommandFeedbackRequest {
-    var id: MobileMusicCommandFeedbackId?
-
-    init(id: MobileMusicCommandFeedbackId?) {
-        self.id = id
-    }
-}
-
 #if canImport(MediaPlayer) && os(iOS)
     extension AppleMusicProviderAdapter: AppleMusicMonitorDriving {}
 #endif
@@ -89,7 +80,8 @@ final class MusicFeatureModel {
     @ObservationIgnored private var startupMonitoringLoadTask: Task<Void, Never>?
     @ObservationIgnored private var monitoringPreferenceRevision: UInt64 = 0
     @ObservationIgnored private var pendingStartupMonitoringSceneIsActive: Bool?
-    @ObservationIgnored private var activeSpotifyHandoffFeedbackRequest: MusicCommandFeedbackRequest?
+    @ObservationIgnored private var activeSpotifyHandoffFeedback: (token: UInt64, id: MobileMusicCommandFeedbackId?)?
+    @ObservationIgnored private var nextSpotifyHandoffFeedbackToken: UInt64 = 0
     @ObservationIgnored private var observationError: MobileRideMapError?
     @ObservationIgnored private var historyPersistenceError: MobileRideMapError?
     @ObservationIgnored private var historyPreferenceSaveError: MobileRideMapError?
@@ -180,38 +172,6 @@ final class MusicFeatureModel {
         if selectedProvider.profile.interface == .appHandoffOnly {
             soundcloudProvider.start()
             settingsNowPlaying = projectedNowPlaying()
-        }
-    }
-
-    @discardableResult
-    func setHistoryPolicy(_ policy: MobileMusicHistoryPolicyDto) -> Bool {
-        advanceHistoryReadbackRevision()
-        guard rideMapState != nil else {
-            rememberFutureHistoryPolicy(policy)
-            return true
-        }
-        #if DEBUG
-            print("music_history_request policy=\(policy) has_ride_store=\(rideMapState != nil)")
-        #endif
-        let previous = historyPolicy
-        clearHistoryErrors()
-        do {
-            try coordinator.setHistoryPolicy(policy)
-            historyUnavailable = false
-            rememberHistoryPolicy(policy)
-            timelineEvents = coordinator.recordedEvents
-            return true
-        } catch let error as MobileRideMapError where error == .noActiveRide || error == .invalidTransition {
-            rememberFutureHistoryPolicy(policy)
-            return true
-        } catch {
-            #if DEBUG
-                print("music_history_rejected error=\(error)")
-            #endif
-            historyPolicy = previous
-            historyPreferenceSaveError = appRideMapError(error)
-            refreshHistoryErrorProjection()
-            return false
         }
     }
 
@@ -672,7 +632,7 @@ final class MusicFeatureModel {
         monitoringPreferenceStore.setEnabled(false)
         stopMonitoring()
         let credentialsRemoved = clearSpotifyAuthorization()
-        activeSpotifyHandoffFeedbackRequest = nil
+        activeSpotifyHandoffFeedback = nil
         providerLifecycle.invalidateCommandFeedback()
         commandFeedback = nil
         coordinator.resetProviderCorrelation()
@@ -725,7 +685,7 @@ final class MusicFeatureModel {
                 spotifyProvider.cancelPendingPlayHandoff()
             }
         #endif
-        activeSpotifyHandoffFeedbackRequest = nil
+        activeSpotifyHandoffFeedback = nil
         coordinator.resetProviderCorrelation()
         providerLifecycle.invalidateCommandFeedback()
         commandFeedback = nil
@@ -791,9 +751,10 @@ final class MusicFeatureModel {
             return finishCommand(.accepted, provider: commandProvider, requestID: requestID)
         }
         if commandProvider.profile.interface == .appHandoffOnly { soundcloudProvider.start() }
-        let feedbackRequest = MusicCommandFeedbackRequest(id: beginCommandFeedback())
-        activeSpotifyHandoffFeedbackRequest = feedbackRequest
-        let requestID = feedbackRequest.id
+        nextSpotifyHandoffFeedbackToken &+= 1
+        let handoffToken = nextSpotifyHandoffFeedbackToken
+        let requestID = beginCommandFeedback()
+        activeSpotifyHandoffFeedback = (handoffToken, requestID)
         if commandProvider.profile.interface == .appHandoffOnly {
             let result = await soundcloudProvider.perform(command)
             return finishCommand(result, provider: commandProvider, requestID: requestID)
@@ -817,15 +778,19 @@ final class MusicFeatureModel {
                                 self.refreshSnapshot()
                             },
                             onHandoffStarted: { [weak self] in
-                                self?.beginSpotifyHandoffFeedback(feedbackRequest, provider: commandProvider)
+                                self?.beginSpotifyHandoffFeedback(token: handoffToken, provider: commandProvider)
                             },
                             onCommandFailure: { [weak self] in
-                                self?.finishSpotifyHandoffFailure(feedbackRequest, provider: commandProvider)
+                                self?.finishSpotifyHandoffFailure(token: handoffToken, provider: commandProvider)
                             })
+                        let resolvedRequestID =
+                            activeSpotifyHandoffFeedback?.token == handoffToken
+                            ? activeSpotifyHandoffFeedback?.id
+                            : requestID
                         return finishProviderCommand(
                             outcome,
                             provider: commandProvider,
-                            requestID: feedbackRequest.id
+                            requestID: resolvedRequestID
                         )
                     }
                 #endif
@@ -833,7 +798,7 @@ final class MusicFeatureModel {
                 return finishProviderCommand(
                     outcome,
                     provider: commandProvider,
-                    requestID: feedbackRequest.id
+                    requestID: requestID
                 )
             }
             return finishCommand(.unavailable, provider: commandProvider, requestID: requestID)
@@ -854,10 +819,10 @@ final class MusicFeatureModel {
                             self.refreshSnapshot()
                         },
                         onHandoffStarted: { [weak self] in
-                            self?.beginSpotifyHandoffFeedback(feedbackRequest, provider: commandProvider)
+                            self?.beginSpotifyHandoffFeedback(token: handoffToken, provider: commandProvider)
                         },
                         onCommandFailure: { [weak self] in
-                            self?.finishSpotifyHandoffFailure(feedbackRequest, provider: commandProvider)
+                            self?.finishSpotifyHandoffFailure(token: handoffToken, provider: commandProvider)
                         })
                 } else {
                     result = await performProviderCommand(command, provider: nowPlaying.provider)
@@ -865,10 +830,14 @@ final class MusicFeatureModel {
             #else
                 result = await performProviderCommand(command, provider: nowPlaying.provider)
             #endif
-            if result == .accepted, commandProvider != .spotify || isCurrentSpotifyCommand(feedbackRequest.id) {
+            let resolvedRequestID =
+                activeSpotifyHandoffFeedback?.token == handoffToken
+                ? activeSpotifyHandoffFeedback?.id
+                : requestID
+            if result == .accepted, commandProvider != .spotify || isCurrentSpotifyCommand(resolvedRequestID) {
                 refreshSnapshot()
             }
-            return finishProviderCommand(result, provider: commandProvider, requestID: feedbackRequest.id)
+            return finishProviderCommand(result, provider: commandProvider, requestID: resolvedRequestID)
         #else
             return finishCommand(.unavailable, provider: commandProvider, requestID: requestID)
         #endif
@@ -895,26 +864,25 @@ final class MusicFeatureModel {
     }
 
     private func beginSpotifyHandoffFeedback(
-        _ request: MusicCommandFeedbackRequest,
+        token: UInt64,
         provider: MobileMusicProviderDto
     ) {
-        guard activeSpotifyHandoffFeedbackRequest === request,
+        guard activeSpotifyHandoffFeedback?.token == token,
             selectedProvider == provider
         else { return }
-        request.id = beginCommandFeedback()
+        activeSpotifyHandoffFeedback = (token, beginCommandFeedback())
     }
 
     private func finishSpotifyHandoffFailure(
-        _ request: MusicCommandFeedbackRequest,
+        token: UInt64,
         provider: MobileMusicProviderDto
     ) {
-        guard activeSpotifyHandoffFeedbackRequest === request,
+        guard activeSpotifyHandoffFeedback?.token == token,
             selectedProvider == provider,
             let requestID = beginCommandFeedback()
         else { return }
-        request.id = requestID
         _ = finishCommand(.failed, provider: provider, requestID: requestID)
-        activeSpotifyHandoffFeedbackRequest = nil
+        activeSpotifyHandoffFeedback = nil
     }
 
     private func performProviderCommand(
@@ -1107,42 +1075,6 @@ final class MusicFeatureModel {
         }
     #endif
 
-    @discardableResult
-    func ingestObservation(
-        _ observation: MusicProviderObservation,
-        wallClockAtMs: UInt64? = nil,
-        clockUncertaintyMs: UInt64 = 1_000
-    ) -> Bool {
-        let wallClockAtMs = wallClockAtMs ?? UInt64(Date().timeIntervalSince1970 * 1_000)
-        do {
-            let outcome = try coordinator.ingest(
-                observation: observation,
-                wallClockAtMs: wallClockAtMs,
-                clockUncertaintyMs: clockUncertaintyMs
-            )
-            let succeeded = applyObservationOutcome(outcome)
-            finishObservation()
-            return succeeded
-        } catch let MusicIntegrationIngestError.observation(error) {
-            setObservationError(appRideMapError(error))
-            finishObservation()
-            return false
-        } catch let MusicIntegrationIngestError.history(error) {
-            setObservationError(nil)
-            if let error = error as? MobileRideMapError, error == .noActiveRide {
-                finishObservation()
-                return false
-            }
-            setHistoryPersistenceError(appRideMapError(error))
-            finishObservation()
-            return false
-        } catch {
-            setHistoryPersistenceError(appRideMapError(error))
-            finishObservation()
-            return false
-        }
-    }
-
     private func clearSpotifyAuthorization() -> Bool {
         #if canImport(SpotifyiOS) && os(iOS)
             spotifyProvider.clearAuthorization()
@@ -1269,16 +1201,6 @@ final class MusicFeatureModel {
         refreshHistoryErrorProjection()
     }
 
-    private func applyObservationOutcome(_ outcome: MobileMusicTimelineOutcomeDto?) -> Bool {
-        setObservationError(nil)
-        if outcome == .full {
-            setHistoryPersistenceError(.storageError("ride music timeline is full"))
-        } else if outcome != nil {
-            setHistoryPersistenceError(nil)
-        }
-        return outcome != .full
-    }
-
     func setHistoryPersistenceError(_ error: MobileRideMapError?) {
         historyPersistenceError = error
         refreshHistoryErrorProjection()
@@ -1297,11 +1219,6 @@ final class MusicFeatureModel {
             ?? coordinator.previousRideHistoryFailure.map { _ in
                 .storageError("Previous ride listening history is incomplete")
             }
-    }
-
-    private func finishObservation() {
-        timelineEvents = coordinator.recordedEvents
-        settingsNowPlaying = projectedNowPlaying()
     }
 
     func projectedNowPlaying() -> MusicNowPlaying? {

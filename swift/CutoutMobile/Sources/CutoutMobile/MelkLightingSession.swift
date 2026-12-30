@@ -29,12 +29,7 @@ import Foundation
         }
     }
 
-    public enum MelkLightingCommandStatus: Equatable, Sendable {
-        case idle
-        case requested
-        case confirmed
-        case unconfirmed
-    }
+    public typealias MelkLightingCommandStatus = MobileMelkLightingCommandStatusDto
 
     public struct MelkLightingPeripheralIdentity: Equatable, Sendable {
         public let name: String?
@@ -445,7 +440,7 @@ import Foundation
         private func syncCore() {
             let snapshot = core.snapshot()
             let nextState = Self.state(snapshot.state)
-            commandStatusValue = Self.commandStatus(snapshot.commandStatus)
+            commandStatusValue = mobileMelkCommandStatus(raw: snapshot.commandStatus)
             if nextState != connectionState {
                 connectionState = nextState
                 onStateChange?(nextState)
@@ -612,15 +607,6 @@ import Foundation
             }
         }
 
-        private static func commandStatus(_ value: UInt8) -> MelkLightingCommandStatus {
-            switch mobileMelkCommandStatus(raw: value) {
-            case .idle: .idle
-            case .requested: .requested
-            case .confirmed: .confirmed
-            case .unconfirmed: .unconfirmed
-            }
-        }
-
         private func onQueue<T>(_ work: () throws -> T) rethrows -> T {
             if DispatchQueue.getSpecific(key: queueKey) != nil { return try work() }
             return try queue.sync(execute: work)
@@ -631,35 +617,18 @@ import Foundation
 
     extension MobileBluetoothUuid {
         init?(coreBluetoothUuid: CBUUID) {
-            let bytes: [UInt8]
-            switch coreBluetoothUuid.data.count {
-            case 2:
-                let short = Array(coreBluetoothUuid.data)
-                bytes = [
-                    0, 0, short[0], short[1], 0, 0, 0x10, 0,
-                    0x80, 0, 0, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-                ]
-            case 16:
-                bytes = Array(coreBluetoothUuid.data)
-            default:
-                return nil
-            }
+            guard let bytes = BluetoothUuid(coreBluetoothUuid: coreBluetoothUuid)?.bytes else { return nil }
             self.init(
-                mostSignificantBits: Self.word(bytes[0..<8]),
-                leastSignificantBits: Self.word(bytes[8..<16])
+                mostSignificantBits: bytes.prefix(8).reduce(0) { ($0 << 8) | UInt64($1) },
+                leastSignificantBits: bytes.dropFirst(8).reduce(0) { ($0 << 8) | UInt64($1) }
             )
         }
 
         var coreBluetoothUuid: CBUUID {
-            CBUUID(data: Data(Self.bytes(mostSignificantBits) + Self.bytes(leastSignificantBits)))
-        }
-
-        private static func word(_ bytes: ArraySlice<UInt8>) -> UInt64 {
-            bytes.reduce(0) { ($0 << 8) | UInt64($1) }
-        }
-
-        private static func bytes(_ word: UInt64) -> [UInt8] {
-            (0..<8).map { UInt8(truncatingIfNeeded: word >> (56 - ($0 * 8))) }
+            let data =
+                withUnsafeBytes(of: mostSignificantBits.bigEndian) { Data($0) }
+                + withUnsafeBytes(of: leastSignificantBits.bigEndian) { Data($0) }
+            return BluetoothUuid(data)!.coreBluetoothUuid
         }
     }
 

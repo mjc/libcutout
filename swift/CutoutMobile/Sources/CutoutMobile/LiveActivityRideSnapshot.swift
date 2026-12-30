@@ -1,14 +1,6 @@
 import CutoutMobileFFI
 import Foundation
 
-private func localizedLiveActivityText(_ key: String, _ arguments: CVarArg...) -> String {
-    String(
-        format: Bundle.module.localizedString(forKey: key, value: nil, table: "Localizable"),
-        locale: .current,
-        arguments: arguments
-    )
-}
-
 public enum LiveActivityRideIdentitySource: String, Codable, Equatable, Hashable, Sendable {
     case productionModel
     case productionDevice
@@ -41,16 +33,16 @@ public struct LiveActivityRideIdentity: Codable, Equatable, Hashable, Sendable {
     }
 
     public static var unavailable: Self {
-        Self(label: localizedLiveActivityText("live_activity.identity.unavailable"), source: .unavailable)
+        Self(label: pevLocalizedText("live_activity.identity.unavailable"), source: .unavailable)
     }
 
     public static var accessibilityLabel: String {
-        localizedLiveActivityText("live_activity.accessibility.device")
+        pevLocalizedText("live_activity.accessibility.device")
     }
 
     public func accessibilityValue(for connectionState: LiveActivityRideConnectionState) -> String {
         let spokenIdentity = source == .unavailable ? Self.accessibilityLabel : label
-        return localizedLiveActivityText(
+        return pevLocalizedText(
             "live_activity.accessibility.identity_connection",
             spokenIdentity,
             connectionState.accessibilityValue
@@ -89,15 +81,15 @@ public enum LiveActivityRideConnectionState: String, Codable, Equatable, Hashabl
     public var accessibilityValue: String {
         switch self {
         case .connected:
-            localizedLiveActivityText("live_activity.connection.connected")
+            pevLocalizedText("live_activity.connection.connected")
         case .disconnected:
-            localizedLiveActivityText("live_activity.connection.disconnected")
+            pevLocalizedText("live_activity.connection.disconnected")
         case .stale:
-            localizedLiveActivityText("live_activity.connection.stale")
+            pevLocalizedText("live_activity.connection.stale")
         case .waitingForFirstTelemetry:
-            localizedLiveActivityText("live_activity.connection.waiting_for_telemetry")
+            pevLocalizedText("live_activity.connection.waiting_for_telemetry")
         case .unavailable:
-            localizedLiveActivityText("live_activity.connection.unavailable")
+            pevLocalizedText("live_activity.connection.unavailable")
         }
     }
 }
@@ -273,7 +265,7 @@ public struct LiveActivityRideValue: Codable, Equatable, Hashable, Sendable {
     public static func notApplicable(label: String, unit: String? = nil) -> Self {
         Self(
             label: label,
-            value: localizedLiveActivityText("live_activity.value.not_applicable"),
+            value: pevLocalizedText("live_activity.value.not_applicable"),
             unit: unit,
             state: .notApplicable,
             source: .notApplicable
@@ -298,7 +290,7 @@ public struct LiveActivityRideValue: Codable, Equatable, Hashable, Sendable {
         case .available, .stale:
             value
         case .notApplicable:
-            localizedLiveActivityText("live_activity.value.not_applicable_compact")
+            pevLocalizedText("live_activity.value.not_applicable_compact")
         case .unavailable, .deferred:
             "--"
         }
@@ -314,13 +306,13 @@ public struct LiveActivityRideValue: Codable, Equatable, Hashable, Sendable {
     public var accessibilityProvenance: String? {
         switch source {
         case .liveTelemetry:
-            localizedLiveActivityText("live_activity.provenance.vehicle_telemetry")
+            pevLocalizedText("live_activity.provenance.vehicle_telemetry")
         case .derivedTelemetry:
-            localizedLiveActivityText("live_activity.provenance.derived_telemetry")
+            pevLocalizedText("live_activity.provenance.derived_telemetry")
         case .sessionState:
-            localizedLiveActivityText("live_activity.provenance.session_state")
+            pevLocalizedText("live_activity.provenance.session_state")
         case .appLifecycle:
-            localizedLiveActivityText("live_activity.provenance.app_state")
+            pevLocalizedText("live_activity.provenance.app_state")
         case .explicitlyUnavailable, .notApplicable, .deferred:
             nil
         }
@@ -333,17 +325,17 @@ public struct LiveActivityRideValue: Codable, Equatable, Hashable, Sendable {
         case .stale:
             [
                 value, unit, accessibilityProvenance, accessibilityDetail,
-                localizedLiveActivityText("live_activity.connection.stale"),
+                pevLocalizedText("live_activity.connection.stale"),
             ].compactMap { $0 }.joined(separator: ", ")
         case .unavailable:
-            [localizedLiveActivityText("live_activity.connection.unavailable"), unit, accessibilityDetail].compactMap {
+            [pevLocalizedText("live_activity.connection.unavailable"), unit, accessibilityDetail].compactMap {
                 $0
             }.joined(separator: ", ")
         case .notApplicable:
-            [localizedLiveActivityText("live_activity.value.not_applicable_accessibility"), unit].compactMap { $0 }
+            [pevLocalizedText("live_activity.value.not_applicable_accessibility"), unit].compactMap { $0 }
                 .joined(separator: ", ")
         case .deferred:
-            [localizedLiveActivityText("live_activity.value.waiting_for_data"), unit, accessibilityDetail].compactMap {
+            [pevLocalizedText("live_activity.value.waiting_for_data"), unit, accessibilityDetail].compactMap {
                 $0
             }.joined(separator: ", ")
         }
@@ -404,57 +396,24 @@ public enum LiveActivityRidePwmSeverity: String, Codable, Equatable, Hashable, S
     }
 
     public var accessibilityDescription: String? {
-        self == .critical ? localizedLiveActivityText("live_activity.pwm.critical") : nil
+        self == .critical ? pevLocalizedText("live_activity.pwm.critical") : nil
     }
 }
 
-public enum PevLiveActivityMetricRole: CaseIterable, Hashable, Sendable {
-    case battery
-    case packVoltage
-    case pwm
-    case mode
-    case duration
-    case distance
-    case chargeEstimate
-    case headroom
-    case temperature
+public typealias PevLiveActivityMetricRole = MobileLiveActivityMetricRoleDto
 
-    fileprivate init(_ dto: MobileLiveActivityMetricRoleDto) {
-        self =
-            switch dto {
-            case .battery: .battery
-            case .packVoltage: .packVoltage
-            case .pwm: .pwm
-            case .mode: .mode
-            case .duration: .duration
-            case .distance: .distance
-            case .chargeEstimate: .chargeEstimate
-            case .headroom: .headroom
-            case .temperature: .temperature
-            }
-    }
-
-    fileprivate var mobileDto: MobileLiveActivityMetricRoleDto {
-        switch self {
-        case .battery: .battery
-        case .packVoltage: .packVoltage
-        case .pwm: .pwm
-        case .mode: .mode
-        case .duration: .duration
-        case .distance: .distance
-        case .chargeEstimate: .chargeEstimate
-        case .headroom: .headroom
-        case .temperature: .temperature
-        }
-    }
+extension MobileLiveActivityMetricRoleDto: @retroactive CaseIterable {
+    public static let allCases: [Self] = [
+        .battery, .packVoltage, .pwm, .mode, .duration, .distance, .chargeEstimate, .headroom, .temperature,
+    ]
 
     public var isRepeatedInSafetyFooter: Bool {
-        mobileLiveActivityMetricIsRepeatedInSafetyFooter(role: mobileDto)
+        mobileLiveActivityMetricIsRepeatedInSafetyFooter(role: self)
     }
 
     public func accessibilitySortPriority(for severity: LiveActivityRideHeadroomSeverity?) -> Double {
         mobileLiveActivityMetricAccessibilityPriority(
-            role: mobileDto,
+            role: self,
             headroomSeverity: severity?.mobileDto
         )
     }
@@ -533,7 +492,7 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
 
     public var headroom: LiveActivityRideValue {
         presentation.usesBalanceInstruments
-            ? storedHeadroom : .notApplicable(label: localizedLiveActivityText("live_activity.label.headroom"))
+            ? storedHeadroom : .notApplicable(label: pevLocalizedText("live_activity.label.headroom"))
     }
 
     public var headroomSeverity: LiveActivityRideHeadroomSeverity? {
@@ -582,14 +541,14 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
         self.connectionState = LiveActivityRideConnectionState(projection.connectionState)
         self.sessionStatus = Self.value(
             from: projection.sessionStatus,
-            label: localizedLiveActivityText("live_activity.label.status"),
+            label: pevLocalizedText("live_activity.label.status"),
             value: rideState.statusText
         )
 
         let speedUnit = RideUnits.speedUnit(useMetricUnits: useMetricUnits)
         self.speed = Self.value(
             from: projection.speed.slot,
-            label: localizedLiveActivityText("live_activity.label.speed"),
+            label: pevLocalizedText("live_activity.label.speed"),
             value: projection.speed.displayMmPerS.map {
                 RideUnits.speedText(millimetersPerSecond: Int64($0), useMetricUnits: useMetricUnits)
             },
@@ -601,44 +560,44 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
 
         self.battery = Self.value(
             from: projection.battery.slot,
-            label: localizedLiveActivityText("live_activity.label.battery"),
-            value: projection.battery.percent.map { Self.percentageString(fromPercent: $0) },
+            label: pevLocalizedText("live_activity.label.battery"),
+            value: projection.battery.percent.map { RideUnits.percentText($0) },
             unit: RideUnits.percentUnit,
             normalizedProgress: projection.battery.percent.map { Double($0) / 100 }
         )
 
         self.packVoltage = Self.value(
             from: projection.packVoltage.slot,
-            label: localizedLiveActivityText("live_activity.label.voltage"),
+            label: pevLocalizedText("live_activity.label.voltage"),
             value: projection.packVoltage.millivolts.map {
-                Self.decimalString(fromMillivolts: $0, fractionDigits: 1)
+                RideUnits.voltageText(millivolts: $0, fractionDigits: 1)
             },
             unit: RideUnits.voltageUnit
         )
 
         self.pwm = Self.value(
             from: projection.pwm.slot,
-            label: localizedLiveActivityText("live_activity.label.pwm"),
-            value: projection.pwm.magnitudePermille.map { Self.percentageString(fromPermille: $0) },
+            label: pevLocalizedText("live_activity.label.pwm"),
+            value: projection.pwm.magnitudePermille.map { RideUnits.permillePercentText($0) },
             unit: RideUnits.percentUnit,
             normalizedProgress: projection.pwm.magnitudePermille.map { Double($0) / 1_000 }
         )
 
         self.mode = Self.value(
             from: projection.mode,
-            label: localizedLiveActivityText("live_activity.label.mode")
+            label: pevLocalizedText("live_activity.label.mode")
         )
 
         self.duration = Self.value(
             from: projection.duration.slot,
-            label: localizedLiveActivityText("live_activity.label.duration"),
-            value: projection.duration.milliseconds.map { Self.durationString(from: MonotonicMilliseconds($0)) }
+            label: pevLocalizedText("live_activity.label.duration"),
+            value: projection.duration.milliseconds.map { RideUnits.durationText(milliseconds: $0) }
         )
 
         let distanceUnit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
         self.distance = Self.value(
             from: projection.distance.slot,
-            label: localizedLiveActivityText("live_activity.label.distance"),
+            label: pevLocalizedText("live_activity.label.distance"),
             value: projection.distance.millimeters.map {
                 RideUnits.distanceText(millimeters: $0, useMetricUnits: useMetricUnits)
             },
@@ -648,31 +607,31 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
         self.balanceInstrumentKind = LiveActivityBalanceInstrumentKind(projection.instrument)
         self.storedHeadroom = Self.value(
             from: projection.headroom.slot,
-            label: localizedLiveActivityText("live_activity.label.headroom"),
+            label: pevLocalizedText("live_activity.label.headroom"),
             value: projection.headroom.reduceAcceleration
-                ? localizedLiveActivityText("live_activity.headroom.reduce_acceleration")
-                : localizedLiveActivityText("live_activity.headroom.good")
+                ? pevLocalizedText("live_activity.headroom.reduce_acceleration")
+                : pevLocalizedText("live_activity.headroom.good")
         )
         self.storedHeadroomSeverity = LiveActivityRideHeadroomSeverity(projection.headroom.severity)
 
         self.beeps = Self.value(
             from: projection.beeps,
-            label: localizedLiveActivityText("live_activity.label.beeps")
+            label: pevLocalizedText("live_activity.label.beeps")
         )
 
         self.temperature = Self.value(
             from: projection.temperature.slot,
-            label: localizedLiveActivityText("live_activity.label.temperature"),
+            label: pevLocalizedText("live_activity.label.temperature"),
             value: projection.temperature.millicelsius.map {
-                Self.decimalString(fromMillicelsius: $0, fractionDigits: 0)
+                RideUnits.temperatureText(millicelsius: $0, fractionDigits: 0)
             },
-            unit: Self.temperatureUnit()
+            unit: RideUnits.temperatureUnit
         )
 
         let estimate = rideState.chargeEstimate
         self.chargeEstimate = Self.value(
             from: projection.chargeEstimate,
-            label: localizedLiveActivityText("live_activity.label.charge"),
+            label: pevLocalizedText("live_activity.label.charge"),
             value: estimate.displayValue,
             accessibilityDetail: estimate.displayDetail
         )
@@ -713,7 +672,7 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
         self.beeps = beeps
         self.temperature = temperature
         self.chargeEstimate =
-            chargeEstimate ?? .deferred(label: localizedLiveActivityText("live_activity.label.charge"))
+            chargeEstimate ?? .deferred(label: pevLocalizedText("live_activity.label.charge"))
     }
 
     public var visibleValues: [LiveActivityRideValue] {
@@ -735,8 +694,7 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
     /// Visual and spoken grid content share the same stable metric ownership.
     /// The safety footer owns headroom, beep state and temperature.
     public var metricGridValues: [LiveActivityRideGridMetric] {
-        presentation.metricGridRoles.map { roleDto in
-            let role = PevLiveActivityMetricRole(roleDto)
+        presentation.metricGridRoles.map { role in
             let value: LiveActivityRideValue =
                 switch role {
                 case .battery: battery
@@ -754,7 +712,7 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
     }
 
     public var compactTrailingValue: LiveActivityRideValue {
-        PevLiveActivityMetricRole(presentation.compactTrailingRole) == .headroom ? headroom : battery
+        presentation.compactTrailingRole == .headroom ? headroom : battery
     }
 
     public var showsSecondarySafetyMetrics: Bool {
@@ -770,13 +728,13 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
     }
 
     public static var activityAccessibilityLabel: String {
-        localizedLiveActivityText("live_activity.accessibility.ride")
+        pevLocalizedText("live_activity.accessibility.ride")
     }
 
     public var minimalAccessibilitySummary: String {
         var parts = [
             identity.accessibilityValue(for: connectionState),
-            localizedLiveActivityText(
+            pevLocalizedText(
                 "live_activity.accessibility.labeled_value",
                 speed.label,
                 speed.accessibilityValue
@@ -784,7 +742,7 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
         ]
         if presentation.includesHeadroomInMinimalSummary {
             parts.append(
-                localizedLiveActivityText(
+                pevLocalizedText(
                     "live_activity.accessibility.labeled_value",
                     headroom.label,
                     headroom.accessibilityValue
@@ -896,7 +854,7 @@ extension LiveActivityRideSnapshot {
         )
         return value(
             from: slot,
-            label: localizedLiveActivityText("live_activity.label.charge"),
+            label: pevLocalizedText("live_activity.label.charge"),
             value: estimate.displayValue,
             accessibilityDetail: estimate.displayDetail
         )
@@ -942,7 +900,7 @@ extension LiveActivityRideSnapshot {
         case .available, .stale:
             text = value ?? "--"
         case .notApplicable:
-            text = localizedLiveActivityText("live_activity.value.not_applicable")
+            text = pevLocalizedText("live_activity.value.not_applicable")
         case .unavailable, .deferred:
             text = "--"
         }
@@ -955,33 +913,5 @@ extension LiveActivityRideSnapshot {
             state: state,
             source: source
         )
-    }
-
-    static func percentageString<T: BinaryInteger>(fromPercent percent: T) -> String {
-        RideUnits.percentText(percent)
-    }
-
-    static func percentageString<T: BinaryInteger>(fromPermille permille: T) -> String {
-        RideUnits.permillePercentText(permille)
-    }
-
-    static func decimalString<T: BinaryInteger>(fromMillivolts value: T, fractionDigits: Int) -> String {
-        RideUnits.voltageText(millivolts: value, fractionDigits: fractionDigits)
-    }
-
-    static func decimalString<T: BinaryInteger>(fromMillicelsius value: T, fractionDigits: Int) -> String {
-        RideUnits.temperatureText(millicelsius: value, fractionDigits: fractionDigits)
-    }
-
-    static func decimalString(_ value: Double, fractionDigits: Int) -> String {
-        RideUnits.decimalString(value, fractionDigits: fractionDigits)
-    }
-
-    static func temperatureUnit() -> String {
-        RideUnits.temperatureUnit
-    }
-
-    static func durationString(from duration: MonotonicMilliseconds) -> String {
-        RideUnits.durationText(milliseconds: duration.rawValue)
     }
 }

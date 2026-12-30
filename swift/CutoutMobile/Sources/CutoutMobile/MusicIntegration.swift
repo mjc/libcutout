@@ -93,20 +93,28 @@ public struct MusicCommandFeedback: Equatable, Sendable {
     }
 }
 
-/// Resolves one provider transport callback exactly once under the Rust-owned lifecycle.
+/// Executes one provider command under Rust admission, identity, and deadline policy.
 @MainActor
-final class MusicTransportCoordinator {
+final class MusicProviderTransportExecutor {
     typealias Completion = @MainActor (MobileMusicTransportRequestId, MusicCommandOutcome) -> Void
 
     private let lifecycle: MobileMusicProviderLifecycle
+    private let effects: MusicProviderEffectExecutor
+    private let nowMs: @MainActor () -> UInt64
     private var pending:
         (
             providerGeneration: MobileMusicProviderSessionId, requestID: MobileMusicTransportRequestId,
             completion: Completion
         )?
 
-    init(lifecycle: MobileMusicProviderLifecycle) {
+    init(
+        lifecycle: MobileMusicProviderLifecycle,
+        effects: MusicProviderEffectExecutor,
+        nowMs: @escaping @MainActor () -> UInt64
+    ) {
         self.lifecycle = lifecycle
+        self.effects = effects
+        self.nowMs = nowMs
     }
 
     func register(
@@ -153,49 +161,6 @@ final class MusicTransportCoordinator {
         )
     }
 
-    func resolveCancelled(requestID: MobileMusicTransportRequestId?) {
-        guard let requestID,
-            pending?.requestID == requestID,
-            let completion = pending?.completion
-        else { return }
-        pending = nil
-        completion(requestID, .unavailable)
-    }
-
-    func apply(
-        _ result: MobileMusicTransportCompletion, requestID fallbackRequestID: MobileMusicTransportRequestId? = nil
-    ) {
-        let requestID = result.requestId ?? fallbackRequestID
-        guard let requestID, pending?.requestID == requestID, let completion = pending?.completion else { return }
-        if result.state == .stale {
-            pending = nil
-            completion(requestID, .unavailable)
-            return
-        }
-        guard result.state == .finished, let outcome = result.outcome else { return }
-        pending = nil
-        completion(requestID, outcome.commandOutcome)
-    }
-}
-
-/// Executes one provider command under Rust admission, identity, and deadline policy.
-@MainActor
-final class MusicProviderTransportExecutor {
-    private let lifecycle: MobileMusicProviderLifecycle
-    private let effects: MusicProviderEffectExecutor
-    private let nowMs: @MainActor () -> UInt64
-    private lazy var coordinator = MusicTransportCoordinator(lifecycle: lifecycle)
-
-    init(
-        lifecycle: MobileMusicProviderLifecycle,
-        effects: MusicProviderEffectExecutor,
-        nowMs: @escaping @MainActor () -> UInt64
-    ) {
-        self.lifecycle = lifecycle
-        self.effects = effects
-        self.nowMs = nowMs
-    }
-
     func perform(
         owner: MobileMusicTransportOwner,
         command: MobileMusicCommandDto,
@@ -234,11 +199,10 @@ final class MusicProviderTransportExecutor {
                 @escaping @MainActor @Sendable (Bool) -> Void
             ) -> Void
     ) async -> MusicCommandOutcome {
-
-        return await withTaskCancellationHandler {
+        await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 guard
-                    coordinator.register(
+                    register(
                         providerGeneration: providerGeneration,
                         effect: effect,
                         completion: { [effects] requestID, outcome in
@@ -248,19 +212,13 @@ final class MusicProviderTransportExecutor {
                         }
                     )
                 else {
-                    coordinator.cancel(
-                        providerGeneration: providerGeneration,
-                        requestID: effect.id
-                    )
+                    cancel(providerGeneration: providerGeneration, requestID: effect.id)
                     onTerminal(effect.id)
                     continuation.resume(returning: .refused)
                     return
                 }
                 guard !Task.isCancelled else {
-                    coordinator.cancel(
-                        providerGeneration: providerGeneration,
-                        requestID: effect.id
-                    )
+                    cancel(providerGeneration: providerGeneration, requestID: effect.id)
                     onTerminal(effect.id)
                     return
                 }
@@ -269,15 +227,14 @@ final class MusicProviderTransportExecutor {
                     until: effect.deadlineMs,
                     nowMs: nowMs
                 ) { [weak self] in
-                    self?.coordinator.expire(
+                    self?.expire(
                         providerGeneration: providerGeneration,
                         requestID: effect.id,
                         nowMs: effect.deadlineMs
                     )
                 }
                 dispatch(effect.id) { [weak self] accepted in
-                    guard let self else { return }
-                    self.coordinator.finish(
+                    self?.finish(
                         providerGeneration: providerGeneration,
                         requestID: effect.id,
                         accepted: accepted
@@ -288,74 +245,37 @@ final class MusicProviderTransportExecutor {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.effects.cancel(.transport(effect.id))
-                self.coordinator.cancel(
-                    providerGeneration: providerGeneration,
-                    requestID: effect.id
-                )
+                self.cancel(providerGeneration: providerGeneration, requestID: effect.id)
                 onTerminal(effect.id)
             }
         }
     }
 
-    func apply(_ completion: MobileMusicTransportCompletion) {
-        if let requestID = completion.requestId {
+    func apply(
+        _ completion: MobileMusicTransportCompletion,
+        requestID fallbackRequestID: MobileMusicTransportRequestId? = nil
+    ) {
+        let requestID = completion.requestId ?? fallbackRequestID
+        if let requestID {
             effects.cancel(.transport(requestID))
         }
-        coordinator.apply(completion)
+        guard let requestID, pending?.requestID == requestID, let handler = pending?.completion else { return }
+        if completion.state == .stale {
+            pending = nil
+            handler(requestID, .unavailable)
+            return
+        }
+        guard completion.state == .finished, let outcome = completion.outcome else { return }
+        pending = nil
+        handler(requestID, outcome.commandOutcome)
     }
 
     func apply(_ suspension: MobileMusicProviderSuspension) {
         guard let requestID = suspension.cancelledTransportRequestId else { return }
         effects.cancel(.transport(requestID))
-        coordinator.resolveCancelled(requestID: requestID)
-    }
-}
-
-struct MusicCommandTaskID: Equatable, Sendable {
-    fileprivate let rawValue: UInt64
-}
-
-@MainActor
-final class MusicCommandTaskSlot {
-    private var nextID: UInt64 = 0
-    private var task: Task<Void, Never>?
-    private(set) var currentID: MusicCommandTaskID?
-
-    @discardableResult
-    func reserve() -> MusicCommandTaskID {
-        task?.cancel()
-        task = nil
-        nextID &+= 1
-        let id = MusicCommandTaskID(rawValue: nextID)
-        currentID = id
-        return id
-    }
-
-    func install(_ task: Task<Void, Never>, for id: MusicCommandTaskID) {
-        guard currentID == id else {
-            task.cancel()
-            return
-        }
-        self.task = task
-    }
-
-    func finish(_ id: MusicCommandTaskID) {
-        guard currentID == id else { return }
-        task = nil
-        currentID = nil
-    }
-
-    func cancel() {
-        task?.cancel()
-        task = nil
-        currentID = nil
-    }
-
-    func cancel(_ id: MusicCommandTaskID) {
-        guard currentID == id else { return }
-        task?.cancel()
-        task = nil
-        currentID = nil
+        guard pending?.requestID == requestID, let handler = pending?.completion else { return }
+        pending = nil
+        handler(requestID, .unavailable)
     }
 }
 
@@ -413,6 +333,26 @@ extension MobileMusicHistoryPolicyDto {
     }
 }
 
+private func resolveMusicPreferenceStorage<Legacy>(
+    database: RideDatabaseHandle?,
+    defaults: UserDefaults?,
+    legacyKey: String,
+    readLegacy: (UserDefaults, String) -> Legacy?,
+    resolve: (RideDatabaseHandle, Legacy) throws -> Bool
+) -> (database: RideDatabaseHandle?, defaults: UserDefaults?) {
+    let targetDatabase =
+        database
+        ?? ((defaults == nil || defaults === UserDefaults.standard) ? RustPersistenceStore.shared : nil)
+    guard let targetDatabase else { return (nil, defaults) }
+    let migrationDefaults = defaults ?? .standard
+    if let legacy = readLegacy(migrationDefaults, legacyKey),
+        (try? resolve(targetDatabase, legacy)) == true
+    {
+        migrationDefaults.removeObject(forKey: legacyKey)
+    }
+    return (targetDatabase, nil)
+}
+
 /// Persists the provider selected for the compact music player.
 public struct MusicProviderSelectionStore {
     private static let key = "io.cutout.music.provider.selected"
@@ -421,37 +361,30 @@ public struct MusicProviderSelectionStore {
 
     /// Creates a Rust-backed provider preference store and imports a legacy key once.
     public init(database: RideDatabaseHandle, defaults: UserDefaults = .standard) {
-        self.database = database
-        self.defaults = nil
-        if let legacy = defaults.string(forKey: Self.key),
-            let resolved = try? database.resolveMusicSelectedProvider(legacyProvider: legacy),
-            resolved.clearLegacyKey
-        {
-            defaults.removeObject(forKey: Self.key)
-        }
-    }
-
-    private init(rawDatabase: RideDatabaseHandle?, rawDefaults: UserDefaults?) {
-        self.database = rawDatabase
-        self.defaults = rawDefaults
+        (self.database, self.defaults) = Self.storage(database: database, defaults: defaults)
     }
 
     /// Uses `RustPersistenceStore.shared` when available, otherwise fails closed to Apple Music.
     public init() {
-        if let shared = RustPersistenceStore.shared {
-            self.init(database: shared, defaults: .standard)
-        } else {
-            self.init(rawDatabase: nil, rawDefaults: nil)
-        }
+        (self.database, self.defaults) = Self.storage(database: nil, defaults: nil)
     }
 
     /// Routes `.standard` through SQLite when available; keeps non-standard suites isolated for tests.
     public init(defaults: UserDefaults) {
-        if defaults === UserDefaults.standard, let shared = RustPersistenceStore.shared {
-            self.init(database: shared, defaults: defaults)
-        } else {
-            self.init(rawDatabase: nil, rawDefaults: defaults)
-        }
+        (self.database, self.defaults) = Self.storage(database: nil, defaults: defaults)
+    }
+
+    private static func storage(
+        database: RideDatabaseHandle?,
+        defaults: UserDefaults?
+    ) -> (database: RideDatabaseHandle?, defaults: UserDefaults?) {
+        resolveMusicPreferenceStorage(
+            database: database,
+            defaults: defaults,
+            legacyKey: key,
+            readLegacy: { $0.string(forKey: $1) },
+            resolve: { try $0.resolveMusicSelectedProvider(legacyProvider: $1).clearLegacyKey }
+        )
     }
 
     public var provider: MobileMusicProviderDto {
@@ -488,37 +421,30 @@ public struct MusicMonitoringPreferenceStore: @unchecked Sendable {
 
     /// Creates a Rust-backed monitoring preference store and imports a legacy value once.
     public init(database: RideDatabaseHandle, defaults: UserDefaults = .standard) {
-        self.database = database
-        self.defaults = nil
-        if let legacy = defaults.object(forKey: Self.key) as? Bool,
-            let resolved = try? database.resolveMusicMonitoringEnabled(legacyEnabled: legacy),
-            resolved.clearLegacyKey
-        {
-            defaults.removeObject(forKey: Self.key)
-        }
-    }
-
-    private init(rawDatabase: RideDatabaseHandle?, rawDefaults: UserDefaults?) {
-        self.database = rawDatabase
-        self.defaults = rawDefaults
+        (self.database, self.defaults) = Self.storage(database: database, defaults: defaults)
     }
 
     /// Uses `RustPersistenceStore.shared` when available, otherwise fails closed to disabled.
     public init() {
-        if let shared = RustPersistenceStore.shared {
-            self.init(database: shared, defaults: .standard)
-        } else {
-            self.init(rawDatabase: nil, rawDefaults: nil)
-        }
+        (self.database, self.defaults) = Self.storage(database: nil, defaults: nil)
     }
 
     /// Routes `.standard` through SQLite when available; keeps non-standard suites isolated for tests.
     public init(defaults: UserDefaults) {
-        if defaults === UserDefaults.standard, let shared = RustPersistenceStore.shared {
-            self.init(database: shared, defaults: defaults)
-        } else {
-            self.init(rawDatabase: nil, rawDefaults: defaults)
-        }
+        (self.database, self.defaults) = Self.storage(database: nil, defaults: defaults)
+    }
+
+    private static func storage(
+        database: RideDatabaseHandle?,
+        defaults: UserDefaults?
+    ) -> (database: RideDatabaseHandle?, defaults: UserDefaults?) {
+        resolveMusicPreferenceStorage(
+            database: database,
+            defaults: defaults,
+            legacyKey: key,
+            readLegacy: { $0.object(forKey: $1) as? Bool },
+            resolve: { try $0.resolveMusicMonitoringEnabled(legacyEnabled: $1).clearLegacyKey }
+        )
     }
 
     public var requiresDatabaseLoad: Bool { database != nil }
@@ -551,13 +477,9 @@ public struct MusicMonitoringPreferenceStore: @unchecked Sendable {
 public final class MusicProviderEffectExecutor {
     public enum Namespace: Equatable, Sendable {
         case monitor
-        case authorization
         case provider
         case playerState
         case playerStateTimeout
-        case transport
-        case artwork
-        case artworkRetry
         case handoff
     }
 
@@ -572,17 +494,14 @@ public final class MusicProviderEffectExecutor {
         case artworkRetry(MobileMusicArtworkRetryId)
         case handoff(MobileMusicPlayHandoffId)
 
-        var namespace: Namespace {
+        var namespace: Namespace? {
             switch self {
             case .monitor: .monitor
-            case .authorization: .authorization
             case .provider: .provider
             case .playerState: .playerState
             case .playerStateTimeout: .playerStateTimeout
-            case .transport: .transport
-            case .artwork: .artwork
-            case .artworkRetry: .artworkRetry
             case .handoff: .handoff
+            case .authorization, .transport, .artwork, .artworkRetry: nil
             }
         }
     }
@@ -653,23 +572,6 @@ public final class MusicProviderEffectExecutor {
         } catch {
             return false
         }
-    }
-}
-
-@MainActor
-struct AppleMusicNotificationGeneration {
-    private(set) var isActive = false
-
-    mutating func begin(_ operation: () -> Void) {
-        guard !isActive else { return }
-        operation()
-        isActive = true
-    }
-
-    mutating func end(_ operation: () -> Void) {
-        guard isActive else { return }
-        operation()
-        isActive = false
     }
 }
 
@@ -1470,6 +1372,7 @@ public final class MusicIntegrationCoordinator {
                 update(snapshot: canonical, artwork: observation.artwork)
             }
         } catch {
+            if let nowPlaying { self.nowPlaying = nowPlaying.staleProjection }
             throw MusicIntegrationIngestError.observation(error)
         }
         if let rideMapState {
@@ -1565,83 +1468,6 @@ public final class MusicIntegrationCoordinator {
         )
     }
 
-    /// Synchronous compatibility entry point for non-production tests and previews.
-    @discardableResult
-    public func ingest(
-        snapshot: MobileMusicSnapshotDto,
-        wallClockAtMs: UInt64,
-        clockUncertaintyMs: UInt64
-    ) throws -> MobileMusicTimelineOutcomeDto? {
-        try ingest(
-            observation: MusicProviderObservation(snapshot: snapshot),
-            wallClockAtMs: wallClockAtMs,
-            clockUncertaintyMs: clockUncertaintyMs
-        )
-    }
-
-    /// Synchronous compatibility entry point for non-production tests and previews.
-    @discardableResult
-    public func ingest(
-        observation: MusicProviderObservation,
-        wallClockAtMs: UInt64,
-        clockUncertaintyMs: UInt64
-    ) throws -> MobileMusicTimelineOutcomeDto? {
-        resetCorrelationIfRideChanged()
-        let decision: MobileMusicObservationDecision
-        do {
-            guard
-                let accepted = try lifecycle.observeMusic(
-                    snapshot: observation.snapshot,
-                    wallClockAtMs: wallClockAtMs,
-                    clockUncertaintyMs: clockUncertaintyMs
-                )
-            else { return nil }
-            decision = accepted
-        } catch {
-            if let nowPlaying { self.nowPlaying = nowPlaying.staleProjection }
-            throw MusicIntegrationIngestError.observation(error)
-        }
-        update(snapshot: decision.snapshot, artwork: observation.artwork)
-        guard let transition = decision.historyTransition else { return nil }
-        do {
-            guard let rideMapState else {
-                _ = lifecycle.acknowledgeHistoryTransition(id: transition.id)
-                return .disabled
-            }
-            let result = try rideMapState.recordMusicEventWithSequence(
-                snapshot: transition.snapshot,
-                kind: transition.kind,
-                monotonicAtMs: transition.snapshot.observedAtMs,
-                wallClockAtMs: transition.wallClockAtMs,
-                clockUncertaintyMs: transition.clockUncertaintyMs
-            )
-            if let sequence = result.sequence { coordinatorState.recordSequence(sequence: sequence) }
-            _ = lifecycle.acknowledgeHistoryTransition(id: transition.id)
-            return result.outcome
-        } catch MobileRideMapError.noActiveRide {
-            if coordinatorState.snapshot().historyPolicy == .disabled {
-                _ = lifecycle.acknowledgeHistoryTransition(id: transition.id)
-                return .disabled
-            }
-            throw MusicIntegrationIngestError.history(MobileRideMapError.noActiveRide)
-        } catch {
-            throw MusicIntegrationIngestError.history(error)
-        }
-    }
-
-    public func setHistoryPolicy(_ policy: MobileMusicHistoryPolicyDto) throws {
-        let request = historyPolicyStore?.beginUpdate(policy)
-        guard let rideMapState else {
-            // A future-ride preference is still valid without a current ride store.
-            try persistFutureHistoryPolicy(policy, request: request)
-            adoptHistoryPolicy(policy)
-            return
-        }
-        try rideMapState.setMusicHistoryPolicy(policy)
-        try persistFutureHistoryPolicy(policy, request: request)
-        adoptHistoryPolicy(policy)
-    }
-
     public func setHistoryPolicyAsync(_ policy: MobileMusicHistoryPolicyDto) async throws {
         let request = historyPolicyStore?.beginUpdate(policy)
         guard let rideMapState else {
@@ -1688,52 +1514,8 @@ public final class MusicIntegrationCoordinator {
         _ = coordinatorState.adoptHistoryPolicy(policy: policy, lifecycle: lifecycle)
     }
 
-    public func record(
-        snapshot: MobileMusicSnapshotDto,
-        kind: MobileMusicRideEventKindDto,
-        monotonicAtMs: UInt64,
-        wallClockAtMs: UInt64,
-        clockUncertaintyMs: UInt64
-    ) throws -> MobileMusicTimelineOutcomeDto {
-        resetCorrelationIfRideChanged()
-        guard
-            let decision = try lifecycle.observeMusic(
-                snapshot: snapshot,
-                wallClockAtMs: wallClockAtMs,
-                clockUncertaintyMs: clockUncertaintyMs
-            )
-        else {
-            return .outOfOrder
-        }
-        let snapshot = decision.snapshot
-        update(snapshot: snapshot)
-        guard let rideMapState else {
-            return .rideNotOpen
-        }
-        let outcome = try rideMapState.recordMusicEvent(
-            snapshot: snapshot,
-            kind: kind,
-            monotonicAtMs: monotonicAtMs,
-            wallClockAtMs: wallClockAtMs,
-            clockUncertaintyMs: clockUncertaintyMs
-        )
-        if let transition = decision.historyTransition {
-            _ = lifecycle.acknowledgeHistoryTransition(id: transition.id)
-        }
-        return outcome
-    }
-
-    public var recordedEvents: [MobileMusicRideEventDto] {
-        rideMapState?.currentMusicEvents() ?? []
-    }
-
     public func recordedEventsAsync() async throws -> [MobileMusicRideEventDto] {
         try await rideMapState?.currentMusicHistoryAsync()?.events ?? []
-    }
-
-    private func resetCorrelationIfRideChanged() {
-        let rideID = rideMapState?.currentSnapshot()?.rideID
-        _ = coordinatorState.reconcileCorrelationRide(rideId: rideID, lifecycle: lifecycle)
     }
 
 }

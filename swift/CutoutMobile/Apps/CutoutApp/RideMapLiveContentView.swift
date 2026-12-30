@@ -11,9 +11,7 @@ struct RideMapLiveContentView: View {
     static let drawerCornerRadius: CGFloat = 24
 
     @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
-    @Environment(\.rideCockpitPaletteTokens) private var paletteTokens
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ResolvedRideCockpitPalette private var palette
 
     let displayPoints: [MobileRideMapRouteDisplayPoint]
     let routeID: String
@@ -63,15 +61,6 @@ struct RideMapLiveContentView: View {
     enum FinishReviewStep: Equatable {
         case review
         case confirmDiscard
-    }
-
-    private var palette: RideCockpitPaletteTokens {
-        paletteTokens
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
     }
 
     var body: some View {

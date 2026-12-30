@@ -11,6 +11,15 @@ func localizedAppText(_ key: String, _ arguments: CVarArg...) -> String {
     localizedAppText(key, arguments: arguments, bundle: appLocalizationBundle, locale: .current)
 }
 
+func localizedAppText(_ key: String, fallback: String, _ arguments: CVarArg...) -> String {
+    localizedAppText(key, fallback: fallback, arguments: arguments)
+}
+
+func localizedAppText(_ key: String, fallback: String, arguments: [CVarArg]) -> String {
+    let resolved = localizedAppText(key, arguments: arguments, bundle: appLocalizationBundle, locale: .current)
+    return resolved == key ? String(format: fallback, locale: .current, arguments: arguments) : resolved
+}
+
 func localizedAppText(
     _ key: String,
     arguments: [CVarArg],

@@ -231,7 +231,7 @@ struct VescDrivetrainEditorView: View {
     }
 
     private var drivetrainSubtitle: String {
-        let localProfile = drivetrainLocalizedFallback("vesc.drivetrain.local_profile", fallback: "Local profile")
+        let localProfile = localizedAppText("vesc.drivetrain.local_profile", fallback: "Local profile")
         if let effectiveVehicleKind, effectiveVehicleKind != .unknown {
             return "\(vescVehicleKindText(effectiveVehicleKind)) · \(localProfile)"
         }
@@ -294,7 +294,7 @@ struct VescDrivetrainEditorView: View {
                 field(.motorPolePairs, text: $editor.motorPolePairs)
                 field(.reduction, text: $editor.motorToWheelRatio)
                 HorizonInfoBox(
-                    drivetrainLocalizedFallback(
+                    localizedAppText(
                         "vesc.drivetrain.edit_explanation",
                         fallback: "These values affect speed and distance on this phone."
                     )
@@ -315,7 +315,7 @@ struct VescDrivetrainEditorView: View {
                     }
                 }
                 HorizonPrimaryButton(
-                    drivetrainLocalizedFallback("vesc.drivetrain.review.cta", fallback: "Review changes"),
+                    localizedAppText("vesc.drivetrain.review.cta", fallback: "Review changes"),
                     isEnabled: !editor.isBusy && editor.hasLoaded
                 ) {
                     focusedField = nil
@@ -323,7 +323,7 @@ struct VescDrivetrainEditorView: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("vesc.drivetrain.review")
-                HorizonSecondaryButton(drivetrainLocalizedFallback("vesc.drivetrain.cancel", fallback: "Cancel")) {
+                HorizonSecondaryButton(localizedAppText("vesc.drivetrain.cancel", fallback: "Cancel")) {
                     dismiss()
                 }
                 .disabled(editor.isSaving)
@@ -358,7 +358,7 @@ struct VescDrivetrainEditorView: View {
             VStack(alignment: .leading, spacing: 16) {
                 HorizonScreenHeader(
                     style: .detail(onBack: { returnToEditingPreservingValidation() }),
-                    title: drivetrainLocalizedFallback("vesc.drivetrain.review.title", fallback: "Review changes"),
+                    title: localizedAppText("vesc.drivetrain.review.title", fallback: "Review changes"),
                     subtitle: localizedAppText("vesc.drivetrain.title"))
                 VStack(spacing: 0) {
                     reviewRow(
@@ -378,7 +378,7 @@ struct VescDrivetrainEditorView: View {
                     )
                 }
                 HorizonInfoBox(
-                    drivetrainLocalizedFallback(
+                    localizedAppText(
                         "vesc.drivetrain.review.explanation",
                         fallback:
                             "This local profile changes how the phone calculates speed and distance without changing the controller."
@@ -409,7 +409,7 @@ struct VescDrivetrainEditorView: View {
                     .accessibilityIdentifier("vesc.drivetrain.save")
 
                     HorizonSecondaryButton(
-                        drivetrainLocalizedFallback("vesc.drivetrain.review.edit", fallback: "Edit values")
+                        localizedAppText("vesc.drivetrain.review.edit", fallback: "Edit values")
                     ) {
                         returnToEditingPreservingValidation()
                     }
@@ -429,7 +429,7 @@ struct VescDrivetrainEditorView: View {
                 Button {
                     returnToEditingPreservingValidation()
                 } label: {
-                    Text(drivetrainLocalizedFallback("vesc.drivetrain.review.edit", fallback: "Edit values"))
+                    Text(localizedAppText("vesc.drivetrain.review.edit", fallback: "Edit values"))
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -582,12 +582,4 @@ private struct VescInlineVehicleTypePicker: View {
             }
         }
     }
-}
-
-private func drivetrainLocalizedFallback(_ key: String, fallback: String, _ arguments: CVarArg...) -> String {
-    let resolved = localizedAppText(key, arguments: arguments, bundle: appLocalizationBundle, locale: .current)
-    if resolved == key {
-        return String(format: fallback, locale: .current, arguments: arguments)
-    }
-    return resolved
 }

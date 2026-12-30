@@ -1837,12 +1837,12 @@ final class RideHistoryModelTests: XCTestCase {
                 )
             }
             let lastElapsedMs = UInt64(batchEnd - 1) * 1_000
-            let decisions = try state.ingestLocationBatch(
+            let decisions = try state.ingestLocationBatchOutcomes(
                 recordingToken: snapshot.recordingToken,
                 receiptMonotonicMs: startMonotonicMs + lastElapsedMs,
                 receiptWallClockUnixMs: originWallClockMs + lastElapsedMs,
                 samples: samples
-            )
+            ).map(\.decision)
             let pendingCount = decisions.filter {
                 if case .pending = $0 { return true }
                 return false

@@ -162,7 +162,7 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(RideHorizonTheme.mutedInk)
                     .accessibilityHidden(true)
                 TextField(
-                    controlsLocalizedFallback("controls.search.placeholder", fallback: "Search settings"),
+                    localizedAppText("controls.search.placeholder", fallback: "Search settings"),
                     text: $searchQuery
                 )
                 .focused($searchFocused)
@@ -181,7 +181,7 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
                             .frame(minWidth: 32, minHeight: 32).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(controlsLocalizedFallback("controls.search.clear", fallback: "Clear search"))
+                    .accessibilityLabel(localizedAppText("controls.search.clear", fallback: "Clear search"))
                     .accessibilityIdentifier("settings.search.inline-clear")
                 }
             }
@@ -190,7 +190,7 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
 
     private var emptyControllerCard: some View {
         HorizonInfoBox(
-            controlsLocalizedFallback(
+            localizedAppText(
                 "controls.empty.explanation",
                 fallback: "No controller settings available. You can still change phone alarms and the Ride display."
             )
@@ -200,16 +200,16 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
 
     private var noSearchMatchCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(controlsLocalizedFallback("controls.search.no_match.title", fallback: "No matching settings"))
+            Text(localizedAppText("controls.search.no_match.title", fallback: "No matching settings"))
                 .font(.headline)
             HorizonInfoBox(
-                controlsLocalizedFallback(
+                localizedAppText(
                     "controls.search.no_match.body",
                     fallback: "No settings or groups matched \"%@\".",
                     searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                 )
             )
-            HorizonPrimaryButton(controlsLocalizedFallback("controls.search.clear", fallback: "Clear search")) {
+            HorizonPrimaryButton(localizedAppText("controls.search.clear", fallback: "Clear search")) {
                 searchQuery = ""
                 searchFocused = false
             }
@@ -316,7 +316,7 @@ private struct DeviceSettingReviewSheet: View {
                 VStack(alignment: .leading, spacing: 20) {
                     HorizonScreenHeader(
                         style: .detail(onBack: onEdit),
-                        title: controlsLocalizedFallback("controls.review.title", fallback: "Review change"),
+                        title: localizedAppText("controls.review.title", fallback: "Review change"),
                         subtitle: subtitleText)
 
                     VStack(spacing: 0) {
@@ -334,7 +334,7 @@ private struct DeviceSettingReviewSheet: View {
                         if let currentValue = review.currentValue {
                             Divider().overlay(RideHorizonTheme.divider)
                             HStack {
-                                Text(controlsLocalizedFallback("controls.review.current", fallback: "Current value"))
+                                Text(localizedAppText("controls.review.current", fallback: "Current value"))
                                     .font(.subheadline)
                                     .foregroundStyle(RideHorizonTheme.mutedInk)
                                 Spacer(minLength: 12)
@@ -356,7 +356,7 @@ private struct DeviceSettingReviewSheet: View {
                     }
 
                     HorizonInfoBox(
-                        controlsLocalizedFallback(
+                        localizedAppText(
                             "controls.review.preview_notice",
                             fallback: "Preview only. No command has been sent."
                         )
@@ -378,7 +378,7 @@ private struct DeviceSettingReviewSheet: View {
 
                     VStack(spacing: 12) {
                         HorizonPrimaryButton(
-                            controlsLocalizedFallback("controls.review.confirm", fallback: "Send change"),
+                            localizedAppText("controls.review.confirm", fallback: "Send change"),
                             isEnabled: canConfirm
                         ) {
                             do {
@@ -392,12 +392,12 @@ private struct DeviceSettingReviewSheet: View {
                         .accessibilityIdentifier("settings.review.confirm")
 
                         HorizonSecondaryButton(
-                            controlsLocalizedFallback("controls.review.edit", fallback: "Edit value"), action: onEdit
+                            localizedAppText("controls.review.edit", fallback: "Edit value"), action: onEdit
                         )
                         .accessibilityIdentifier("settings.review.edit")
 
                         Button(role: .destructive, action: onDiscard) {
-                            Text(controlsLocalizedFallback("controls.review.discard", fallback: "Discard draft"))
+                            Text(localizedAppText("controls.review.discard", fallback: "Discard draft"))
                                 .font(.body.weight(.semibold))
                                 .frame(maxWidth: .infinity, minHeight: 44)
                         }
@@ -412,14 +412,6 @@ private struct DeviceSettingReviewSheet: View {
             .horizonScreenCanvas()
         }
     }
-}
-
-private func controlsLocalizedFallback(_ key: String, fallback: String, _ arguments: CVarArg...) -> String {
-    let resolved = localizedAppText(key, arguments: arguments, bundle: appLocalizationBundle, locale: .current)
-    if resolved == key {
-        return String(format: fallback, locale: .current, arguments: arguments)
-    }
-    return resolved
 }
 
 private struct DeviceSettingRow: View {
@@ -740,7 +732,7 @@ private struct DeviceSettingRow: View {
                         Text(
                             reviewHandler == nil
                                 ? localizedAppText("controls.apply")
-                                : controlsLocalizedFallback("controls.review.cta", fallback: "Review change")
+                                : localizedAppText("controls.review.cta", fallback: "Review change")
                         )
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(RideHorizonTheme.bannerInk)
@@ -759,7 +751,7 @@ private struct DeviceSettingRow: View {
                     Button {
                         editing.edit(nil)
                     } label: {
-                        Text(controlsLocalizedFallback("controls.discard", fallback: "Discard"))
+                        Text(localizedAppText("controls.discard", fallback: "Discard"))
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(RideHorizonTheme.ink)
                             .frame(maxWidth: .infinity, minHeight: 44)
@@ -770,7 +762,7 @@ private struct DeviceSettingRow: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(controlsLocalizedFallback("controls.discard", fallback: "Discard"))
+                    .accessibilityLabel(localizedAppText("controls.discard", fallback: "Discard"))
                     .accessibilityValue(displayedValue)
                     .accessibilityIdentifier("settings.discard.\(descriptor.id)")
                 }

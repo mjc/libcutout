@@ -1278,20 +1278,12 @@ public final class MobileRideMapState: @unchecked Sendable {
         }
     }
 
-    public func pause(atMs: UInt64) throws -> MobileRideMapSnapshotDto {
-        try transition { try $0.pauseAt(atMs: atMs) }
-    }
-
     /// Settles pending writes before transport disconnect, keeping the GPS ride active.
     public func prepareDisconnect(
         expected: MobileRideMapRecordingTokenDto?,
         atMs: UInt64
     ) throws -> MobileRideMapSnapshotDto? {
         try withCore { try $0.prepareDisconnect(expected: expected, atMs: atMs).map(mapSnapshot) }
-    }
-
-    public func resume(atMs: UInt64) throws -> MobileRideMapSnapshotDto {
-        try transition { try $0.resumeAt(atMs: atMs) }
     }
 
     public func stop(atMs: UInt64) throws -> MobileRideMapSnapshotDto {
@@ -1304,10 +1296,6 @@ public final class MobileRideMapState: @unchecked Sendable {
 
     public func discard() throws -> MobileRideMapSnapshotDto {
         try transition { try $0.discard() }
-    }
-
-    public func observeTelemetry(atMs: UInt64) throws -> MobileRideMapTelemetryObservation {
-        try withCore { map(try $0.observeTelemetry(atMs: atMs)) }
     }
 
     public func observeTelemetryForVerifiedConnection(
@@ -1574,20 +1562,6 @@ public final class MobileRideMapState: @unchecked Sendable {
         core?.currentMusicEvents() ?? []
     }
 
-    /// Returns a bounded stored music timeline for one ride.
-    public func storedMusicEvents(rideID: String) throws -> [MobileMusicRideEventDto] {
-        try withCore {
-            try $0.storedMusicEvents(rideId: ffiRideID(rideID))
-        }
-    }
-
-    /// Returns the durable state of one ride's music-history record.
-    public func storedMusicHistoryState(rideID: String) throws -> MobileMusicHistoryStateDto {
-        try withDatabase {
-            try $0.musicHistoryState(rideId: ffiRideID(rideID))
-        }
-    }
-
     /// Returns the durable history state and events from one Rust worker query.
     public func storedMusicHistory(rideID: String) throws -> MobileMusicHistoryDto {
         try withDatabase {
@@ -1612,30 +1586,6 @@ public final class MobileRideMapState: @unchecked Sendable {
         }
     }
 
-    /// Permanently deletes stored music metadata for one ride.
-    public func deleteStoredMusicHistory(rideID: String) throws {
-        try withCore {
-            try $0.deleteStoredMusicHistory(rideId: ffiRideID(rideID))
-        }
-    }
-
-    /// Redacts stored music metadata for one ride.
-    public func redactStoredMusicHistory(rideID: String) throws {
-        try withCore {
-            try $0.redactStoredMusicHistory(rideId: ffiRideID(rideID))
-        }
-    }
-
-    /// Deletes a ride's music metadata while preserving the ride and its route.
-    public func deleteMusicHistory(rideID: String) throws {
-        try deleteStoredMusicHistory(rideID: rideID)
-    }
-
-    /// Deletes the current ride's music history and updates the Rust-owned live projection.
-    public func deleteCurrentMusicHistory() throws {
-        try withCore { try $0.deleteCurrentMusicHistory() }
-    }
-
     public func ingestLocation(
         monotonicMs: UInt64,
         wallClockUnixMs: UInt64,
@@ -1652,43 +1602,6 @@ public final class MobileRideMapState: @unchecked Sendable {
                     longitudeDegrees: longitudeDegrees,
                     horizontalAccuracyMeters: horizontalAccuracyMeters
                 ))
-        }
-    }
-
-    /// Ingests the canonical phone sample into Rust's recorder.
-    public func ingestLocation(
-        monotonicMs: UInt64,
-        sample: MobilePhoneLocationSampleDto
-    ) throws -> MobileRideMapDecisionDto {
-        guard let horizontalAccuracyMeters = sample.horizontalAccuracyMeters else {
-            throw MobileRideMapError.invalidLocation
-        }
-        return try withCore {
-            map(
-                try $0.ingestLocation(
-                    monotonicMs: monotonicMs,
-                    wallClockUnixMs: sample.wallClockUnixMs,
-                    latitudeDegrees: sample.latitudeDegrees,
-                    longitudeDegrees: sample.longitudeDegrees,
-                    horizontalAccuracyMeters: horizontalAccuracyMeters
-                ))
-        }
-    }
-
-    /// Forwards one complete Core Location callback to Rust; Rust owns source-time admission.
-    public func ingestLocationBatch(
-        recordingToken: MobileRideMapRecordingTokenDto?,
-        receiptMonotonicMs: UInt64,
-        receiptWallClockUnixMs: UInt64,
-        samples: [MobilePhoneLocationSampleDto]
-    ) throws -> [MobileRideMapDecisionDto] {
-        try withCore {
-            try $0.ingestLocationBatch(
-                recording: recordingToken,
-                receiptMonotonicMs: receiptMonotonicMs,
-                receiptWallClockUnixMs: receiptWallClockUnixMs,
-                samples: samples
-            ).map(map)
         }
     }
 
@@ -2016,16 +1929,6 @@ public final class MobileRideMapState: @unchecked Sendable {
             try database.projectRideDetailTimeline(
                 rideId: try ffiRideID(rideID),
                 maxPoints: maxPoints
-            )
-        }
-    }
-
-    public func projectRideMeasurements(
-        rideID: String
-    ) throws -> MobileRideMeasurementsDto {
-        try withDatabase { database in
-            try database.projectRideMeasurements(
-                rideId: try ffiRideID(rideID)
             )
         }
     }

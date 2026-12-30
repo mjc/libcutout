@@ -5,34 +5,8 @@ struct RideMapDecisionBatch: Sendable {
     let outcomes: [MobileRideMapOutcomeDto]
 }
 
-protocol CutoutSessionRideMapRecording: AnyObject {
-    func start(replayConnection: @escaping @Sendable () -> Void)
-    func persistBmsSamples(
-        _ observations: [BmsRawVoltageObservation],
-        deviceIdentity: String?,
-        sessionIdentifier: String
-    )
-    func observeConnection(
-        at receivedAt: MonotonicMilliseconds,
-        token: ConnectionAttemptToken,
-        speedObservation: MobileRideMapSpeedObservationDto?,
-        connectionState: CutoutSessionStateHandle,
-        resetTripMeter: @escaping @Sendable (ConnectionAttemptToken) -> Void
-    )
-    func ingestLocation(_ update: PhoneLocationUpdate)
-    func startGpsOnly(atMs: UInt64, musicHistoryPolicy: MobileMusicHistoryPolicyDto) async throws
-        -> MobileRideMapSnapshotDto
-    func pause(expected: MobileRideMapCommandTokenDto, atMs: UInt64) async throws -> MobileRideMapSnapshotDto
-    func prepareForDisconnect(expected: MobileRideMapRecordingTokenDto?) async throws
-    func resume(expected: MobileRideMapCommandTokenDto, atMs: UInt64) async throws -> MobileRideMapSnapshotDto
-    func stop(expected: MobileRideMapCommandTokenDto, atMs: UInt64) async throws -> MobileRideMapSnapshotDto
-    func save(expected: MobileRideMapCommandTokenDto) async throws -> MobileRideMapSnapshotDto
-    func discard(expected: MobileRideMapCommandTokenDto) async throws -> MobileRideMapSnapshotDto
-    func checkpoint() async throws
-}
-
 /// Owns Rust ride-map state and storage effects on one serial executor. Protocol truth remains in Core.
-actor CutoutSessionRideMapRecorder: CutoutSessionRideMapRecording {
+actor CutoutSessionRideMapRecorder {
     private nonisolated let queue = DispatchSerialQueue(label: "io.cutout.ridemap", qos: .utility)
     private nonisolated let recordingDispatchLock = NSLock()
     private let state: MobileRideMapState?

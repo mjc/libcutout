@@ -71,7 +71,7 @@ private final class CameraURLSessionDelegate: NSObject, URLSessionTaskDelegate, 
     func urlSession(_: URLSession, downloadTask _: URLSessionDownloadTask, didFinishDownloadingTo _: URL) {}
 }
 
-private func cameraURLMatchesOrigin(
+func cameraURLMatchesOrigin(
     _ url: URL?,
     origin: MobileNovatekHttpOriginDto
 ) -> Bool {
@@ -107,7 +107,7 @@ private func cameraData(
     var request = URLRequest(url: url)
     request.timeoutInterval = cameraReadTimeoutSeconds
     let (bytes, response) = try await session.bytes(for: request)
-    guard cameraResponseMatchesOrigin(response, origin: origin) else {
+    guard cameraURLMatchesOrigin(response.url, origin: origin) else {
         throw CameraReadOnlyRequestError.originMismatch
     }
     if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
@@ -176,13 +176,6 @@ func moveCameraDownloadFile(
         try? FileManager.default.removeItem(at: temporaryURL)
         throw error
     }
-}
-
-func cameraResponseMatchesOrigin(
-    _ response: URLResponse?,
-    origin: MobileNovatekHttpOriginDto
-) -> Bool {
-    cameraURLMatchesOrigin(response?.url, origin: origin)
 }
 
 /// Failure while downloading one camera-reported media file.
@@ -315,7 +308,7 @@ public final class CameraLocalNetworkAdapter {
 
     /// Records foreground preview truth in Rust and refreshes the UI snapshot.
     public func observePreview(_ preview: CameraPreviewPresentation) {
-        sessionState.observeCameraPreview(preview: preview.dto)
+        sessionState.observeCameraPreview(preview: preview)
         refreshCameraState()
     }
 
@@ -326,37 +319,13 @@ public final class CameraLocalNetworkAdapter {
 
     /// Negotiates a local RTSP session and begins consuming encoded frames.
     ///
-    /// The RTSP session performs URI and local-origin validation before this
-    /// adapter publishes buffering state. Encoded frame bytes are offered to
-    /// the installed handler and optional file sink without changing state
-    /// ownership.
-    public func startPreview(uri: String) async throws {
-        try await startPreview(uri: uri, destination: nil, expectedAddress: nil)
-    }
-
-    /// Negotiates a preview only when its RTSP host matches the selected camera.
-    public func startPreview(uri: String, expectedAddress: String) async throws {
-        try await startPreview(uri: uri, destination: nil, expectedAddress: expectedAddress)
-    }
-
-    /// Negotiates a local RTSP session and saves its encoded H.264 frames.
-    ///
-    /// The destination is an Annex-B H.264 elementary stream. It is flushed
-    /// when the stream ends or when this adapter is stopped; no application
-    /// timeout is added.
-    public func startPreview(uri: String, saveTo url: URL) async throws {
-        try await startPreview(uri: uri, destination: url, expectedAddress: nil)
-    }
-
-    /// Negotiates and saves a preview bound to the selected camera address.
-    public func startPreview(uri: String, expectedAddress: String, saveTo url: URL) async throws {
-        try await startPreview(uri: uri, destination: url, expectedAddress: expectedAddress)
-    }
-
-    private func startPreview(
+    /// When `expectedAddress` is supplied, the RTSP host must match the selected
+    /// camera. When `url` is supplied, encoded H.264 frames are saved as an
+    /// Annex-B elementary stream until the stream ends or the adapter stops.
+    public func startPreview(
         uri: String,
-        destination url: URL?,
-        expectedAddress: String?
+        expectedAddress: String? = nil,
+        saveTo url: URL? = nil
     ) async throws {
         stopPreview()
         let token = sessionState.cameraPreviewToken()
@@ -535,7 +504,7 @@ public final class CameraLocalNetworkAdapter {
 
     /// Records onboard recording truth in Rust and refreshes the UI snapshot.
     public func observeOnboardRecording(_ recording: CameraRecordingPresentation) {
-        sessionState.observeCameraOnboardRecording(onboardRecording: recording.dto)
+        sessionState.observeCameraOnboardRecording(onboardRecording: recording)
         refreshCameraState()
     }
 
@@ -839,31 +808,14 @@ public final class CameraLocalNetworkAdapter {
         address: String,
         port: UInt16,
         start: Bool,
-        fetch: @escaping CameraReadOnlyFetcher
+        fetch: CameraReadOnlyFetcher? = nil
     ) async throws -> CameraCommandOutcome {
-        let origin = try mobileValidateNovatekHttpOrigin(address: address, port: port)
-        let command: MobileNovatekCommandDto = start ? .startRecording : .stopRecording
-        let request = try authorizeCommand(origin: origin, command: command)
-        return try await requestCommand(request: request, fetch: fetch)
-    }
-
-    /// Sends an onboard-recording request through Apple's URL-loading stack.
-    ///
-    /// URL loading owns cancellation and transfer lifetime; no application
-    /// timeout is installed.
-    public func requestOnboardRecording(
-        address: String,
-        port: UInt16,
-        start: Bool
-    ) async throws -> CameraCommandOutcome {
-        let origin = try mobileValidateNovatekHttpOrigin(address: address, port: port)
-        return try await requestOnboardRecording(address: address, port: port, start: start) { url in
-            do {
-                return try await cameraData(from: url, origin: origin)
-            } catch CameraReadOnlyRequestError.originMismatch {
-                throw CameraCommandRequestError.originMismatch
-            }
-        }
+        try await requestCommand(
+            address: address,
+            port: port,
+            command: start ? .startRecording : .stopRecording,
+            fetch: fetch
+        )
     }
 
     /// Sends an explicit still-capture request when read-only evidence
@@ -874,29 +826,28 @@ public final class CameraLocalNetworkAdapter {
     public func requestStillCapture(
         address: String,
         port: UInt16,
-        fetch: @escaping CameraReadOnlyFetcher
+        fetch: CameraReadOnlyFetcher? = nil
     ) async throws -> CameraCommandOutcome {
-        let origin = try mobileValidateNovatekHttpOrigin(address: address, port: port)
-        let request = try authorizeCommand(origin: origin, command: .stillCapture)
-        return try await requestCommand(request: request, fetch: fetch)
+        try await requestCommand(address: address, port: port, command: .stillCapture, fetch: fetch)
     }
 
-    /// Sends a still-capture request through Apple's URL-loading stack.
-    ///
-    /// URL loading owns cancellation and transfer lifetime; no application
-    /// timeout is installed.
-    public func requestStillCapture(
+    private func requestCommand(
         address: String,
-        port: UInt16
+        port: UInt16,
+        command: MobileNovatekCommandDto,
+        fetch: CameraReadOnlyFetcher?
     ) async throws -> CameraCommandOutcome {
         let origin = try mobileValidateNovatekHttpOrigin(address: address, port: port)
-        return try await requestStillCapture(address: address, port: port) { url in
-            do {
-                return try await cameraData(from: url, origin: origin)
-            } catch CameraReadOnlyRequestError.originMismatch {
-                throw CameraCommandRequestError.originMismatch
+        let request = try authorizeCommand(origin: origin, command: command)
+        let fetcher: CameraReadOnlyFetcher =
+            fetch ?? { url in
+                do {
+                    return try await cameraData(from: url, origin: origin)
+                } catch CameraReadOnlyRequestError.originMismatch {
+                    throw CameraCommandRequestError.originMismatch
+                }
             }
-        }
+        return try await requestCommand(request: request, fetch: fetcher)
     }
 
     private func requestCommand(
@@ -972,16 +923,11 @@ public final class CameraLocalNetworkAdapter {
         if networkPathChanged || pathStatus != .satisfied || !usesWiFi {
             clearReadOnlyEvidence()
         }
-        let nextConnection = cameraConnectionPresentation(
+        presentation.connection = cameraConnectionPresentation(
             pathStatus: pathStatus,
             usesWiFi: usesWiFi,
             hasReadOnlyEvidence: readOnlyEvidence != nil
         )
-        guard pathStatus == .satisfied, usesWiFi else {
-            presentation.connection = nextConnection
-            return
-        }
-        presentation.connection = nextConnection
     }
 
     /// Records that Local Network permission has not yet been granted.
@@ -1050,59 +996,13 @@ public final class CameraLocalNetworkAdapter {
 
     private func refreshCameraState() {
         let snapshot = sessionState.cameraSnapshot()
-        presentation.preview = snapshot.preview.presentation
-        presentation.recording = snapshot.onboardRecording.presentation
+        presentation.preview = snapshot.preview
+        presentation.recording = snapshot.onboardRecording
     }
 
     private func reducePreviewEvent(_ event: MobileCameraPreviewEventDto) {
         sessionState.reduceCameraPreview(event: event)
         refreshCameraState()
-    }
-}
-
-extension CameraPreviewPresentation {
-    fileprivate var dto: MobileCameraPreviewStateDto {
-        switch self {
-        case .stopped: .stopped
-        case .buffering: .buffering
-        case .live: .live
-        case .stale: .stale
-        case .interrupted: .interrupted
-        case .unavailable: .unavailable
-        }
-    }
-}
-
-extension CameraRecordingPresentation {
-    fileprivate var dto: MobileCameraOnboardRecordingStateDto {
-        switch self {
-        case .unknown: .unknown
-        case .stopped: .stopped
-        case .recording: .recording
-        }
-    }
-}
-
-extension MobileCameraPreviewStateDto {
-    fileprivate var presentation: CameraPreviewPresentation {
-        switch self {
-        case .stopped: .stopped
-        case .buffering: .buffering
-        case .live: .live
-        case .stale: .stale
-        case .interrupted: .interrupted
-        case .unavailable: .unavailable
-        }
-    }
-}
-
-extension MobileCameraOnboardRecordingStateDto {
-    fileprivate var presentation: CameraRecordingPresentation {
-        switch self {
-        case .unknown: .unknown
-        case .stopped: .stopped
-        case .recording: .recording
-        }
     }
 }
 

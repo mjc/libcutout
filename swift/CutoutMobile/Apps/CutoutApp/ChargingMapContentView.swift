@@ -44,12 +44,10 @@ struct ChargingMapContentView: View {
     @Binding private var mapPosition: MapCameraPosition
     @Binding private var isEditorSuspended: Bool
     @Binding private var nearbyScrollPosition: ScrollPosition
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
-    @Environment(\.rideCockpitPaletteTokens) private var paletteTokens
+    @ResolvedRideCockpitPalette private var palette
     private let cameraDidChange: (MapCameraUpdateContext) -> Void
     private let defaultCameraSpan: MKCoordinateSpan
     private let phoneLocationSample: MobilePhoneLocationSampleDto?
@@ -91,15 +89,6 @@ struct ChargingMapContentView: View {
             distanceText: RideMapMetricFormatting.distanceText(for: snapshot.summary),
             elapsedSpokenValue: RideMapMetricFormatting.elapsedTimeSpokenValue(for: snapshot.summary)
         )
-    }
-
-    private var palette: RideCockpitPaletteTokens {
-        paletteTokens
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
     }
 
     init(

@@ -27,6 +27,21 @@ enum ChargingCommunitySyncDebugEnablement {
 }
 
 #if DEBUG
+    private func loopbackFixtureBaseURL(_ string: String?, strict: Bool = false) -> URL? {
+        guard let string,
+            let url = URL(string: string),
+            url.scheme == "http",
+            ["127.0.0.1", "::1"].contains(url.host?.lowercased() ?? ""),
+            url.port.map({ $0 > 0 && $0 <= 65_535 }) == true
+        else { return nil }
+        if strict {
+            guard url.user == nil, url.password == nil, url.path == "/",
+                url.query == nil, url.fragment == nil
+            else { return nil }
+        }
+        return url
+    }
+
     private struct ChargingCommunityServiceSyncUITestFixture {
         let baseURL: URL
         let keychainID: String
@@ -35,43 +50,31 @@ enum ChargingCommunitySyncDebugEnablement {
             CommandLine.arguments.contains("--ui-test-charging-service-sync")
         }
 
-        static var supportsFixture: Bool {
-            #if targetEnvironment(simulator)
-                true
-            #else
-                false
-            #endif
-        }
-
         static var current: Self? {
-            guard isRequested, supportsFixture else { return nil }
-            let environment = ProcessInfo.processInfo.environment
-            guard
-                CommandLine.arguments.contains("--charging-acceptance"),
-                let databaseID = environment["CUTOUT_CHARGING_ACCEPTANCE_DATABASE_ID"],
-                UUID(uuidString: databaseID) != nil,
-                let baseURLString = environment["CUTOUT_UI_TEST_CHARGING_SERVICE_BASE_URL"],
-                let baseURL = URL(string: baseURLString),
-                baseURL.scheme == "http",
-                baseURL.user == nil,
-                baseURL.password == nil,
-                ["127.0.0.1", "::1"].contains(baseURL.host?.lowercased() ?? ""),
-                baseURL.port.map({ $0 > 0 && $0 <= 65_535 }) == true,
-                baseURL.path == "/",
-                baseURL.query == nil,
-                baseURL.fragment == nil,
-                let clientID = environment["CUTOUT_UI_TEST_CHARGING_SERVICE_CLIENT_ID"],
-                !clientID.isEmpty,
-                clientID.utf8.count <= 64,
-                clientID.utf8.allSatisfy({
-                    (48...57).contains($0) || (65...90).contains($0)
-                        || (97...122).contains($0) || $0 == 45 || $0 == 95
-                })
-            else { return nil }
-            return Self(
-                baseURL: baseURL,
-                keychainID: "charging-community-sync-ui-test-\(clientID)"
-            )
+            #if targetEnvironment(simulator)
+                let environment = ProcessInfo.processInfo.environment
+                guard isRequested,
+                    CommandLine.arguments.contains("--charging-acceptance"),
+                    let databaseID = environment["CUTOUT_CHARGING_ACCEPTANCE_DATABASE_ID"],
+                    UUID(uuidString: databaseID) != nil,
+                    let baseURL = loopbackFixtureBaseURL(
+                        environment["CUTOUT_UI_TEST_CHARGING_SERVICE_BASE_URL"], strict: true
+                    ),
+                    let clientID = environment["CUTOUT_UI_TEST_CHARGING_SERVICE_CLIENT_ID"],
+                    !clientID.isEmpty,
+                    clientID.utf8.count <= 64,
+                    clientID.utf8.allSatisfy({
+                        (48...57).contains($0) || (65...90).contains($0)
+                            || (97...122).contains($0) || $0 == 45 || $0 == 95
+                    })
+                else { return nil }
+                return Self(
+                    baseURL: baseURL,
+                    keychainID: "charging-community-sync-ui-test-\(clientID)"
+                )
+            #else
+                nil
+            #endif
         }
     }
 
@@ -84,32 +87,23 @@ enum ChargingCommunitySyncDebugEnablement {
             CommandLine.arguments.contains("--ui-test-account-deletion")
         }
 
-        static var supportsFixture: Bool {
-            #if targetEnvironment(simulator)
-                true
-            #else
-                false
-            #endif
-        }
-
         static var current: Self? {
-            guard isRequested, supportsFixture else { return nil }
-            let environment = ProcessInfo.processInfo.environment
-            guard
-                let baseURLString = environment["CUTOUT_UI_TEST_ACCOUNT_BASE_URL"],
-                let baseURL = URL(string: baseURLString),
-                baseURL.scheme == "http",
-                ["127.0.0.1", "::1"].contains(baseURL.host?.lowercased() ?? ""),
-                baseURL.port != nil,
-                let identityID = environment["CUTOUT_UI_TEST_ACCOUNT_ID"], !identityID.isEmpty,
-                let token = environment["CUTOUT_UI_TEST_ACCOUNT_TOKEN"], !token.isEmpty,
-                let keychainID = environment["CUTOUT_UI_TEST_ACCOUNT_KEYCHAIN_ID"], !keychainID.isEmpty
-            else { return nil }
-            return Self(
-                baseURL: baseURL,
-                credential: ChargingCommunityCredential(identityID: identityID, token: token),
-                keychainID: keychainID
-            )
+            #if targetEnvironment(simulator)
+                let environment = ProcessInfo.processInfo.environment
+                guard isRequested,
+                    let baseURL = loopbackFixtureBaseURL(environment["CUTOUT_UI_TEST_ACCOUNT_BASE_URL"]),
+                    let identityID = environment["CUTOUT_UI_TEST_ACCOUNT_ID"], !identityID.isEmpty,
+                    let token = environment["CUTOUT_UI_TEST_ACCOUNT_TOKEN"], !token.isEmpty,
+                    let keychainID = environment["CUTOUT_UI_TEST_ACCOUNT_KEYCHAIN_ID"], !keychainID.isEmpty
+                else { return nil }
+                return Self(
+                    baseURL: baseURL,
+                    credential: ChargingCommunityCredential(identityID: identityID, token: token),
+                    keychainID: keychainID
+                )
+            #else
+                nil
+            #endif
         }
     }
 #endif
@@ -331,39 +325,19 @@ struct KeychainChargingCredentialStore: ChargingCredentialStore {
     }
 }
 
-typealias ChargingCommunitySyncCounts = MobileChargingSyncSummaryDto
-
-enum ChargingCommunitySyncStatus: Equatable, Sendable {
-    case notStarted
-    case syncing
-    case synced
-    case pending
-    case offline
-    case authenticationRequired
-    case conflict
-    case rejected
-    case throttled
-    case storageUnavailable
-    case registrationUncertain
-    case deletionPending
-    case deleted
-}
+typealias ChargingCommunitySyncStatus = MobileChargingCommunitySyncStatusDto
 
 @MainActor
 @Observable
 final class ChargingCommunitySync {
-    typealias RegisterIdentity = @MainActor () async throws -> ChargingCommunityCredential
-    typealias Synchronize = @MainActor (String) async throws -> ChargingCommunitySyncCounts
-    typealias RefreshDirectory = @MainActor () async throws -> ChargingCommunitySyncCounts
-    typealias ReadLastUpdated = @MainActor () async throws -> UInt64?
-    typealias Sleep = @MainActor (Duration) async throws -> Void
-    typealias RoundObserver = @MainActor (UInt64, ChargingCommunitySyncStatus, UInt32) async -> Void
-
     private final class WeakRoundObserver {
         weak var owner: AnyObject?
-        let handler: RoundObserver
+        let handler: @MainActor (UInt64, ChargingCommunitySyncStatus, UInt32) async -> Void
 
-        init(owner: AnyObject, handler: @escaping RoundObserver) {
+        init(
+            owner: AnyObject,
+            handler: @escaping @MainActor (UInt64, ChargingCommunitySyncStatus, UInt32) async -> Void
+        ) {
             self.owner = owner
             self.handler = handler
         }
@@ -476,11 +450,11 @@ final class ChargingCommunitySync {
     }
 
     private let credentialStore: any ChargingCredentialStore
-    private let registerIdentity: RegisterIdentity
-    private let synchronize: Synchronize
-    private let refreshDirectory: RefreshDirectory?
-    private let readLastUpdated: ReadLastUpdated?
-    private let sleep: Sleep
+    private let registerIdentity: @MainActor () async throws -> ChargingCommunityCredential
+    private let synchronize: @MainActor (String) async throws -> MobileChargingSyncSummaryDto
+    private let refreshDirectory: (@MainActor () async throws -> MobileChargingSyncSummaryDto)?
+    private let readLastUpdated: (@MainActor () async throws -> UInt64?)?
+    private let sleep: @MainActor (Duration) async throws -> Void
     private let enabled: @MainActor () -> Bool
     private let nowUnixMs: @MainActor () -> UInt64
     let owner = MobileChargingCommunityOwner()
@@ -488,7 +462,7 @@ final class ChargingCommunitySync {
     private var roundObservers: [WeakRoundObserver] = []
     private var snapshot: MobileChargingSyncSnapshotDto
 
-    var status: ChargingCommunitySyncStatus { Self.syncStatus(from: snapshot.status) }
+    var status: ChargingCommunitySyncStatus { snapshot.status }
     var pendingCount: UInt32 { snapshot.pendingCount }
     var downloaded: UInt32 { snapshot.downloaded }
     var uploaded: UInt32 { snapshot.uploaded }
@@ -498,11 +472,11 @@ final class ChargingCommunitySync {
 
     init(
         credentialStore: any ChargingCredentialStore,
-        registerIdentity: @escaping RegisterIdentity,
-        synchronize: @escaping Synchronize,
-        refreshDirectory: RefreshDirectory? = nil,
-        readLastUpdated: ReadLastUpdated? = nil,
-        sleep: @escaping Sleep,
+        registerIdentity: @escaping @MainActor () async throws -> ChargingCommunityCredential,
+        synchronize: @escaping @MainActor (String) async throws -> MobileChargingSyncSummaryDto,
+        refreshDirectory: (@MainActor () async throws -> MobileChargingSyncSummaryDto)? = nil,
+        readLastUpdated: (@MainActor () async throws -> UInt64?)? = nil,
+        sleep: @escaping @MainActor (Duration) async throws -> Void,
         enabled: @escaping @MainActor () -> Bool,
         nowUnixMs: @escaping @MainActor () -> UInt64 = {
             UInt64(max(0, (Date().timeIntervalSince1970 * 1_000).rounded(.down)))
@@ -523,7 +497,10 @@ final class ChargingCommunitySync {
         snapshot = owner.syncSnapshot()
     }
 
-    func observeRounds(owner: AnyObject, handler: @escaping RoundObserver) {
+    func observeRounds(
+        owner: AnyObject,
+        handler: @escaping @MainActor (UInt64, ChargingCommunitySyncStatus, UInt32) async -> Void
+    ) {
         roundObservers.removeAll { $0.owner == nil }
         roundObservers.append(WeakRoundObserver(owner: owner, handler: handler))
     }
@@ -587,10 +564,10 @@ final class ChargingCommunitySync {
                         syncedAtUnixMs: outcome.syncedAtUnixMs
                     )
                 else {
-                    return Self.syncStatus(from: outcome.status)
+                    return outcome.status
                 }
                 self.snapshot = finished
-                let result = Self.syncStatus(from: finished.status)
+                let result = finished.status
                 await self.notifyRoundObservers(
                     generation: currentPlan.generation,
                     result: result,
@@ -852,7 +829,10 @@ final class ChargingCommunitySync {
     }
 
     /// Both public and authenticated requests follow the same Rust continuation.
-    private func driveSync(generation: UInt64, request: RefreshDirectory) async throws -> MobileChargingSyncResult {
+    private func driveSync(
+        generation: UInt64,
+        request: @MainActor () async throws -> MobileChargingSyncSummaryDto
+    ) async throws -> MobileChargingSyncResult {
         while owner.isSyncCurrent(generation: generation) {
             try Task.checkCancellation()
             let step: MobileChargingSyncStep?
@@ -1014,26 +994,6 @@ final class ChargingCommunitySync {
         }
         return status(for: result)
     }
-
-    private static func syncStatus(
-        from status: MobileChargingCommunitySyncStatusDto
-    ) -> ChargingCommunitySyncStatus {
-        switch status {
-        case .notStarted: .notStarted
-        case .syncing: .syncing
-        case .synced: .synced
-        case .pending: .pending
-        case .offline: .offline
-        case .authenticationRequired: .authenticationRequired
-        case .conflict: .conflict
-        case .rejected: .rejected
-        case .throttled: .throttled
-        case .storageUnavailable: .storageUnavailable
-        case .registrationUncertain: .registrationUncertain
-        case .deletionPending: .deletionPending
-        case .deleted: .deleted
-        }
-    }
 }
 
 enum ChargingCommunityAccountDeletionState: Equatable, Sendable {
@@ -1050,9 +1010,6 @@ enum ChargingCommunityAccountDeletionState: Equatable, Sendable {
 @MainActor
 @Observable
 final class ChargingCommunityAccountDeletion {
-    typealias DeleteAccount = @MainActor (String) async throws -> UInt64
-    typealias SeedCredentialIfMissing = @MainActor (ChargingCommunityCredential) async throws -> Bool
-
     static let shared = makeShared()
 
     private static func makeShared() -> ChargingCommunityAccountDeletion {
@@ -1103,9 +1060,9 @@ final class ChargingCommunityAccountDeletion {
 
     private let credentialStore: any ChargingCredentialStore
     private let sync: ChargingCommunitySync
-    private let submitDeletion: DeleteAccount
+    private let submitDeletion: @MainActor (String) async throws -> UInt64
     private let seedCredential: ChargingCommunityCredential?
-    private let seedCredentialIfMissing: SeedCredentialIfMissing?
+    private let seedCredentialIfMissing: (@MainActor (ChargingCommunityCredential) async throws -> Bool)?
     private(set) var state: ChargingCommunityAccountDeletionState = .loading
     private(set) var lastError: String?
     private(set) var completedAtMilliseconds: UInt64?
@@ -1113,9 +1070,9 @@ final class ChargingCommunityAccountDeletion {
     init(
         credentialStore: any ChargingCredentialStore,
         sync: ChargingCommunitySync,
-        deleteAccount: @escaping DeleteAccount,
+        deleteAccount: @escaping @MainActor (String) async throws -> UInt64,
         seedCredential: ChargingCommunityCredential? = nil,
-        seedCredentialIfMissing: SeedCredentialIfMissing? = nil
+        seedCredentialIfMissing: (@MainActor (ChargingCommunityCredential) async throws -> Bool)? = nil
     ) {
         self.credentialStore = credentialStore
         self.sync = sync

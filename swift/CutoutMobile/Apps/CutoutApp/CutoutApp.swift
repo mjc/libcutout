@@ -130,17 +130,7 @@ struct CutoutApp: App {
     }
 
     @ViewBuilder
-    private var rootView: some View {
-        #if DEBUG && os(iOS)
-            if CommandLine.arguments.contains("--spotify-local-probe") {
-                SpotifyLocalProbeView(callbackURL: $pendingMusicURL)
-            } else {
-                applicationRootView
-            }
-        #else
-            applicationRootView
-        #endif
-    }
+    private var rootView: some View { applicationRootView }
 
     @ViewBuilder
     private var applicationRootView: some View {
@@ -174,7 +164,6 @@ struct CutoutApp: App {
     @MainActor
     private func openApplication() async {
         #if DEBUG && os(iOS)
-            guard !CommandLine.arguments.contains("--spotify-local-probe") else { return }
             // Hosted unit tests own their database and provider fixtures.
             guard ProcessInfo.processInfo.environment["CUTOUT_UNIT_TEST_HOST"] != "1" else { return }
         #endif

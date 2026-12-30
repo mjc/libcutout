@@ -1102,7 +1102,7 @@ final class ChargingMapModelTests: XCTestCase {
             credentialStore: ChargingModelCredentialStore(),
             registerIdentity: { .init(identityID: "test", token: "test") },
             synchronize: { _ in
-                ChargingCommunitySyncCounts(
+                MobileChargingSyncSummaryDto(
                     pendingCount: 0, downloaded: 1, uploaded: 0,
                     outcome: .finished(result: .synced)
                 )
@@ -1254,10 +1254,10 @@ private actor ChargingBlockedOperationsReadSignal {
 
 private actor ChargingSyncRunGate {
     private var count = 0
-    private var waiters = [Int: CheckedContinuation<ChargingCommunitySyncCounts, Error>]()
+    private var waiters = [Int: CheckedContinuation<MobileChargingSyncSummaryDto, Error>]()
     private var countWaiters = [(Int, CheckedContinuation<Void, Never>)]()
 
-    func run() async throws -> ChargingCommunitySyncCounts {
+    func run() async throws -> MobileChargingSyncSummaryDto {
         count += 1
         let current = count
         countWaiters.filter { $0.0 <= current }.forEach { $0.1.resume() }
@@ -1276,7 +1276,7 @@ private actor ChargingSyncRunGate {
         await withCheckedContinuation { countWaiters.append((target, $0)) }
     }
 
-    func release(_ index: Int, counts: ChargingCommunitySyncCounts) {
+    func release(_ index: Int, counts: MobileChargingSyncSummaryDto) {
         waiters.removeValue(forKey: index)?.resume(returning: counts)
     }
 

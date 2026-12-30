@@ -29,29 +29,14 @@ final class DeviceSessionTransport: @unchecked Sendable {
         }
 
         var disposition: CoreBluetoothWriteDisposition {
-            let mapped = chunks.map { chunk -> MobilePevcapWriteDispositionDto in
-                switch chunk {
-                case .queued: return .queued
-                case .submitted: return .submitted
-                case .rejected: return .rejected
-                case .cancelled: return .cancelled
-                }
-            }
-            switch aggregateWriteDispositions(chunks: mapped) {
-            case .queued: return .queued
-            case .submitted: return .submitted
-            case .rejected: return .rejected
-            case .cancelled: return .cancelled
-            }
+            CoreBluetoothWriteDisposition(aggregateWriteDispositions(chunks: chunks.map(\.pevcapDisposition)))
         }
     }
 
     let token: ConnectionAttemptToken
     private let state: CutoutSessionStateHandle
     private let planner: CoreBluetoothTransportPlanner
-    private let context: CoreBluetoothCaptureContext
     private weak var sink: CoreBluetoothOperationSink?
-    private let executor: CoreBluetoothOperationExecutor
     private let queue: DispatchQueue
     private let clock: MonotonicClock
     private let chargeEstimator = MobileChargeEstimator()
@@ -61,7 +46,7 @@ final class DeviceSessionTransport: @unchecked Sendable {
     private var waitingForSubscription: BluetoothUuid?
     private var pendingOperations: [PendingOperation] = []
     private var invalidated = false
-    private(set) var records: [CoreBluetoothLiveRecord] = []
+    private(set) var liveRecordCount = 0
     private var publishedSettings: DeviceSettings?
     private var publishedDeviceSession: MobileDeviceSessionSnapshotDto?
     private var publishedPhoneDrive: MobilePhoneDriveSnapshotDto?
@@ -84,13 +69,7 @@ final class DeviceSessionTransport: @unchecked Sendable {
         self.state = state
         self.token = token
         self.planner = CoreBluetoothTransportPlanner(writeLimit: writeLimit)
-        self.context = CoreBluetoothCaptureContext(
-            platformIdentifier: advertisement.peripheralIdentifier,
-            advertisement: advertisement,
-            writeLimit: writeLimit
-        )
         self.sink = operationSink
-        self.executor = CoreBluetoothOperationExecutor(sink: operationSink)
         self.queue = queue
         self.clock = clock
         let settings = state.settings()
@@ -127,20 +106,16 @@ final class DeviceSessionTransport: @unchecked Sendable {
         }
     }
 
-    func recordInventory(_ inventory: CoreBluetoothGattInventory) {
-        record(.gattInventory(platformIdentifier: context.platformIdentifier, inventory: inventory))
-    }
-
     func handleLinkUp(at: MonotonicMilliseconds) throws -> CoreBluetoothSessionStep {
         let step = try ingest(.linkUp, at: at, writeLimit: planner.writeLimit)
-        record(.linkUp(platformIdentifier: context.platformIdentifier, writeLimit: planner.writeLimit))
+        liveRecordCount += 1
         return step
     }
 
     func handleNotification(
         bytes: Data, channel: BluetoothUuid, service: Data = Data(), at: MonotonicMilliseconds
     ) throws -> CoreBluetoothSessionStep {
-        record(.notification(channel: channel, byteCount: CoreBluetoothPayloadByteCount(bytes.count), at: at))
+        liveRecordCount += 1
         return try ingest(.notification, at: at, channel: channel.bytes, service: service, bytes: bytes)
     }
 
@@ -375,10 +350,7 @@ final class DeviceSessionTransport: @unchecked Sendable {
                         { [weak self] disposition in
                             guard let self else { return }
                             // Keep the native effect receipt even if its authorization has retired.
-                            self.record(
-                                .writeReceipt(
-                                    platformIdentifier: self.context.platformIdentifier,
-                                    operation: operation, disposition: disposition))
+                            self.liveRecordCount += 1
                             guard !self.invalidated,
                                 self.state.verifiedConnectionAttemptIsCurrent(token: self.token)
                             else { return }
@@ -410,7 +382,6 @@ final class DeviceSessionTransport: @unchecked Sendable {
                 }
             },
             actions: actions,
-            captureContext: context,
             connectionAttempt: step.session.connection.token
         )
     }
@@ -426,32 +397,53 @@ final class DeviceSessionTransport: @unchecked Sendable {
             // An already-enabled characteristic can acknowledge synchronously.
             // Install the wait before asking the native sink to subscribe.
             if case .subscribe(let channel) = operation { waitingForSubscription = channel }
-            executor.execute(
-                operation,
-                priority: phoneDrive.map { $0.kind == .release ? .release : .drive } ?? .ordinary,
-                isCurrent: { [weak self] in
-                    guard let self, !self.invalidated,
-                        self.state.verifiedConnectionAttemptIsCurrent(token: self.token)
-                    else { return false }
-                    if let phoneDrive {
-                        let now = self.clock.now().rawValue
-                        return now < phoneDrive.submitBeforeMs
-                            && self.state.phoneDriveTransportIsCurrent(
-                                token: self.token, write: phoneDrive, monotonicMs: now
-                            )
-                    }
-                    if let applicationQuery {
-                        let now = self.clock.now().rawValue
-                        return now < applicationQuery.submitBeforeMs
-                            && self.state.applicationQueryTransportIsCurrent(
-                                token: self.token, queryId: applicationQuery.queryId, monotonicMs: now)
-                    }
-                    guard let operationID = self.operationID(of: operation) else { return true }
-                    return self.state.settingTransportIsCurrent(
-                        token: self.token, operationId: operationID, monotonicMs: self.clock.now().rawValue
-                    )
-                }, onWriteReceipt: onReceipt)
-            record(.operation(platformIdentifier: context.platformIdentifier, operation: operation))
+            let priority: CoreBluetoothWritePriority =
+                phoneDrive.map { $0.kind == .release ? .release : .drive } ?? .ordinary
+            let isCurrent: () -> Bool = { [weak self] in
+                guard let self, !self.invalidated,
+                    self.state.verifiedConnectionAttemptIsCurrent(token: self.token)
+                else { return false }
+                if let phoneDrive {
+                    let now = self.clock.now().rawValue
+                    return now < phoneDrive.submitBeforeMs
+                        && self.state.phoneDriveTransportIsCurrent(
+                            token: self.token, write: phoneDrive, monotonicMs: now
+                        )
+                }
+                if let applicationQuery {
+                    let now = self.clock.now().rawValue
+                    return now < applicationQuery.submitBeforeMs
+                        && self.state.applicationQueryTransportIsCurrent(
+                            token: self.token, queryId: applicationQuery.queryId, monotonicMs: now)
+                }
+                guard let operationID = self.operationID(of: operation) else { return true }
+                return self.state.settingTransportIsCurrent(
+                    token: self.token, operationId: operationID, monotonicMs: self.clock.now().rawValue
+                )
+            }
+            switch operation {
+            case .subscribe(let channel):
+                sink?.subscribe(channel: channel)
+            case .writeWithoutResponse(let channel, let bytes),
+                .writeWithoutResponseWithOperationID(let channel, let bytes, _):
+                guard let sink else {
+                    onReceipt(.rejected)
+                    break
+                }
+                _ = sink.writeWithoutResponse(
+                    channel: channel, bytes: bytes, priority: priority, isCurrent: isCurrent, onReceipt: onReceipt)
+            case .writeWithResponse(let channel, let bytes),
+                .writeWithResponseWithOperationID(let channel, let bytes, _):
+                guard let sink else {
+                    onReceipt(.rejected)
+                    break
+                }
+                _ = sink.writeWithResponse(
+                    channel: channel, bytes: bytes, priority: priority, isCurrent: isCurrent, onReceipt: onReceipt)
+            case .disconnect:
+                sink?.disconnect()
+            }
+            liveRecordCount += 1
         }
     }
 
@@ -502,16 +494,9 @@ final class DeviceSessionTransport: @unchecked Sendable {
         disposition: CoreBluetoothWriteDisposition
     ) {
         guard let fragmentIndex = UInt16(exactly: index), let fragmentCount = UInt16(exactly: count) else { return }
-        let status: MobileApplicationQueryTransportStatusDto
-        switch disposition {
-        case .queued: status = .queued
-        case .submitted: status = .submitted
-        case .rejected: status = .rejected
-        case .cancelled: status = .cancelled
-        }
         _ = state.markApplicationQueryTransport(
             token: token, queryId: query.queryId, fragmentIndex: fragmentIndex, fragmentCount: fragmentCount,
-            status: status, monotonicMs: clock.now().rawValue
+            status: disposition.applicationQueryTransportStatus, monotonicMs: clock.now().rawValue
         )
         publishDeviceSessionSnapshot()
         rescheduleTimer()
@@ -520,13 +505,7 @@ final class DeviceSessionTransport: @unchecked Sendable {
     private func recordWriteTransport(
         _ receipt: WriteReceipt
     ) {
-        let status: MobileSettingTransportStatusDto
-        switch receipt.disposition {
-        case .submitted: status = .submitted
-        case .queued: status = .queued
-        case .rejected: status = .rejected
-        case .cancelled: status = .cancelled
-        }
+        let status = receipt.disposition.settingTransportStatus
         let accepted: Bool
         switch receipt.target {
         case .setting(let id, let operationID):
@@ -534,15 +513,9 @@ final class DeviceSessionTransport: @unchecked Sendable {
                 token: token, id: id, requestId: operationID,
                 status: status, monotonicMs: clock.now().rawValue)
         case .phoneDrive(let write):
-            let driveStatus: MobilePhoneDriveTransportStatusDto
-            switch receipt.disposition {
-            case .queued: driveStatus = .queued
-            case .submitted: driveStatus = .submitted
-            case .rejected: driveStatus = .rejected
-            case .cancelled: driveStatus = .cancelled
-            }
             accepted = state.markPhoneDriveTransport(
-                token: token, write: write, status: driveStatus, monotonicMs: clock.now().rawValue
+                token: token, write: write, status: receipt.disposition.phoneDriveTransportStatus,
+                monotonicMs: clock.now().rawValue
             )
         case .configRead(let operationID):
             accepted = state.markSettingReadTransport(
@@ -624,10 +597,5 @@ final class DeviceSessionTransport: @unchecked Sendable {
             voltageSagStore.save(model, for: token.platformIdentifier)
         else { return }
         _ = chargeEstimator.markVoltageSagModelPersisted(observations: model.observations)
-    }
-
-    private func record(_ value: CoreBluetoothLiveRecord) {
-        guard records.count < 2_048 else { return }
-        records.append(value)
     }
 }

@@ -120,7 +120,7 @@ final class CutoutSessionCaptureRecorder: CutoutSessionCaptureRecording {
     private let locationWriter = Mutex<ActiveCaptureLocationWriter?>(nil)
     private let publish: (CaptureEvent) -> Void
     private let onWriterCompletion: (CaptureWriterCompletion) -> Void
-    private lazy var presentation = CutoutSessionCapturePresentation(publish: publish)
+    private(set) var currentGeneration: CaptureGeneration?
     private var startedAt: MonotonicMilliseconds?
     private var notificationCount: UInt64 = 0
     private var builder: MobilePevcapCaptureBuilder?
@@ -133,7 +133,6 @@ final class CutoutSessionCaptureRecorder: CutoutSessionCaptureRecording {
         var finishWriterGate: (() -> Void)?
     #endif
 
-    var currentGeneration: CaptureGeneration? { presentation.currentGeneration }
     var activeFileURL: URL? { fileURL }
     var hasWriter: Bool { builder != nil }
 
@@ -184,7 +183,7 @@ final class CutoutSessionCaptureRecorder: CutoutSessionCaptureRecording {
             let builder = admitted.builder
             let url = URL(fileURLWithPath: admitted.path)
 
-            presentation.begin(generation: generation)
+            currentGeneration = generation
             captureOrigin = origin
             self.advertisedName = advertisedName
             self.startedAt = startedAt
@@ -204,7 +203,7 @@ final class CutoutSessionCaptureRecorder: CutoutSessionCaptureRecording {
     }
 
     func startSynthetic(generation: CaptureGeneration, fileURL: URL, progress: CaptureProgress) {
-        presentation.begin(generation: generation)
+        currentGeneration = generation
         self.fileURL = fileURL
         publish(.started(generation: generation, fileURL: fileURL))
         publish(.progress(generation: generation, progress))
@@ -214,7 +213,7 @@ final class CutoutSessionCaptureRecorder: CutoutSessionCaptureRecording {
         guard let fileURL else { return }
         let generation = currentGeneration ?? .legacy
         self.fileURL = nil
-        presentation.end()
+        currentGeneration = nil
         publish(.finished(generation: generation, fileURL: fileURL))
     }
 
@@ -254,10 +253,12 @@ final class CutoutSessionCaptureRecorder: CutoutSessionCaptureRecording {
     @discardableResult
     func publishProgress() -> CaptureProgress {
         let current = progress()
-        presentation.publishProgress(current)
+        if let currentGeneration { publish(.progress(generation: currentGeneration, current)) }
         return current
     }
-    func publishFailure() { presentation.publishFailure() }
+    func publishFailure() {
+        if let currentGeneration { publish(.failed(generation: currentGeneration)) }
+    }
     func writerStatus() -> MobileCaptureWriterStatusDto? { builder?.writerStatus() }
 
     private func progress() -> CaptureProgress {
@@ -369,19 +370,12 @@ final class CutoutSessionCaptureRecorder: CutoutSessionCaptureRecording {
         guard let builder else { return { _ in .accepted } }
         let clock = self.clock
         return { [builder, clock] disposition in
-            let captured: MobilePevcapWriteDispositionDto
-            switch disposition {
-            case .queued: captured = .queued
-            case .submitted: captured = .submitted
-            case .rejected: captured = .rejected
-            case .cancelled: captured = .cancelled
-            }
-            return builder.recordWriteWithoutResponseReceipt(
+            builder.recordWriteWithoutResponseReceipt(
                 monotonicMs: MobileMonotonicMillisDto(milliseconds: clock.now().rawValue),
                 characteristic: channel.bytes,
                 bytes: bytes,
                 writeId: writeID,
-                disposition: captured
+                disposition: disposition.pevcapDisposition
             )
         }
     }
@@ -396,7 +390,7 @@ final class CutoutSessionCaptureRecorder: CutoutSessionCaptureRecording {
         self.fileURL = nil
         startedAt = nil
         self.advertisedName = nil
-        presentation.end()
+        currentGeneration = nil
 
         let completionHandler = onWriterCompletion
         let completions = writerCompletionGroup

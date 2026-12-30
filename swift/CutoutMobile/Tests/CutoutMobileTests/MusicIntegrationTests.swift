@@ -453,27 +453,13 @@ final class MusicIntegrationTests: XCTestCase {
     }
 
     @MainActor
-    func testOlderMusicCommandTaskCannotClearNewerTask() {
-        let slot = MusicCommandTaskSlot()
-        let firstID = slot.reserve()
-        let firstTask = Task {}
-        slot.install(firstTask, for: firstID)
-
-        let secondID = slot.reserve()
-        let secondTask = Task {}
-        slot.install(secondTask, for: secondID)
-
-        slot.finish(firstID)
-        XCTAssertEqual(slot.currentID, secondID)
-
-        slot.finish(secondID)
-        XCTAssertNil(slot.currentID)
-    }
-
-    @MainActor
     func testProviderTransportCompletesMissingDelayedAndDuplicateCallbacksOnce() async throws {
         let lifecycle = MobileMusicProviderLifecycle()
-        let coordinator = MusicTransportCoordinator(lifecycle: lifecycle)
+        let coordinator = MusicProviderTransportExecutor(
+            lifecycle: lifecycle,
+            effects: MusicProviderEffectExecutor(),
+            nowMs: { 0 }
+        )
         let provider = try! XCTUnwrap(lifecycle.beginProviderSession())
         var callbacks = [(MobileMusicTransportRequestId, MusicCommandOutcome)]()
 
@@ -522,7 +508,11 @@ final class MusicIntegrationTests: XCTestCase {
     @MainActor
     func testProviderTransportDisconnectResumesPendingCommandAndRejectsLateCallback() throws {
         let lifecycle = MobileMusicProviderLifecycle()
-        let coordinator = MusicTransportCoordinator(lifecycle: lifecycle)
+        let coordinator = MusicProviderTransportExecutor(
+            lifecycle: lifecycle,
+            effects: MusicProviderEffectExecutor(),
+            nowMs: { 0 }
+        )
         let provider = try! XCTUnwrap(lifecycle.beginProviderSession())
         var callbacks = [(MobileMusicTransportRequestId, MusicCommandOutcome)]()
         let request = try XCTUnwrap(
@@ -557,7 +547,7 @@ final class MusicIntegrationTests: XCTestCase {
     }
 
     @MainActor
-    func testSpotifyEpisodeWithoutArtistStillUpdatesPlayingTitle() throws {
+    func testSpotifyEpisodeWithoutArtistStillUpdatesPlayingTitle() async throws {
         let coordinator = makeCoordinator(rideMapState: nil)
         let snapshot = MobileMusicSnapshotDto(
             provider: .spotify,
@@ -573,7 +563,8 @@ final class MusicIntegrationTests: XCTestCase {
             observedAtMs: 1_100,
             capabilities: .init(previous: false, play: false, pause: true, next: true, openProvider: true)
         )
-        _ = try coordinator.ingest(snapshot: snapshot, wallClockAtMs: 1_700_000_000_000, clockUncertaintyMs: 1)
+        _ = try await coordinator.ingestAsync(
+            snapshot: snapshot, wallClockAtMs: 1_700_000_000_000, clockUncertaintyMs: 1)
         XCTAssertEqual(coordinator.nowPlaying?.title, "Episode title")
         XCTAssertEqual(coordinator.nowPlaying?.state, .playing)
         XCTAssertEqual(coordinator.nowPlaying?.playPauseCommand, .pause)
@@ -810,7 +801,7 @@ final class MusicIntegrationTests: XCTestCase {
     }
 
     @MainActor
-    func testCoordinatorProjectsSequenceAndFailureStateFromRustOwner() throws {
+    func testCoordinatorProjectsSequenceAndFailureStateFromRustOwner() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 2_000)
         defer {
@@ -833,7 +824,7 @@ final class MusicIntegrationTests: XCTestCase {
             observedAtMs: 2_000,
             capabilities: .init(previous: true, play: false, pause: true, next: true, openProvider: true)
         )
-        _ = try coordinator.ingest(snapshot: first, wallClockAtMs: 1_700_000_002_000, clockUncertaintyMs: 5)
+        _ = try await coordinator.ingestAsync(snapshot: first, wallClockAtMs: 1_700_000_002_000, clockUncertaintyMs: 5)
         XCTAssertNotNil(coordinator.lastRecordedSequence)
         coordinator.resetProviderCorrelation()
         XCTAssertNil(coordinator.lastRecordedSequence)
@@ -842,7 +833,7 @@ final class MusicIntegrationTests: XCTestCase {
     }
 
     @MainActor
-    func testProviderResetDropsCorrelationWithoutWritingAnEvent() throws {
+    func testProviderResetDropsCorrelationWithoutWritingAnEvent() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 1_000)
         try state.setMusicHistoryPolicy(.humanReadable)
@@ -859,7 +850,7 @@ final class MusicIntegrationTests: XCTestCase {
             observedAtMs: 1_000,
             capabilities: .init(previous: true, play: false, pause: true, next: true, openProvider: true)
         )
-        _ = try coordinator.ingest(
+        _ = try await coordinator.ingestAsync(
             snapshot: playing,
             wallClockAtMs: 1_700_000_000_000,
             clockUncertaintyMs: 5
@@ -867,7 +858,7 @@ final class MusicIntegrationTests: XCTestCase {
 
         coordinator.resetProviderCorrelation()
 
-        _ = try coordinator.ingest(
+        _ = try await coordinator.ingestAsync(
             snapshot: .init(
                 provider: .spotify,
                 sessionId: "spotify",
@@ -885,11 +876,12 @@ final class MusicIntegrationTests: XCTestCase {
         XCTAssertEqual(coordinator.nowPlaying?.provider, .spotify)
         XCTAssertEqual(coordinator.nowPlaying?.state, .unavailable)
         XCTAssertNil(coordinator.lastRecordedSequence)
-        XCTAssertEqual(coordinator.recordedEvents.count, 1)
+        let events = try await coordinator.recordedEventsAsync()
+        XCTAssertEqual(events.count, 1)
     }
 
     @MainActor
-    func testEnablingHistorySeedsTheCurrentTrackAfterDisabledObservation() throws {
+    func testEnablingHistorySeedsTheCurrentTrackAfterDisabledObservation() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 1_000)
         let coordinator = makeCoordinator(rideMapState: state)
@@ -904,12 +896,12 @@ final class MusicIntegrationTests: XCTestCase {
             capabilities: .init(previous: true, play: false, pause: true, next: true, openProvider: true)
         )
 
-        _ = try coordinator.ingest(
+        _ = try await coordinator.ingestAsync(
             snapshot: playing,
             wallClockAtMs: 1_700_000_000_000,
             clockUncertaintyMs: 5
         )
-        try coordinator.setHistoryPolicy(.humanReadable)
+        try await coordinator.setHistoryPolicyAsync(.humanReadable)
         let nextObservation = MobileMusicSnapshotDto(
             provider: playing.provider,
             sessionId: playing.sessionId,
@@ -920,13 +912,14 @@ final class MusicIntegrationTests: XCTestCase {
             observedAtMs: 1_001,
             capabilities: playing.capabilities
         )
-        _ = try coordinator.ingest(
+        _ = try await coordinator.ingestAsync(
             snapshot: nextObservation,
             wallClockAtMs: 1_700_000_000_001,
             clockUncertaintyMs: 5
         )
 
-        XCTAssertEqual(coordinator.recordedEvents.count, 1)
+        let events = try await coordinator.recordedEventsAsync()
+        XCTAssertEqual(events.count, 1)
     }
 
     func testRustMusicMonitorLifecycleInvalidatesOlderEffects() throws {
@@ -1028,11 +1021,11 @@ final class MusicIntegrationTests: XCTestCase {
     }
 
     @MainActor
-    func testProviderArtworkReachesPresentationOnlyNowPlaying() throws {
+    func testProviderArtworkReachesPresentationOnlyNowPlaying() async throws {
         let rideMapState = MobileRideMapState()
         _ = try rideMapState.startGpsOnly(atMs: 1_000)
         let coordinator = makeCoordinator(rideMapState: rideMapState)
-        try coordinator.setHistoryPolicy(.humanReadable)
+        try await coordinator.setHistoryPolicyAsync(.humanReadable)
         let snapshot = MobileMusicSnapshotDto(
             provider: .spotify,
             sessionId: "spotify-app-remote",
@@ -1045,16 +1038,16 @@ final class MusicIntegrationTests: XCTestCase {
         )
         let artwork = testArtwork(gray: 0.25)
 
-        let firstOutcome = try coordinator.ingest(
+        let firstOutcome = try await coordinator.ingestAsync(
             observation: MusicProviderObservation(snapshot: snapshot, artwork: artwork),
             wallClockAtMs: 1_700_000_000_000,
             clockUncertaintyMs: 1
         )
 
         XCTAssertEqual(firstOutcome, .recorded)
-        XCTAssertEqual(coordinator.recordedEvents.count, 1)
+        let recordedEvents = try await coordinator.recordedEventsAsync()
+        XCTAssertEqual(recordedEvents.count, 1)
         XCTAssertEqual(coordinator.nowPlaying?.artwork, artwork)
-        let recordedEvents = coordinator.recordedEvents
 
         let updatedSnapshot = MobileMusicSnapshotDto(
             provider: snapshot.provider,
@@ -1067,7 +1060,7 @@ final class MusicIntegrationTests: XCTestCase {
             capabilities: snapshot.capabilities
         )
         let updatedArtwork = testArtwork(gray: 0.75)
-        let secondOutcome = try coordinator.ingest(
+        let secondOutcome = try await coordinator.ingestAsync(
             observation: MusicProviderObservation(snapshot: updatedSnapshot, artwork: updatedArtwork),
             wallClockAtMs: 1_700_000_000_100,
             clockUncertaintyMs: 1
@@ -1075,8 +1068,9 @@ final class MusicIntegrationTests: XCTestCase {
 
         XCTAssertNil(secondOutcome)
         XCTAssertEqual(coordinator.nowPlaying?.artwork, updatedArtwork)
-        XCTAssertEqual(coordinator.recordedEvents, recordedEvents)
-        XCTAssertEqual(coordinator.recordedEvents.count, 1)
+        let updatedEvents = try await coordinator.recordedEventsAsync()
+        XCTAssertEqual(updatedEvents, recordedEvents)
+        XCTAssertEqual(updatedEvents.count, 1)
     }
 
     func testArtworkRejectsImagesLargerThanThePresentationBound() {
@@ -1188,7 +1182,7 @@ final class MusicIntegrationTests: XCTestCase {
     }
 
     @MainActor
-    func testCoordinatorTruncatesOversizedExplicitRecordBeforeProjectingIt() throws {
+    func testCoordinatorTruncatesOversizedExplicitRecordBeforeProjectingIt() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 1_000)
         try state.setMusicHistoryPolicy(.humanReadable)
@@ -1209,21 +1203,17 @@ final class MusicIntegrationTests: XCTestCase {
             capabilities: .init(previous: true, play: false, pause: true, next: true, openProvider: true)
         )
 
-        XCTAssertNoThrow(
-            try coordinator.record(
-                snapshot: malformed,
-                kind: .itemChanged,
-                monotonicAtMs: 1_100,
-                wallClockAtMs: 1_700_000_000_100,
-                clockUncertaintyMs: 5
-            )
+        _ = try await coordinator.ingestAsync(
+            snapshot: malformed,
+            wallClockAtMs: 1_700_000_000_100,
+            clockUncertaintyMs: 5
         )
         XCTAssertEqual(coordinator.nowPlaying?.item?.identifier, "track-1")
         XCTAssertEqual(coordinator.nowPlaying?.item?.title?.utf8.count, 512)
     }
 
     @MainActor
-    func testCoordinatorRejectsImpossiblePlaybackPositionBeforeProjectingIt() throws {
+    func testCoordinatorRejectsImpossiblePlaybackPositionBeforeProjectingIt() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 1_000)
         try state.setMusicHistoryPolicy(.humanReadable)
@@ -1239,18 +1229,19 @@ final class MusicIntegrationTests: XCTestCase {
             capabilities: .init(previous: true, play: false, pause: true, next: true, openProvider: true)
         )
 
-        XCTAssertThrowsError(
-            try coordinator.ingest(
+        do {
+            _ = try await coordinator.ingestAsync(
                 snapshot: invalid,
                 wallClockAtMs: 1_700_000_000_100,
                 clockUncertaintyMs: 5
             )
-        )
+            XCTFail("Expected impossible playback position to throw")
+        } catch {}
         XCTAssertNil(coordinator.nowPlaying)
     }
 
     @MainActor
-    func testCoordinatorBoundsOversizedProviderMetadataBeforeProjectingIt() throws {
+    func testCoordinatorBoundsOversizedProviderMetadataBeforeProjectingIt() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 1_000)
         try state.setMusicHistoryPolicy(.humanReadable)
@@ -1266,14 +1257,12 @@ final class MusicIntegrationTests: XCTestCase {
             observedAtMs: 1_100,
             capabilities: .init(previous: true, play: false, pause: true, next: true, openProvider: true)
         )
-        XCTAssertEqual(
-            try coordinator.ingest(
-                snapshot: valid,
-                wallClockAtMs: 1_700_000_000_100,
-                clockUncertaintyMs: 5
-            ),
-            .recorded
+        let firstOutcome = try await coordinator.ingestAsync(
+            snapshot: valid,
+            wallClockAtMs: 1_700_000_000_100,
+            clockUncertaintyMs: 5
         )
+        XCTAssertEqual(firstOutcome, .recorded)
 
         let invalid = MobileMusicSnapshotDto(
             provider: .appleMusic,
@@ -1289,20 +1278,18 @@ final class MusicIntegrationTests: XCTestCase {
             observedAtMs: 1_200,
             capabilities: valid.capabilities
         )
-        XCTAssertEqual(
-            try coordinator.ingest(
-                snapshot: invalid,
-                wallClockAtMs: 1_700_000_000_200,
-                clockUncertaintyMs: 5
-            ),
-            .recorded
+        let secondOutcome = try await coordinator.ingestAsync(
+            snapshot: invalid,
+            wallClockAtMs: 1_700_000_000_200,
+            clockUncertaintyMs: 5
         )
+        XCTAssertEqual(secondOutcome, .recorded)
         XCTAssertEqual(coordinator.nowPlaying?.item?.identifier, "track-2")
         XCTAssertEqual(coordinator.nowPlaying?.item?.title?.utf8.count, 512)
     }
 
     @MainActor
-    func testCoordinatorNormalizesBlankOptionalMetadataLikeRust() throws {
+    func testCoordinatorNormalizesBlankOptionalMetadataLikeRust() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 1_000)
         try state.setMusicHistoryPolicy(.humanReadable)
@@ -1318,14 +1305,12 @@ final class MusicIntegrationTests: XCTestCase {
             capabilities: .init(previous: false, play: false, pause: true, next: true, openProvider: true)
         )
 
-        XCTAssertEqual(
-            try coordinator.ingest(
-                snapshot: snapshot,
-                wallClockAtMs: 1_700_000_000_100,
-                clockUncertaintyMs: 5
-            ),
-            .recorded
+        let outcome = try await coordinator.ingestAsync(
+            snapshot: snapshot,
+            wallClockAtMs: 1_700_000_000_100,
+            clockUncertaintyMs: 5
         )
+        XCTAssertEqual(outcome, .recorded)
         XCTAssertNil(coordinator.nowPlaying?.item?.title)
         XCTAssertNil(coordinator.nowPlaying?.item?.artist)
         XCTAssertNil(state.currentMusicEvents().first?.title)
@@ -1461,7 +1446,7 @@ final class MusicIntegrationTests: XCTestCase {
     }
 
     @MainActor
-    func testCoordinatorClassifiesAcceptedItemSkipSeparatelyFromItemChange() throws {
+    func testCoordinatorClassifiesAcceptedItemSkipSeparatelyFromItemChange() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 1_000)
         try state.setMusicHistoryPolicy(.humanReadable)
@@ -1494,14 +1479,12 @@ final class MusicIntegrationTests: XCTestCase {
             )
         }
 
-        XCTAssertEqual(
-            try coordinator.ingest(
-                observation: observation(trackID: "track-1", observedAtMs: 1_100),
-                wallClockAtMs: 1_700_000_000_100,
-                clockUncertaintyMs: 5
-            ),
-            .recorded
+        let firstOutcome = try await coordinator.ingestAsync(
+            observation: observation(trackID: "track-1", observedAtMs: 1_100),
+            wallClockAtMs: 1_700_000_000_100,
+            clockUncertaintyMs: 5
         )
+        XCTAssertEqual(firstOutcome, .recorded)
         let transport = try XCTUnwrap(
             lifecycle.beginTransportEffect(
                 owner: .provider(providerGeneration: provider),
@@ -1516,15 +1499,14 @@ final class MusicIntegrationTests: XCTestCase {
             ).state,
             .finished
         )
-        XCTAssertEqual(
-            try coordinator.ingest(
-                observation: observation(trackID: "track-2", observedAtMs: 1_200),
-                wallClockAtMs: 1_700_000_000_200,
-                clockUncertaintyMs: 5
-            ),
-            .recorded
+        let secondOutcome = try await coordinator.ingestAsync(
+            observation: observation(trackID: "track-2", observedAtMs: 1_200),
+            wallClockAtMs: 1_700_000_000_200,
+            clockUncertaintyMs: 5
         )
-        XCTAssertEqual(coordinator.recordedEvents.map(\.kind), [.itemChanged, .skip])
+        XCTAssertEqual(secondOutcome, .recorded)
+        let events = try await coordinator.recordedEventsAsync()
+        XCTAssertEqual(events.map(\.kind), [.itemChanged, .skip])
     }
 
     @MainActor

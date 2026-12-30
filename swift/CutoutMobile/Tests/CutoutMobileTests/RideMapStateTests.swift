@@ -76,9 +76,9 @@ final class RideMapStateTests: XCTestCase {
         )
     }
 
-    func testSnapshotCarriesRustSelectedLocationRecoveryAction() throws {
+    func testSnapshotCarriesRustSelectedLocationRecoveryAction() async throws {
         let state = MobileRideMapState()
-        _ = try state.startGpsOnly(atMs: 1_000)
+        let started = try state.startGpsOnly(atMs: 1_000)
 
         let denied = try state.observeLocationEnvironment(
             MobileRideMapLocationEnvironmentDto(
@@ -93,7 +93,8 @@ final class RideMapStateTests: XCTestCase {
             .openSettings
         )
 
-        let paused = try state.pause(atMs: 1_200)
+        let paused = try await state.performLifecycleCommand(
+            event: .pause, expected: try XCTUnwrap(started.commandToken), atMs: 1_200)
         XCTAssertEqual(
             paused.locationAcquisition?.recoveryAction,
             MobileRideMapLocationRecoveryActionDto.none
@@ -292,7 +293,7 @@ final class RideMapStateTests: XCTestCase {
         XCTAssertEqual(state.currentMusicHistoryPolicy(), .disabled)
     }
 
-    func testDeletingStoredMusicHistoryPreservesRide() throws {
+    func testDeletingStoredMusicHistoryPreservesRide() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 1_000)
         try state.setMusicHistoryPolicy(.humanReadable)
@@ -329,11 +330,13 @@ final class RideMapStateTests: XCTestCase {
 
         let rideID = try state.stop(atMs: 2_000).rideID
         _ = try state.save()
-        XCTAssertEqual(try state.storedMusicEvents(rideID: rideID).count, 1)
+        let beforeDelete = try await state.storedMusicHistoryAsync(rideID: rideID)
+        XCTAssertEqual(beforeDelete.events.count, 1)
 
-        try state.deleteMusicHistory(rideID: rideID)
+        try await state.deleteMusicHistoryAsync(rideID: rideID)
 
-        XCTAssertTrue(try state.storedMusicEvents(rideID: rideID).isEmpty)
+        let afterDelete = try await state.storedMusicHistoryAsync(rideID: rideID)
+        XCTAssertTrue(afterDelete.events.isEmpty)
         XCTAssertEqual(try state.storedHistoryRide(rideID: rideID)?.rideID, rideID)
     }
 
@@ -559,7 +562,7 @@ final class RideMapStateTests: XCTestCase {
         return nil
     }
 
-    func testStorageUnavailableStateCannotCreateAnInMemoryRide() {
+    func testStorageUnavailableStateCannotCreateAnInMemoryRide() async {
         let state = MobileRideMapState(storageUnavailable: "database unavailable")
 
         XCTAssertEqual(state.currentMusicHistory()?.status, .unavailable)
@@ -597,9 +600,10 @@ final class RideMapStateTests: XCTestCase {
         ) { error in
             XCTAssertEqual(error as? MobileRideMapError, .storageError("database unavailable"))
         }
-        XCTAssertThrowsError(
-            try state.deleteMusicHistory(rideID: "missing")
-        ) { error in
+        do {
+            try await state.deleteMusicHistoryAsync(rideID: "missing")
+            XCTFail("expected storageError")
+        } catch {
             XCTAssertEqual(error as? MobileRideMapError, .storageError("database unavailable"))
         }
     }

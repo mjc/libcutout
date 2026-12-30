@@ -1,16 +1,6 @@
 import Foundation
 import Synchronization
 
-protocol CutoutSessionDisplayPublishing: AnyObject {
-    func submit(_ state: RideDisplayState, queuedAt: MonotonicMilliseconds)
-    func cancel()
-    func setActive(_ active: Bool)
-}
-
-extension CutoutSessionDisplayPublishing {
-    func setActive(_ active: Bool) {}
-}
-
 protocol CutoutDisplayTimerScheduling: AnyObject, Sendable {
     var now: ContinuousClock.Instant { get }
     func setEventHandler(_ handler: @escaping @Sendable () -> Void)
@@ -49,7 +39,7 @@ private final class MainQueueDisplayTimer: CutoutDisplayTimerScheduling, @unchec
 
 /// Holds one replaceable rendering payload before crossing the main queue.
 /// Recording, alarms and protocol effects have independent delivery paths.
-final class CutoutSessionDisplayPublisher: CutoutSessionDisplayPublishing, @unchecked Sendable {
+final class CutoutSessionDisplayPublisher: @unchecked Sendable {
     private struct Pending {
         let value: RideDisplayState
         let queuedAt: MonotonicMilliseconds

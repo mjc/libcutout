@@ -727,7 +727,8 @@ final class CutoutAppModelTests: XCTestCase {
             )
             let started = await model.startGpsOnlyRide()
             XCTAssertTrue(started)
-            XCTAssertTrue(model.music.setHistoryPolicy(.humanReadable))
+            let accepted = await model.music.setHistoryPolicyAsync(.humanReadable)
+            XCTAssertTrue(accepted)
             _ = await Self.settle(
                 driver.rideMapState,
                 try driver.rideMapState.ingestLocation(
@@ -762,12 +763,12 @@ final class CutoutAppModelTests: XCTestCase {
                     openProvider: true
                 )
             )
-            XCTAssertTrue(
-                model.music.ingestObservation(
-                    MusicProviderObservation(snapshot: snapshot),
-                    wallClockAtMs: 1_700_000_000_500,
-                    clockUncertaintyMs: 5
-                ))
+            let ingested = await model.music.ingestObservationAsync(
+                MusicProviderObservation(snapshot: snapshot),
+                wallClockAtMs: 1_700_000_000_500,
+                clockUncertaintyMs: 5
+            )
+            XCTAssertTrue(ingested)
             let rideID = try XCTUnwrap(model.liveRide.snapshot?.rideID)
             XCTAssertFalse(driver.rideMapState.currentMusicEvents().isEmpty)
             let stopped = await model.stopRideMap()
@@ -1963,22 +1964,6 @@ final class CutoutAppModelTests: XCTestCase {
         XCTAssertEqual(driver.pairedPlatformIdentifiers, [row.id])
         XCTAssertTrue(driver.probedPlatformIdentifiers.isEmpty)
         XCTAssertTrue(driver.recordedPlatformIdentifiers.isEmpty)
-    }
-
-    @MainActor
-    func testManualPickerRowKeepsItsTypedStatusInOneAccessibleElement() {
-        let row = DevicePickerRow(
-            id: "manual-1234",
-            title: "Add device later",
-            subtitle: "Manual entry",
-            detail: "Device 1234",
-            state: .manual(action: "Later"),
-            symbolName: "plus.circle"
-        )
-        let view = ManualPickerRow(row: row)
-
-        XCTAssertEqual(view.accessibilityLabelText, row.title)
-        XCTAssertEqual(view.accessibilityValueText, row.state.actionTitle)
     }
 
     @MainActor
@@ -4994,7 +4979,7 @@ private final class SessionDriverSpy: CutoutSessionDriving {
     init(
         rows: [DevicePickerRow],
         rideSessionStateHandle: CutoutSessionStateHandle = CutoutSessionStateHandle(),
-        usesRustSessionCockpitTracking: Bool = false,
+        usesRustSessionCockpitTracking: Bool = true,
         rideMapState: MobileRideMapState? = nil,
         pairingSucceeds: Bool = true,
         connectSavedVehicleSucceeds: Bool? = nil,

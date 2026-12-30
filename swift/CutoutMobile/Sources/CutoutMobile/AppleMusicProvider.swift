@@ -19,7 +19,7 @@ import Foundation
         private var player: MPMusicPlayerController?
         private var activeGeneration: UInt64?
         private var notificationTokens = [NSObjectProtocol]()
-        private var notificationGeneration = AppleMusicNotificationGeneration()
+        private var isGeneratingNotifications = false
         private var artworkCache = MusicArtworkCache()
 
         init(
@@ -37,8 +37,9 @@ import Foundation
             removeObservers()
             activeGeneration = generation
             let player = musicPlayer()
-            notificationGeneration.begin {
+            if !isGeneratingNotifications {
                 player.beginGeneratingPlaybackNotifications()
+                isGeneratingNotifications = true
             }
             let center = NotificationCenter.default
             let names: [Notification.Name] = [
@@ -56,8 +57,9 @@ import Foundation
             guard activeGeneration == generation else { return }
             let player = musicPlayer()
             removeObservers()
-            notificationGeneration.end {
+            if isGeneratingNotifications {
                 player.endGeneratingPlaybackNotifications()
+                isGeneratingNotifications = false
             }
             activeGeneration = nil
         }
@@ -145,8 +147,9 @@ import Foundation
         public static let providerURL = URL(string: "https://music.apple.com/")!
         private let observationBridge: AppleMusicObservationBridge
         private let transport: MusicProviderTransportExecutor
-        private let pendingCommandTask = MusicCommandTaskSlot()
-        private var commandTaskIDs = [MobileMusicTransportRequestId: MusicCommandTaskID]()
+        private var nextCommandTaskID: UInt64 = 0
+        private var pendingCommandTask: (id: UInt64, task: Task<Void, Never>)?
+        private var commandTaskIDs = [MobileMusicTransportRequestId: UInt64]()
         #if canImport(MusicKit) && os(iOS)
             private let makeSystemPlayer: () -> SystemMusicPlayer
             private lazy var systemPlayer = makeSystemPlayer()
@@ -200,7 +203,8 @@ import Foundation
             observedAtMs: @escaping @MainActor () -> UInt64,
             onObservation: @escaping @MainActor (MusicProviderObservation) -> Void
         ) async {
-            pendingCommandTask.cancel()
+            pendingCommandTask?.task.cancel()
+            pendingCommandTask = nil
             commandTaskIDs.removeAll()
             let completion = await observationBridge.startMonitoring(
                 observedAtMs: observedAtMs,
@@ -212,7 +216,8 @@ import Foundation
         }
 
         public func stopMonitoring() {
-            pendingCommandTask.cancel()
+            pendingCommandTask?.task.cancel()
+            pendingCommandTask = nil
             commandTaskIDs.removeAll()
             if let completion = observationBridge.stopMonitoring() {
                 transport.apply(completion)
@@ -277,19 +282,27 @@ import Foundation
                 owner: .provider(providerGeneration: providerGeneration),
                 command: command,
                 onTerminal: { [weak self] requestID in
-                    guard let self, let taskID = self.commandTaskIDs.removeValue(forKey: requestID) else { return }
-                    self.pendingCommandTask.cancel(taskID)
+                    guard let self,
+                        let taskID = self.commandTaskIDs.removeValue(forKey: requestID),
+                        self.pendingCommandTask?.id == taskID
+                    else { return }
+                    self.pendingCommandTask?.task.cancel()
+                    self.pendingCommandTask = nil
                 }
             ) { [weak self] requestID, completion in
                 guard let self else {
                     completion(false)
                     return
                 }
-                let taskID = self.pendingCommandTask.reserve()
+                self.pendingCommandTask?.task.cancel()
+                self.nextCommandTaskID &+= 1
+                let taskID = self.nextCommandTaskID
                 self.commandTaskIDs[requestID] = taskID
                 let task = Task { @MainActor [weak self] in
                     defer {
-                        self?.pendingCommandTask.finish(taskID)
+                        if self?.pendingCommandTask?.id == taskID {
+                            self?.pendingCommandTask = nil
+                        }
                         self?.commandTaskIDs.removeValue(forKey: requestID)
                     }
                     guard let self,
@@ -301,7 +314,7 @@ import Foundation
                     }
                     completion(await self.execute(command))
                 }
-                self.pendingCommandTask.install(task, for: taskID)
+                self.pendingCommandTask = (taskID, task)
             }
         }
 

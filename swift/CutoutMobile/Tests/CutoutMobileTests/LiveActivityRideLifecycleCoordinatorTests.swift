@@ -1236,45 +1236,6 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
         XCTAssertEqual(sessionState.rideSessionSnapshot().phase, .active)
         XCTAssertNotEqual(sessionState.rideSessionSnapshot().identity, firstIdentity)
     }
-
-    func testRelaunchReconciliationAdoptsOneMatchingActivityAndEndsEverySibling() {
-        let desired = LiveActivityRideIdentity.device("Current ride")
-        let stale = LiveActivityRideIdentity.device("Previous ride")
-
-        XCTAssertEqual(
-            liveActivityRideReconciliation(
-                existingIdentities: [stale, desired, desired],
-                desiredIdentity: desired
-            ),
-            LiveActivityRideReconciliation(adoptedIndex: 1, staleIndices: [0, 2])
-        )
-        XCTAssertEqual(
-            liveActivityRideReconciliation(
-                existingIdentities: [stale],
-                desiredIdentity: desired
-            ),
-            LiveActivityRideReconciliation(adoptedIndex: nil, staleIndices: [0])
-        )
-    }
-
-    func testRelaunchReconciliationMatchesRustSessionIdentityNotDisplayIdentity() {
-        let previous = LiveActivityRideSessionIdentity(
-            platformIdentifier: "vesc-platform-id",
-            sessionID: "00000000-0000-0000-0000-000000000001"
-        )
-        let current = LiveActivityRideSessionIdentity(
-            platformIdentifier: "vesc-platform-id",
-            sessionID: "00000000-0000-0000-0000-000000000002"
-        )
-
-        XCTAssertEqual(
-            liveActivityRideReconciliation(
-                existingIdentities: [previous, current, current],
-                desiredIdentity: current
-            ),
-            LiveActivityRideReconciliation(adoptedIndex: 1, staleIndices: [0, 2])
-        )
-    }
 }
 
 private actor RecordingLiveActivityRideLifecycleManager: LiveActivityRideLifecycleManaging {

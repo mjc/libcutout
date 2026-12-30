@@ -48,7 +48,6 @@ final class CutoutAppModel {
     private(set) var cameraMediaReferences: [CameraMediaReference] = []
     @ObservationIgnored private var retainedCameraRouteSession: CameraRouteSessionModel?
 
-    private var fallbackCockpitTracker: MobileRideCockpitTracker?
     private(set) var demoDriver: DemoFakeSessionDriver?
     var isDemoActive: Bool { demoDriver != nil }
     var isDemoTelemetryLost: Bool { demoDriver?.isTelemetryLost ?? false }
@@ -792,10 +791,7 @@ final class CutoutAppModel {
         if let demoDriver {
             return demoDriver.sessionPeaks
         }
-        if activeCore.usesRustSessionCockpitTracking {
-            return activeCore.rideSessionStateHandle.deviceCockpitSessionPeaks()
-        }
-        return cockpitFallbackTracker().sessionPeaks()
+        return activeCore.rideSessionStateHandle.deviceCockpitSessionPeaks()
     }
 
     private func recordingMetricsInput(
@@ -980,17 +976,11 @@ final class CutoutAppModel {
         if let demoDriver {
             return demoDriver.headroomProjection
         }
-        if activeCore.usesRustSessionCockpitTracking {
-            return activeCore.rideSessionStateHandle.deviceCockpitHeadroomTrace(
-                nowMs: now.rawValue,
-                staleAfterMs: staleAfter.rawValue,
-                alarmThresholdPermille: rideDisplayPreferences.alarmHeadroomPermille
-            )
-        }
-        return cockpitFallbackTracker().projectHeadroomTrace(
+        return activeCore.rideSessionStateHandle.deviceCockpitHeadroomTrace(
             nowMs: now.rawValue,
             staleAfterMs: staleAfter.rawValue,
-            alarmThresholdPermille: rideDisplayPreferences.alarmHeadroomPermille)
+            alarmThresholdPermille: rideDisplayPreferences.alarmHeadroomPermille
+        )
     }
 
     func saveRideDisplayPreferences(_ preferences: MobileRideDisplayPreferencesDto) {
@@ -1113,15 +1103,6 @@ final class CutoutAppModel {
             return
         }
         let now = demoDriver?.now() ?? core.now()
-        let snapshotAt = telemetry.at ?? displayState.lastUpdate ?? now
-        let observedAt = snapshotAt.rawValue
-        if !activeCore.usesRustSessionCockpitTracking, demoDriver == nil {
-            cockpitFallbackTracker().observeValues(
-                values: RideCockpitTelemetryFormatter.trackerValues(from: telemetry, now: now),
-                observedAtMs: observedAt
-            )
-        }
-
         let batteryReading = RideCockpitTelemetryFormatter.horizonBatteryReading(
             telemetry: telemetry,
             now: now
@@ -1143,18 +1124,9 @@ final class CutoutAppModel {
         if !isDemoActive { maybePersistGarageSnapshot(from: displayState) }
     }
 
-    private func cockpitFallbackTracker() -> MobileRideCockpitTracker {
-        if let fallbackCockpitTracker { return fallbackCockpitTracker }
-        let tracker = MobileRideCockpitTracker()
-        fallbackCockpitTracker = tracker
-        return tracker
-    }
-
     private func resetCockpitTracking() {
-        if activeCore.usesRustSessionCockpitTracking {
+        if demoDriver == nil {
             activeCore.rideSessionStateHandle.resetDeviceCockpit()
-        } else if demoDriver == nil {
-            fallbackCockpitTracker?.reset()
         }
     }
 
@@ -1684,107 +1656,103 @@ final class CutoutAppModel {
             providerCommandHandler: musicCommandHandler
         )
         restoreRideMapState()
-        CutoutSessionCallbackRegistrar(core: core).install(
-            .init(
-                displayState: { [weak self] displayState in
-                    guard let self, !self.isDemoActive else { return }
-                    if self.liveRide.isSceneActive { self.device.displayState = displayState }
-                    self.observeCockpitTelemetry(from: displayState)
-                    #if os(iOS)
-                        self.watch?.publish()
-                    #endif
-                    self.syncLiveActivity()
-                },
-                phase: { [weak self] phase in
-                    guard let self else { return }
-                    if self.isDemoActive {
-                        guard phase.phase.supportsLiveActivity else { return }
-                        self.exitDemoSession()
-                    }
-                    self.handlePhaseChange(phase)
-                    #if os(iOS)
-                        self.watch?.publish(force: true)
-                    #endif
-                    self.syncLiveActivity()
-                },
-                reconnectScheduled: { [weak self] _ in
-                    guard let self, !self.isDemoActive else { return }
-                    self.device.refreshLink()
-                    self.syncLiveActivity()
-                },
-                captureEvent: { [weak self] event in
-                    self?.applyCaptureEvent(event)
-                },
-                scanState: { [weak self] scanState in
-                    self?.handleScanStateChange(scanState)
-                },
-                settings: { [weak self] snapshot in
-                    guard let self, !self.isDemoActive, self.phase == .live,
-                        self.core.rideSessionStateHandle.connectionAttemptSnapshot().revision
-                            == snapshot.connection.revision
-                    else { return }
-                    self.device.refreshSettings()
-                },
-                faultHistory: { [weak self] _ in
-                    guard let self, !self.isDemoActive else { return }
-                    self.device.refreshFaultHistory()
-                },
-                bmsSnapshot: { [weak self] _ in
-                    guard let self, !self.isDemoActive else { return }
-                    self.device.refreshBms()
-                    self.refreshBatteryEvidence()
-                },
-                phoneLocation: { [weak self] snapshot, receivedAt in
-                    self?.mapLocationSample = snapshot.latestSample
-                    self?.device.phoneLocationReadback = PhoneLocationReadback(
-                        snapshot: snapshot, receivedAt: receivedAt)
-                },
-                rideMapDecision: { [weak self] snapshot, decision in
-                    self?.liveRide.applyDecision(snapshot: snapshot, decision: decision)
-                },
-                rideMapSnapshot: { [weak self] snapshot in
-                    guard let self else { return }
-                    let previousRideID = self.liveRide.snapshot?.rideID
-                    self.liveRide.applySnapshot(snapshot)
-                    if self.liveRide.snapshot?.rideID == snapshot.rideID, previousRideID != snapshot.rideID {
-                        self.restoreMusicHistory(for: snapshot.rideID)
-                    }
-                },
-                rideMapError: { [weak self] event in
-                    self?.liveRide.applyError(event)
-                },
-                rideMapAvailability: { [weak self] availability in
-                    self?.liveRide.setAvailability(availability)
-                },
-                deviceSession: { [weak self] snapshot in
-                    guard let self, !self.isDemoActive else { return }
-                    let current = self.core.currentLink().session
-                    guard current.connection == snapshot.connection else { return }
-                    self.device.refreshLink()
-                    let snapshot = current
-                    self.refreshVescMotorConfiguration(for: snapshot)
-                    self.refreshBatterySetup(snapshot, requestRestore: true)
-                    self.refreshRideDisplayPreferencesForActiveDevice()
-                    self.phoneDrive.refresh()
-                    self.syncLiveActivity()
-                },
-                phoneDrive: { [weak self] _ in
-                    guard let self, !self.isDemoActive else { return }
-                    self.phoneDrive.refresh()
-                },
-                protocolIdentity: { [weak self] candidate in
-                    guard let self, !self.isDemoActive else { return }
-                    self.applyProtocolIdentityCandidate(candidate)
-                },
-                bluetoothRestoration: { [weak self] platformIdentifier in
-                    guard let self, !self.isDemoActive else { return }
-                    self.handleBluetoothRestorationResolved(platformIdentifier)
-                },
-                phoneAlarmActions: { [weak self] actions in
-                    self?.applyPhoneAlarmActions(actions)
-                }
-            )
-        )
+        core.onDisplayStateChange = { [weak self] displayState in
+            guard let self, !self.isDemoActive else { return }
+            if self.liveRide.isSceneActive { self.device.displayState = displayState }
+            self.observeCockpitTelemetry(from: displayState)
+            #if os(iOS)
+                self.watch?.publish()
+            #endif
+            self.syncLiveActivity()
+        }
+        core.onPhaseChange = { [weak self] phase in
+            guard let self else { return }
+            if self.isDemoActive {
+                guard phase.phase.supportsLiveActivity else { return }
+                self.exitDemoSession()
+            }
+            self.handlePhaseChange(phase)
+            #if os(iOS)
+                self.watch?.publish(force: true)
+            #endif
+            self.syncLiveActivity()
+        }
+        core.onReconnectScheduled = { [weak self] _ in
+            guard let self, !self.isDemoActive else { return }
+            self.device.refreshLink()
+            self.syncLiveActivity()
+        }
+        core.onScanStateChange = { [weak self] scanState in
+            self?.handleScanStateChange(scanState)
+        }
+        core.onSettingsChange = { [weak self] snapshot in
+            guard let self, !self.isDemoActive, self.phase == .live,
+                self.core.rideSessionStateHandle.connectionAttemptSnapshot().revision
+                    == snapshot.connection.revision
+            else { return }
+            self.device.refreshSettings()
+        }
+        core.onPhoneAlarmActionsAvailable = { [weak self] actions in
+            self?.applyPhoneAlarmActions(actions)
+        }
+        core.onFaultHistoryReadbackChange = { [weak self] _ in
+            guard let self, !self.isDemoActive else { return }
+            self.device.refreshFaultHistory()
+        }
+        core.onBmsSnapshotChange = { [weak self] _ in
+            guard let self, !self.isDemoActive else { return }
+            self.device.refreshBms()
+            self.refreshBatteryEvidence()
+        }
+        core.onPhoneLocationSnapshotChange = { [weak self] snapshot, receivedAt in
+            self?.mapLocationSample = snapshot.latestSample
+            self?.device.phoneLocationReadback = PhoneLocationReadback(
+                snapshot: snapshot, receivedAt: receivedAt)
+        }
+        core.onRideMapDecisionChange = { [weak self] snapshot, decision in
+            self?.liveRide.applyDecision(snapshot: snapshot, decision: decision)
+        }
+        core.onRideMapSnapshotChange = { [weak self] snapshot in
+            guard let self else { return }
+            let previousRideID = self.liveRide.snapshot?.rideID
+            self.liveRide.applySnapshot(snapshot)
+            if self.liveRide.snapshot?.rideID == snapshot.rideID, previousRideID != snapshot.rideID {
+                self.restoreMusicHistory(for: snapshot.rideID)
+            }
+        }
+        core.onRideMapErrorChange = { [weak self] event in
+            self?.liveRide.applyError(event)
+        }
+        core.onRideMapAvailabilityChange = { [weak self] availability in
+            self?.liveRide.setAvailability(availability)
+        }
+        core.onDeviceSessionSnapshotChange = { [weak self] snapshot in
+            guard let self, !self.isDemoActive else { return }
+            let current = self.core.currentLink().session
+            guard current.connection == snapshot.connection else { return }
+            self.device.refreshLink()
+            let snapshot = current
+            self.refreshVescMotorConfiguration(for: snapshot)
+            self.refreshBatterySetup(snapshot, requestRestore: true)
+            self.refreshRideDisplayPreferencesForActiveDevice()
+            self.phoneDrive.refresh()
+            self.syncLiveActivity()
+        }
+        core.onPhoneDriveSnapshotChange = { [weak self] _ in
+            guard let self, !self.isDemoActive else { return }
+            self.phoneDrive.refresh()
+        }
+        core.onProtocolIdentityCandidateChange = { [weak self] candidate in
+            guard let self, !self.isDemoActive else { return }
+            self.applyProtocolIdentityCandidate(candidate)
+        }
+        core.onBluetoothRestorationResolved = { [weak self] platformIdentifier in
+            guard let self, !self.isDemoActive else { return }
+            self.handleBluetoothRestorationResolved(platformIdentifier)
+        }
+        core.onCaptureEvent = { [weak self] event in
+            self?.applyCaptureEvent(event)
+        }
         if let snapshot = device.deviceSessionSnapshot {
             refreshVescMotorConfiguration(for: snapshot)
             refreshBatterySetup(snapshot, requestRestore: true)
