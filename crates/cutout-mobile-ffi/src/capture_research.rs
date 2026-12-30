@@ -187,24 +187,14 @@ impl From<CaptureResearchProfile> for MobileCaptureResearchProfileDto {
         }
     }
 }
-impl From<MobileCaptureObservationSourceDto> for CaptureObservationSource {
-    fn from(v: MobileCaptureObservationSourceDto) -> Self {
-        match v {
-            MobileCaptureObservationSourceDto::WheelDisplay => Self::WheelDisplay,
-            MobileCaptureObservationSourceDto::ManufacturerApp => Self::ManufacturerApp,
-            MobileCaptureObservationSourceDto::Other => Self::Other,
-        }
+mirror_unit_enum_bi!(
+    MobileCaptureObservationSourceDto,
+    CaptureObservationSource {
+        WheelDisplay,
+        ManufacturerApp,
+        Other
     }
-}
-impl From<CaptureObservationSource> for MobileCaptureObservationSourceDto {
-    fn from(v: CaptureObservationSource) -> Self {
-        match v {
-            CaptureObservationSource::WheelDisplay => Self::WheelDisplay,
-            CaptureObservationSource::ManufacturerApp => Self::ManufacturerApp,
-            CaptureObservationSource::Other => Self::Other,
-        }
-    }
-}
+);
 impl From<MobileCaptureSettingObservationValueDto> for CaptureSettingObservationValue {
     fn from(v: MobileCaptureSettingObservationValueDto) -> Self {
         Self {
@@ -243,19 +233,9 @@ impl From<CaptureSettingObservationValue> for MobileCaptureSettingObservationVal
         }
     }
 }
-impl From<CaptureSettingsObservation> for MobileCaptureSettingsObservationDto {
-    fn from(v: CaptureSettingsObservation) -> Self {
-        Self {
-            capture_id: v.capture_id,
-            profile: v.profile.into(),
-            observed_at_ms: v.observed_at_ms,
-            recorded_at_ms: v.recorded_at_ms,
-            source: v.source.into(),
-            values: v.values.into_iter().map(Into::into).collect(),
-            note: v.note,
-        }
-    }
-}
+mirror_struct_from!(CaptureSettingsObservation => MobileCaptureSettingsObservationDto {
+    capture_id, profile: into, observed_at_ms, recorded_at_ms, source: into, values: vec_into, note,
+});
 
 /// Returns the existing protocol catalog for a manually chosen research profile.
 #[must_use]
@@ -327,19 +307,9 @@ impl RideDatabaseHandle {
     }
 }
 
-impl From<MobileCaptureSettingsObservationDto> for CaptureSettingsObservation {
-    fn from(value: MobileCaptureSettingsObservationDto) -> Self {
-        Self {
-            capture_id: value.capture_id,
-            profile: value.profile.into(),
-            observed_at_ms: value.observed_at_ms,
-            recorded_at_ms: value.recorded_at_ms,
-            source: value.source.into(),
-            values: value.values.into_iter().map(Into::into).collect(),
-            note: value.note,
-        }
-    }
-}
+mirror_struct_from!(MobileCaptureSettingsObservationDto => CaptureSettingsObservation {
+    capture_id, profile: into, observed_at_ms, recorded_at_ms, source: into, values: vec_into, note,
+});
 
 /// Field identities whose reported values fall outside the known writable range.
 #[must_use]

@@ -1,6 +1,7 @@
-use cutout_server::{Store, router};
-use reqwest::{Client, StatusCode, header};
-use tempfile::TempDir;
+mod support;
+
+use reqwest::{StatusCode, header};
+use support::TestServer as Server;
 
 const SCREENSHOT_ASSETS: &[(&str, &str, &[u8])] = &[
     (
@@ -37,58 +38,10 @@ const SCREENSHOT_ASSETS: &[(&str, &str, &[u8])] = &[
     ),
 ];
 
-struct Server {
-    address: String,
-    client: Client,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl Server {
-    async fn start(database: &std::path::Path) -> Self {
-        let store = Store::open(database).expect("open database");
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind listener");
-        let address = format!("http://{}", listener.local_addr().expect("local address"));
-        let app = router(store);
-        let task = tokio::spawn(async move {
-            axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .await
-            .expect("serve requests");
-        });
-        Self {
-            address,
-            client: cutout_core::http::client_builder()
-                .expect("platform verifier")
-                .no_proxy()
-                .build()
-                .expect("client"),
-            task,
-        }
-    }
-
-    async fn get(&self, path: &str) -> reqwest::Response {
-        self.client
-            .get(format!("{}{path}", self.address))
-            .send()
-            .await
-            .expect("GET request")
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
 #[tokio::test]
 async fn serves_the_mockup_assets_without_turning_unknown_api_paths_into_html() {
-    let directory = TempDir::new().expect("temporary directory");
-    let server = Server::start(&directory.path().join("site.sqlite")).await;
+    let (_directory, path) = support::temp_db("site.sqlite");
+    let server = Server::start(&path).await;
 
     let homepage = server.get("/").await;
     assert_eq!(homepage.status(), StatusCode::OK);
@@ -183,8 +136,8 @@ async fn serves_the_mockup_assets_without_turning_unknown_api_paths_into_html() 
 
 #[tokio::test]
 async fn serves_only_listed_product_screens_and_preserves_old_links() {
-    let directory = TempDir::new().expect("temporary directory");
-    let server = Server::start(&directory.path().join("site.sqlite")).await;
+    let (_directory, path) = support::temp_db("site.sqlite");
+    let server = Server::start(&path).await;
 
     for name in [
         "euc",

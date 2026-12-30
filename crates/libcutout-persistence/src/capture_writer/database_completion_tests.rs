@@ -450,7 +450,7 @@ fn database_only_finalization_avoids_export_bytes_with_identical_deferred_conten
 }
 
 #[test]
-fn v38_migration_preserves_raw_capture_data_and_history_does_not_scan_events() {
+fn corrupt_compressed_capture_is_preserved_and_history_does_not_scan_events() {
     let directory = tempfile::tempdir().unwrap();
     let database_path = directory.path().join("ride.sqlite");
     let database = RideDatabase::open(&database_path).unwrap();
@@ -480,8 +480,7 @@ fn v38_migration_preserves_raw_capture_data_and_history_does_not_scan_events() {
     };
     database.shutdown().unwrap();
     let observer = rusqlite::Connection::open(&database_path).unwrap();
-    observer.execute_batch("ALTER TABLE live_capture_sessions DROP COLUMN recording_context_json; PRAGMA user_version = 38;").unwrap();
-    // Bad compressed bytes must not be decoded by a metadata-only migration or history query.
+    // Bad compressed bytes must not be decoded by a history query.
     observer.execute("UPDATE live_capture_events SET payload = X'00', payload_encoding = 1, payload_original_bytes = 512 WHERE capture_id = ?1",
         [live_capture_id.to_string()]).unwrap();
     drop(observer);

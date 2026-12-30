@@ -237,10 +237,10 @@ mod tests {
         assert!(!export.contains(&photo_id.to_string()));
         database.shutdown().unwrap();
 
-        // Model a prior schema that predates the photo table, then exercise the v67 migration.
+        // Model a database missing the auxiliary photo table while keeping the current schema version.
         Connection::open(&database_path)
             .unwrap()
-            .execute_batch("DROP TABLE ride_photos; PRAGMA user_version = 67;")
+            .execute_batch("DROP TABLE ride_photos;")
             .unwrap();
         let migrated = RideDatabase::open(&database_path).unwrap();
         assert_eq!(

@@ -29,31 +29,17 @@ pub enum MobileDemoVehicleProfileDto {
     ElectricMotorcycle,
 }
 
-impl From<MobileDemoVehicleProfileDto> for DemoVehicleProfile {
-    fn from(value: MobileDemoVehicleProfileDto) -> Self {
-        match value {
-            MobileDemoVehicleProfileDto::ElectricUnicycle => Self::ElectricUnicycle,
-            MobileDemoVehicleProfileDto::VescBalanceBoard => Self::VescBalanceBoard,
-            MobileDemoVehicleProfileDto::ElectricSkateboard => Self::ElectricSkateboard,
-            MobileDemoVehicleProfileDto::ElectricScooter => Self::ElectricScooter,
-            MobileDemoVehicleProfileDto::ElectricBike => Self::ElectricBike,
-            MobileDemoVehicleProfileDto::ElectricMotorcycle => Self::ElectricMotorcycle,
-        }
+mirror_unit_enum_bi!(
+    MobileDemoVehicleProfileDto,
+    DemoVehicleProfile {
+        ElectricUnicycle,
+        VescBalanceBoard,
+        ElectricSkateboard,
+        ElectricScooter,
+        ElectricBike,
+        ElectricMotorcycle
     }
-}
-
-impl From<DemoVehicleProfile> for MobileDemoVehicleProfileDto {
-    fn from(value: DemoVehicleProfile) -> Self {
-        match value {
-            DemoVehicleProfile::ElectricUnicycle => Self::ElectricUnicycle,
-            DemoVehicleProfile::VescBalanceBoard => Self::VescBalanceBoard,
-            DemoVehicleProfile::ElectricSkateboard => Self::ElectricSkateboard,
-            DemoVehicleProfile::ElectricScooter => Self::ElectricScooter,
-            DemoVehicleProfile::ElectricBike => Self::ElectricBike,
-            DemoVehicleProfile::ElectricMotorcycle => Self::ElectricMotorcycle,
-        }
-    }
-}
+);
 
 /// One deterministic telemetry frame produced by the demo telemetry simulator.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
@@ -102,30 +88,6 @@ pub struct MobileDemoTelemetryFrameDto {
     pub is_demo_isolated: bool,
 }
 
-impl From<DemoTelemetryFrame> for MobileDemoTelemetryFrameDto {
-    fn from(value: DemoTelemetryFrame) -> Self {
-        Self {
-            profile: value.profile.into(),
-            display_name: value.display_name,
-            vehicle_kind: value.vehicle_kind.into(),
-            elapsed_ms: value.elapsed_ms,
-            speed_mm_per_s: value.speed_mm_per_s,
-            pwm_permille: value.pwm_permille,
-            battery_percent: value.battery_percent,
-            voltage_millivolts: value.voltage_millivolts,
-            battery_current_milliamps: value.battery_current_milliamps,
-            motor_current_milliamps: value.motor_current_milliamps,
-            power_milliwatts: value.power_milliwatts,
-            temperature_millicelsius: value.temperature_millicelsius,
-            pitch_millidegrees: value.pitch_millidegrees,
-            roll_millidegrees: value.roll_millidegrees,
-            trip_distance_mm: value.trip_distance_mm,
-            odometer_mm: value.odometer_mm,
-            latitude_e7: value.latitude_e7,
-            longitude_e7: value.longitude_e7,
-            warning_active: value.warning_active,
-            warning_message: value.warning_message,
-            is_demo_isolated: value.is_demo_isolated,
-        }
-    }
-}
+mirror_struct_from!(DemoTelemetryFrame => MobileDemoTelemetryFrameDto {
+    profile: into, display_name, vehicle_kind: into, elapsed_ms, speed_mm_per_s, pwm_permille, battery_percent, voltage_millivolts, battery_current_milliamps, motor_current_milliamps, power_milliwatts, temperature_millicelsius, pitch_millidegrees, roll_millidegrees, trip_distance_mm, odometer_mm, latitude_e7, longitude_e7, warning_active, warning_message, is_demo_isolated,
+});

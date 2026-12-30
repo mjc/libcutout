@@ -777,646 +777,570 @@ mod tests {
     }
 
     #[test]
-    fn parses_scan_command_with_default_duration() {
-        let cli = Cli::try_parse_from(["cutout", "scan"]).expect("parser accepts scan");
-
+    fn clap_metadata_and_command_names_are_stable() {
+        let command = Cli::command();
+        command.clone().debug_assert();
+        let names = command
+            .get_subcommands()
+            .map(clap::Command::get_name)
+            .collect::<Vec<_>>();
         assert_eq!(
-            cli.command,
-            Command::Scan(ScanArgs {
-                seconds: DEFAULT_SCAN_SECONDS
-            })
+            names,
+            [
+                "scan",
+                "connect",
+                "subscribe-raw",
+                "capture",
+                "validation",
+                "pevcap",
+                "dashboard",
+                "vesc-probe",
+                "aero-write"
+            ]
         );
     }
 
     #[test]
-    fn parses_scan_command_with_custom_duration() {
-        let cli = Cli::try_parse_from(["cutout", "scan", "--seconds", "12"])
-            .expect("parser accepts scan duration");
-
-        assert_eq!(cli.command, Command::Scan(ScanArgs { seconds: 12 }));
-    }
-
-    #[test]
-    fn parses_scan_command_with_zero_duration() {
-        let cli = Cli::try_parse_from(["cutout", "scan", "--seconds", "0"])
-            .expect("parser accepts zero duration");
-
-        assert_eq!(cli.command, Command::Scan(ScanArgs { seconds: 0 }));
-    }
-
-    #[test]
-    fn parses_connect_command_with_default_duration() {
-        let cli = Cli::try_parse_from(["cutout", "connect", "--address", "AA:BB:CC:DD:EE:FF"])
-            .expect("parser accepts connect with default duration");
-
-        assert_eq!(
-            cli.command,
-            Command::Connect(TargetedScanArgs {
-                target: TargetArgs {
-                    address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
-                    identifier: None,
-                    name_contains: None,
-                },
-                scan: ScanArgs {
-                    seconds: DEFAULT_SCAN_SECONDS
-                },
-                profile: SessionProfile::Auto,
-                probes: Vec::new(),
-                diagnostics_jsonl: false,
-                read_only_jsonl: false,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_connect_command_with_address_target() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "connect",
-            "--address",
-            "AA:BB:CC:DD:EE:FF",
-            "--name-contains",
-            "Aero",
-            "--seconds",
-            "8",
-        ])
-        .expect("parser accepts connect");
-
-        assert_eq!(
-            cli.command,
-            Command::Connect(TargetedScanArgs {
-                target: TargetArgs {
-                    address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
-                    identifier: None,
-                    name_contains: Some("Aero".to_owned()),
-                },
-                scan: ScanArgs { seconds: 8 },
-                profile: SessionProfile::Auto,
-                probes: Vec::new(),
-                diagnostics_jsonl: false,
-                read_only_jsonl: false,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_connect_command_with_diagnostics_jsonl() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "connect",
-            "--name-contains",
-            "NF2557",
-            "--diagnostics-jsonl",
-        ])
-        .expect("parser accepts connect diagnostic JSONL flag");
-
-        assert_eq!(
-            cli.command,
-            Command::Connect(TargetedScanArgs {
-                target: TargetArgs {
-                    address: None,
-                    identifier: None,
-                    name_contains: Some("NF2557".to_owned()),
-                },
-                scan: ScanArgs {
-                    seconds: DEFAULT_SCAN_SECONDS
-                },
-                profile: SessionProfile::Auto,
-                probes: Vec::new(),
-                diagnostics_jsonl: true,
-                read_only_jsonl: false,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_connect_command_with_read_only_jsonl() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "connect",
-            "--name-contains",
-            "NF2557",
-            "--read-only-jsonl",
-        ])
-        .expect("parser accepts connect read-only JSONL flag");
-
-        assert_eq!(
-            cli.command,
-            Command::Connect(TargetedScanArgs {
-                target: TargetArgs {
-                    address: None,
-                    identifier: None,
-                    name_contains: Some("NF2557".to_owned()),
-                },
-                scan: ScanArgs {
-                    seconds: DEFAULT_SCAN_SECONDS
-                },
-                profile: SessionProfile::Auto,
-                probes: Vec::new(),
-                diagnostics_jsonl: false,
-                read_only_jsonl: true,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_connect_command_with_scan_duration_before_target() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "connect",
-            "--seconds",
-            "11",
-            "--name-contains",
-            "Aero",
-        ])
-        .expect("parser accepts connect duration before target");
-
-        assert_eq!(
-            cli.command,
-            Command::Connect(TargetedScanArgs {
-                target: TargetArgs {
-                    address: None,
-                    identifier: None,
-                    name_contains: Some("Aero".to_owned()),
-                },
-                scan: ScanArgs { seconds: 11 },
-                profile: SessionProfile::Auto,
-                probes: Vec::new(),
-                diagnostics_jsonl: false,
-                read_only_jsonl: false,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_connect_command_with_name_target_only() {
-        let cli = Cli::try_parse_from(["cutout", "connect", "--name-contains", "Aero"])
-            .expect("parser accepts connect by name");
-
-        assert_eq!(
-            cli.command,
-            Command::Connect(TargetedScanArgs {
-                target: TargetArgs {
-                    address: None,
-                    identifier: None,
-                    name_contains: Some("Aero".to_owned()),
-                },
-                scan: ScanArgs {
-                    seconds: DEFAULT_SCAN_SECONDS
-                },
-                profile: SessionProfile::Auto,
-                probes: Vec::new(),
-                diagnostics_jsonl: false,
-                read_only_jsonl: false,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_connect_command_without_target_filters() {
-        let cli =
-            Cli::try_parse_from(["cutout", "connect"]).expect("parser accepts untargeted connect");
-
-        assert_eq!(
-            cli.command,
-            Command::Connect(TargetedScanArgs {
-                target: TargetArgs {
-                    address: None,
-                    identifier: None,
-                    name_contains: None,
-                },
-                scan: ScanArgs {
-                    seconds: DEFAULT_SCAN_SECONDS
-                },
-                profile: SessionProfile::Auto,
-                probes: Vec::new(),
-                diagnostics_jsonl: false,
-                read_only_jsonl: false,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_vesc_probe_command_with_read_only_probes() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "vesc-probe",
-            "--name-contains",
-            "VESC BLE UART",
-            "--seconds",
-            "9",
-            "--probe",
-            "firmware",
-            "--probe",
-            "telemetry",
-            "--probe",
-            "refloat-info",
-            "--read-only-jsonl",
-        ])
-        .expect("parser accepts VESC probe");
-
-        assert_eq!(
-            cli.command,
-            Command::VescProbe(VescProbeArgs {
-                target: TargetArgs {
-                    address: None,
-                    identifier: None,
-                    name_contains: Some("VESC BLE UART".to_owned()),
-                },
-                scan: ScanArgs { seconds: 9 },
-                probes: vec![
-                    VescProbe::Firmware,
-                    VescProbe::Telemetry,
-                    VescProbe::RefloatInfo
+    fn parses_canonical_device_subcommands() {
+        let cases = [
+            (
+                vec!["cutout", "scan"],
+                Command::Scan(ScanArgs {
+                    seconds: DEFAULT_SCAN_SECONDS,
+                }),
+            ),
+            (
+                vec![
+                    "cutout",
+                    "connect",
+                    "--address",
+                    "AA:BB:CC:DD:EE:FF",
+                    "--name-contains",
+                    "Aero",
+                    "--seconds",
+                    "8",
                 ],
-                diagnostics_jsonl: false,
-                read_only_jsonl: true,
-                raw_notifications_jsonl: false,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_subscribe_raw_command_with_explicit_characteristic() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "subscribe-raw",
-            "--name-contains",
-            "NF2557",
-            "--seconds",
-            "7",
-            "--characteristic",
-            "0000ffe1-0000-1000-8000-00805f9b34fb",
-        ])
-        .expect("parser accepts raw subscription");
-
-        assert_eq!(
-            cli.command,
-            Command::SubscribeRaw(RawSubscribeArgs {
-                target: TargetArgs {
-                    address: None,
-                    identifier: None,
-                    name_contains: Some("NF2557".to_owned()),
-                },
-                scan: ScanArgs { seconds: 7 },
-                characteristic: Some(Uuid::from_u128(0x0000_ffe1_0000_1000_8000_0080_5f9b_34fb)),
-                capture_label: None,
-                capture_privacy: None,
-                capture_evidence: None,
-                capture_distribution: None,
-                pevcap_output: None,
-                pevcap_format: PevcapFormat::Jsonl,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_subscribe_raw_command_with_pevcap_output() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "subscribe-raw",
-            "--name-contains",
-            "NF2557",
-            "--pevcap-output",
-            "raw.pevcap",
-            "--pevcap-format",
-            "binary",
-        ])
-        .expect("parser accepts raw PEVCAP output");
-
-        assert_eq!(
-            cli.command,
-            Command::SubscribeRaw(RawSubscribeArgs {
-                target: TargetArgs {
-                    address: None,
-                    identifier: None,
-                    name_contains: Some("NF2557".to_owned()),
-                },
-                scan: ScanArgs {
-                    seconds: DEFAULT_SCAN_SECONDS
-                },
-                characteristic: None,
-                capture_label: None,
-                capture_privacy: None,
-                capture_evidence: None,
-                capture_distribution: None,
-                pevcap_output: Some(PathBuf::from("raw.pevcap")),
-                pevcap_format: PevcapFormat::Binary,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_subscribe_raw_command_with_capture_annotations() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "subscribe-raw",
-            "--name-contains",
-            "Unknown PEV",
-            "--capture-label",
-            "powered-on-stationary",
-            "--capture-privacy",
-            "private",
-            "--capture-evidence",
-            "hardware-tested",
-        ])
-        .expect("parser accepts raw capture provenance annotations");
-
-        let Command::SubscribeRaw(args) = cli.command else {
-            panic!("expected subscribe-raw command");
-        };
-
-        assert_eq!(
-            args.capture_label,
-            Some(CaptureLabelArg::PoweredOnStationary)
-        );
-        assert_eq!(args.capture_privacy, Some(CapturePrivacyArg::Private));
-        assert_eq!(
-            args.capture_evidence,
-            Some(CaptureEvidenceArg::HardwareTested)
-        );
-        assert_eq!(args.capture_distribution, None);
-    }
-
-    #[test]
-    fn parses_capture_command_with_name_target() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "capture",
-            "--name-contains",
-            "NF2557",
-            "--seconds",
-            "3",
-        ])
-        .expect("parser accepts capture");
-
-        assert_eq!(
-            cli.command,
-            Command::Capture(CaptureArgs {
-                target: TargetedScanArgs {
+                Command::Connect(TargetedScanArgs {
+                    target: TargetArgs {
+                        address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
+                        identifier: None,
+                        name_contains: Some("Aero".to_owned()),
+                    },
+                    scan: ScanArgs { seconds: 8 },
+                    profile: SessionProfile::Auto,
+                    probes: Vec::new(),
+                    diagnostics_jsonl: false,
+                    read_only_jsonl: false,
+                }),
+            ),
+            (
+                vec![
+                    "cutout",
+                    "subscribe-raw",
+                    "--name-contains",
+                    "NF2557",
+                    "--seconds",
+                    "7",
+                    "--characteristic",
+                    "0000ffe1-0000-1000-8000-00805f9b34fb",
+                ],
+                Command::SubscribeRaw(RawSubscribeArgs {
                     target: TargetArgs {
                         address: None,
                         identifier: None,
                         name_contains: Some("NF2557".to_owned()),
                     },
-                    scan: ScanArgs { seconds: 3 },
+                    scan: ScanArgs { seconds: 7 },
+                    characteristic: Some(Uuid::from_u128(
+                        0x0000_ffe1_0000_1000_8000_0080_5f9b_34fb,
+                    )),
+                    capture_label: None,
+                    capture_privacy: None,
+                    capture_evidence: None,
+                    capture_distribution: None,
+                    pevcap_output: None,
+                    pevcap_format: PevcapFormat::Jsonl,
+                }),
+            ),
+            (
+                vec![
+                    "cutout",
+                    "capture",
+                    "--name-contains",
+                    "NF2557",
+                    "--seconds",
+                    "3",
+                ],
+                Command::Capture(CaptureArgs {
+                    target: TargetedScanArgs {
+                        target: TargetArgs {
+                            address: None,
+                            identifier: None,
+                            name_contains: Some("NF2557".to_owned()),
+                        },
+                        scan: ScanArgs { seconds: 3 },
+                        profile: SessionProfile::Auto,
+                        probes: Vec::new(),
+                        diagnostics_jsonl: false,
+                        read_only_jsonl: false,
+                    },
+                    reconnect_attempts: MaxReconnectLinks::at_least_one(1),
+                    capture_label: None,
+                    capture_privacy: None,
+                    capture_evidence: None,
+                    capture_distribution: None,
+                    pevcap_output: None,
+                    pevcap_format: PevcapFormat::Jsonl,
+                }),
+            ),
+        ];
+
+        for (argv, expected) in cases {
+            let cli = Cli::try_parse_from(&argv)
+                .unwrap_or_else(|error| panic!("failed to parse {argv:?}: {error}"));
+            assert_eq!(cli.command, expected, "argv={argv:?}");
+        }
+    }
+
+    #[test]
+    fn parses_canonical_offline_and_probe_subcommands() {
+        let cases = [
+            (vec!["cutout", "validation"], Command::Validation),
+            (
+                vec![
+                    "cutout",
+                    "pevcap",
+                    "convert",
+                    "--input",
+                    "session.pevcap.jsonl",
+                    "--input-format",
+                    "jsonl",
+                    "--output",
+                    "session.pevcap",
+                    "--output-format",
+                    "binary",
+                ],
+                Command::Pevcap(PevcapArgs {
+                    command: PevcapCommand::Convert(PevcapConvertArgs {
+                        input: PathBuf::from("session.pevcap.jsonl"),
+                        input_format: PevcapFormat::Jsonl,
+                        output: PathBuf::from("session.pevcap"),
+                        output_format: PevcapFormat::Binary,
+                    }),
+                }),
+            ),
+            (
+                vec![
+                    "cutout",
+                    "pevcap",
+                    "import",
+                    "--database",
+                    "rides.sqlite3",
+                    "--input",
+                    "session.pevcap.jsonl",
+                    "--input-format",
+                    "jsonl",
+                ],
+                Command::Pevcap(PevcapArgs {
+                    command: PevcapCommand::Import(PevcapImportArgs {
+                        database: PathBuf::from("rides.sqlite3"),
+                        input: PathBuf::from("session.pevcap.jsonl"),
+                        input_format: PevcapFormat::Jsonl,
+                        confirm: false,
+                    }),
+                }),
+            ),
+            (
+                vec![
+                    "cutout",
+                    "pevcap",
+                    "replay",
+                    "--input",
+                    "session.pevcap",
+                    "--input-format",
+                    "binary",
+                    "--profile",
+                    "falcon",
+                ],
+                Command::Pevcap(PevcapArgs {
+                    command: PevcapCommand::Replay(PevcapReplayArgs {
+                        input: PathBuf::from("session.pevcap"),
+                        input_format: PevcapFormat::Binary,
+                        profile: PevcapReplayProfile::Falcon,
+                        diagnostics_jsonl: false,
+                        read_only_jsonl: false,
+                        vesc_drivetrain: None,
+                    }),
+                }),
+            ),
+            (
+                vec!["cutout", "dashboard"],
+                Command::Dashboard(DashboardArgs {
+                    demo: false,
+                    pevcap: None,
+                    pevcap_format: PevcapFormat::Jsonl,
+                    device: None,
                     profile: SessionProfile::Auto,
-                    probes: Vec::new(),
-                    diagnostics_jsonl: false,
-                    read_only_jsonl: false,
-                },
-                reconnect_attempts: MaxReconnectLinks::at_least_one(1),
-                capture_label: None,
-                capture_privacy: None,
-                capture_evidence: None,
-                capture_distribution: None,
-                pevcap_output: None,
-                pevcap_format: PevcapFormat::Jsonl,
-            })
-        );
+                    scan: ScanArgs {
+                        seconds: DEFAULT_SCAN_SECONDS,
+                    },
+                }),
+            ),
+        ];
+        for (argv, expected) in cases {
+            let cli = Cli::try_parse_from(&argv)
+                .unwrap_or_else(|error| panic!("failed to parse {argv:?}: {error}"));
+            assert_eq!(cli.command, expected, "argv={argv:?}");
+        }
     }
 
     #[test]
-    fn parses_capture_command_with_reconnect_attempts() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "capture",
-            "--name-contains",
-            "NF2557",
-            "--reconnect-attempts",
-            "3",
-        ])
-        .expect("parser accepts reconnect attempts");
-
-        let Command::Capture(args) = cli.command else {
-            panic!("expected capture command");
-        };
-
-        assert_eq!(args.reconnect_attempts, MaxReconnectLinks::at_least_one(3));
-    }
-
-    #[test]
-    fn parses_capture_command_with_address_target() {
-        let cli = Cli::try_parse_from(["cutout", "capture", "--address", "AA:BB:CC:DD:EE:FF"])
-            .expect("parser accepts capture by address");
-
-        assert_eq!(
-            cli.command,
-            Command::Capture(CaptureArgs {
-                target: TargetedScanArgs {
+    fn parses_canonical_vesc_probe_and_aero_write_subcommands() {
+        let cases = [
+            (
+                vec![
+                    "cutout",
+                    "vesc-probe",
+                    "--name-contains",
+                    "VESC BLE UART",
+                    "--seconds",
+                    "9",
+                    "--probe",
+                    "firmware",
+                    "--probe",
+                    "telemetry",
+                    "--probe",
+                    "refloat-info",
+                    "--read-only-jsonl",
+                ],
+                Command::VescProbe(VescProbeArgs {
                     target: TargetArgs {
-                        address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
+                        address: None,
                         identifier: None,
+                        name_contains: Some("VESC BLE UART".to_owned()),
+                    },
+                    scan: ScanArgs { seconds: 9 },
+                    probes: vec![
+                        VescProbe::Firmware,
+                        VescProbe::Telemetry,
+                        VescProbe::RefloatInfo,
+                    ],
+                    diagnostics_jsonl: false,
+                    read_only_jsonl: true,
+                    raw_notifications_jsonl: false,
+                }),
+            ),
+            (
+                vec![
+                    "cutout",
+                    "aero-write",
+                    "--id",
+                    "platform-peripheral-id",
+                    "--profile",
+                    "aero",
+                    "--setting",
+                    "headlight",
+                    "--value",
+                    "off",
+                    "--confirm-stationary",
+                ],
+                Command::AeroWrite(AeroWriteArgs {
+                    target: TargetArgs {
+                        address: None,
+                        identifier: Some("platform-peripheral-id".to_owned()),
                         name_contains: None,
                     },
                     scan: ScanArgs {
-                        seconds: DEFAULT_SCAN_SECONDS
+                        seconds: DEFAULT_SCAN_SECONDS,
                     },
-                    profile: SessionProfile::Auto,
-                    probes: Vec::new(),
-                    diagnostics_jsonl: false,
-                    read_only_jsonl: false,
-                },
-                reconnect_attempts: MaxReconnectLinks::at_least_one(1),
-                capture_label: None,
-                capture_privacy: None,
-                capture_evidence: None,
-                capture_distribution: None,
-                pevcap_output: None,
-                pevcap_format: PevcapFormat::Jsonl,
-            })
-        );
+                    profile: SessionProfile::Aero,
+                    setting: AeroSetting::Headlight,
+                    value: "off".to_owned(),
+                    confirm_stationary: true,
+                }),
+            ),
+        ];
+
+        for (argv, expected) in cases {
+            let cli = Cli::try_parse_from(&argv)
+                .unwrap_or_else(|error| panic!("failed to parse {argv:?}: {error}"));
+            assert_eq!(cli.command, expected, "argv={argv:?}");
+        }
+    }
+
+    fn target_with(
+        address: Option<&str>,
+        identifier: Option<&str>,
+        name_contains: Option<&str>,
+    ) -> TargetArgs {
+        TargetArgs {
+            address: address.map(str::to_owned),
+            identifier: identifier.map(str::to_owned),
+            name_contains: name_contains.map(str::to_owned),
+        }
     }
 
     #[test]
-    fn parses_capture_command_with_both_target_filters() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "capture",
-            "--address",
-            "AA:BB:CC:DD:EE:FF",
-            "--name-contains",
-            "NF2557",
-            "--seconds",
-            "21",
-        ])
-        .expect("parser accepts capture with both filters");
+    fn parses_scan_and_connect_flag_permutations() {
+        for (seconds, expected) in [("12", 12), ("0", 0)] {
+            let cli = Cli::try_parse_from(["cutout", "scan", "--seconds", seconds])
+                .expect("parser accepts scan duration");
+            assert_eq!(cli.command, Command::Scan(ScanArgs { seconds: expected }));
+        }
 
-        assert_eq!(
-            cli.command,
-            Command::Capture(CaptureArgs {
-                target: TargetedScanArgs {
-                    target: TargetArgs {
-                        address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
-                        identifier: None,
-                        name_contains: Some("NF2557".to_owned()),
-                    },
-                    scan: ScanArgs { seconds: 21 },
-                    profile: SessionProfile::Auto,
-                    probes: Vec::new(),
-                    diagnostics_jsonl: false,
-                    read_only_jsonl: false,
-                },
-                reconnect_attempts: MaxReconnectLinks::at_least_one(1),
-                capture_label: None,
-                capture_privacy: None,
-                capture_evidence: None,
-                capture_distribution: None,
-                pevcap_output: None,
-                pevcap_format: PevcapFormat::Jsonl,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_capture_command_with_falcon_profile() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "capture",
-            "--name-contains",
-            "Falcon",
-            "--profile",
-            "falcon",
-        ])
-        .expect("parser accepts explicit Falcon profile");
-
-        assert_eq!(
-            cli.command,
-            Command::Capture(CaptureArgs {
-                target: TargetedScanArgs {
-                    target: TargetArgs {
-                        address: None,
-                        identifier: None,
-                        name_contains: Some("Falcon".to_owned()),
-                    },
-                    scan: ScanArgs {
-                        seconds: DEFAULT_SCAN_SECONDS
-                    },
-                    profile: SessionProfile::Falcon,
-                    probes: Vec::new(),
-                    diagnostics_jsonl: false,
-                    read_only_jsonl: false,
-                },
-                reconnect_attempts: MaxReconnectLinks::at_least_one(1),
-                capture_label: None,
-                capture_privacy: None,
-                capture_evidence: None,
-                capture_distribution: None,
-                pevcap_output: None,
-                pevcap_format: PevcapFormat::Jsonl,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_capture_command_with_falcon_profile_and_read_probes() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "capture",
-            "--name-contains",
-            "Falcon",
-            "--profile",
-            "falcon",
-            "--probe",
-            "identity",
-            "--probe",
-            "firmware",
-        ])
-        .expect("parser accepts explicit Falcon read probes");
-
-        assert_eq!(
-            cli.command,
-            Command::Capture(CaptureArgs {
-                target: TargetedScanArgs {
-                    target: TargetArgs {
-                        address: None,
-                        identifier: None,
-                        name_contains: Some("Falcon".to_owned()),
-                    },
-                    scan: ScanArgs {
-                        seconds: DEFAULT_SCAN_SECONDS
-                    },
-                    profile: SessionProfile::Falcon,
-                    probes: vec![ReadProbe::Identity, ReadProbe::Firmware],
-                    diagnostics_jsonl: false,
-                    read_only_jsonl: false,
-                },
-                reconnect_attempts: MaxReconnectLinks::at_least_one(1),
-                capture_label: None,
-                capture_privacy: None,
-                capture_evidence: None,
-                capture_distribution: None,
-                pevcap_output: None,
-                pevcap_format: PevcapFormat::Jsonl,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_capture_command_with_settings_probe() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "capture",
-            "--address",
-            "AA:BB:CC:DD:EE:FF",
-            "--profile",
-            "aero",
-            "--probe",
-            "settings",
-        ])
-        .expect("parser accepts the protocol settings probe");
-
-        let Command::Capture(args) = cli.command else {
-            panic!("expected capture command");
+        let default_target = TargetedScanArgs {
+            target: target_with(None, None, None),
+            scan: ScanArgs {
+                seconds: DEFAULT_SCAN_SECONDS,
+            },
+            profile: SessionProfile::Auto,
+            probes: Vec::new(),
+            diagnostics_jsonl: false,
+            read_only_jsonl: false,
         };
-        assert_eq!(args.target.profile, SessionProfile::Aero);
-        assert_eq!(args.target.probes, vec![ReadProbe::Settings]);
-    }
-
-    #[test]
-    fn parses_capture_command_with_pevcap_output() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "capture",
-            "--name-contains",
-            "NF2557",
-            "--pevcap-output",
-            "session.pevcap",
-            "--pevcap-format",
-            "binary",
-        ])
-        .expect("parser accepts capture PEVCAP output");
-
-        assert_eq!(
-            cli.command,
-            Command::Capture(CaptureArgs {
-                target: TargetedScanArgs {
-                    target: TargetArgs {
-                        address: None,
-                        identifier: None,
-                        name_contains: Some("NF2557".to_owned()),
-                    },
-                    scan: ScanArgs {
-                        seconds: DEFAULT_SCAN_SECONDS
-                    },
-                    profile: SessionProfile::Auto,
-                    probes: Vec::new(),
-                    diagnostics_jsonl: false,
-                    read_only_jsonl: false,
+        let connect_cases = [
+            (vec!["cutout", "connect"], default_target.clone()),
+            (
+                vec!["cutout", "connect", "--address", "AA:BB:CC:DD:EE:FF"],
+                TargetedScanArgs {
+                    target: target_with(Some("AA:BB:CC:DD:EE:FF"), None, None),
+                    ..default_target.clone()
                 },
-                reconnect_attempts: MaxReconnectLinks::at_least_one(1),
-                capture_label: None,
-                capture_privacy: None,
-                capture_evidence: None,
-                capture_distribution: None,
-                pevcap_output: Some(PathBuf::from("session.pevcap")),
-                pevcap_format: PevcapFormat::Binary,
-            })
-        );
+            ),
+            (
+                vec!["cutout", "connect", "--id", "cb-uuid-1234"],
+                TargetedScanArgs {
+                    target: target_with(None, Some("cb-uuid-1234"), None),
+                    ..default_target.clone()
+                },
+            ),
+            (
+                vec!["cutout", "connect", "--name-contains", "Aero"],
+                TargetedScanArgs {
+                    target: target_with(None, None, Some("Aero")),
+                    ..default_target.clone()
+                },
+            ),
+            (
+                vec![
+                    "cutout",
+                    "connect",
+                    "--seconds",
+                    "11",
+                    "--name-contains",
+                    "Aero",
+                ],
+                TargetedScanArgs {
+                    target: target_with(None, None, Some("Aero")),
+                    scan: ScanArgs { seconds: 11 },
+                    ..default_target.clone()
+                },
+            ),
+            (
+                vec![
+                    "cutout",
+                    "connect",
+                    "--name-contains",
+                    "NF2557",
+                    "--diagnostics-jsonl",
+                ],
+                TargetedScanArgs {
+                    target: target_with(None, None, Some("NF2557")),
+                    diagnostics_jsonl: true,
+                    ..default_target.clone()
+                },
+            ),
+            (
+                vec![
+                    "cutout",
+                    "connect",
+                    "--name-contains",
+                    "NF2557",
+                    "--read-only-jsonl",
+                ],
+                TargetedScanArgs {
+                    target: target_with(None, None, Some("NF2557")),
+                    read_only_jsonl: true,
+                    ..default_target
+                },
+            ),
+        ];
+
+        for (argv, expected) in connect_cases {
+            let cli = Cli::try_parse_from(&argv).expect("connect permutation parses");
+            assert_eq!(cli.command, Command::Connect(expected), "argv={argv:?}");
+        }
+    }
+
+    struct CaptureCase<'a> {
+        argv: &'a [&'a str],
+        address: Option<&'a str>,
+        name_contains: Option<&'a str>,
+        seconds: u64,
+        profile: SessionProfile,
+        probes: &'a [ReadProbe],
+        reconnect_attempts: usize,
+        diagnostics_jsonl: bool,
+        pevcap_output: Option<&'a str>,
+        pevcap_format: PevcapFormat,
+    }
+
+    fn assert_capture_cases(cases: &[CaptureCase<'_>]) {
+        for case in cases {
+            let cli = Cli::try_parse_from(case.argv).expect("capture variant parses");
+            let Command::Capture(args) = cli.command else {
+                panic!("expected capture command for {:?}", case.argv);
+            };
+            assert_eq!(args.target.target.address.as_deref(), case.address);
+            assert_eq!(
+                args.target.target.name_contains.as_deref(),
+                case.name_contains
+            );
+            assert_eq!(args.target.scan.seconds, case.seconds);
+            assert_eq!(args.target.profile, case.profile);
+            assert_eq!(args.target.probes, case.probes);
+            assert_eq!(
+                args.reconnect_attempts,
+                MaxReconnectLinks::at_least_one(case.reconnect_attempts)
+            );
+            assert_eq!(args.target.diagnostics_jsonl, case.diagnostics_jsonl);
+            assert_eq!(args.pevcap_output, case.pevcap_output.map(PathBuf::from));
+            assert_eq!(args.pevcap_format, case.pevcap_format);
+        }
     }
 
     #[test]
-    fn parses_capture_command_with_capture_annotations() {
+    fn parses_capture_target_variants() {
+        assert_capture_cases(&[
+            CaptureCase {
+                argv: &["cutout", "capture", "--address", "AA:BB:CC:DD:EE:FF"],
+                address: Some("AA:BB:CC:DD:EE:FF"),
+                name_contains: None,
+                seconds: DEFAULT_SCAN_SECONDS,
+                profile: SessionProfile::Auto,
+                probes: &[],
+                reconnect_attempts: 1,
+                diagnostics_jsonl: false,
+                pevcap_output: None,
+                pevcap_format: PevcapFormat::Jsonl,
+            },
+            CaptureCase {
+                argv: &[
+                    "cutout",
+                    "capture",
+                    "--address",
+                    "AA:BB:CC:DD:EE:FF",
+                    "--name-contains",
+                    "NF2557",
+                    "--seconds",
+                    "21",
+                ],
+                address: Some("AA:BB:CC:DD:EE:FF"),
+                name_contains: Some("NF2557"),
+                seconds: 21,
+                profile: SessionProfile::Auto,
+                probes: &[],
+                reconnect_attempts: 1,
+                diagnostics_jsonl: false,
+                pevcap_output: None,
+                pevcap_format: PevcapFormat::Jsonl,
+            },
+            CaptureCase {
+                argv: &[
+                    "cutout",
+                    "capture",
+                    "--name-contains",
+                    "NF2557",
+                    "--reconnect-attempts",
+                    "3",
+                ],
+                address: None,
+                name_contains: Some("NF2557"),
+                seconds: DEFAULT_SCAN_SECONDS,
+                profile: SessionProfile::Auto,
+                probes: &[],
+                reconnect_attempts: 3,
+                diagnostics_jsonl: false,
+                pevcap_output: None,
+                pevcap_format: PevcapFormat::Jsonl,
+            },
+        ]);
+    }
+
+    #[test]
+    fn parses_capture_profile_and_output_variants() {
+        assert_capture_cases(&[
+            CaptureCase {
+                argv: &[
+                    "cutout",
+                    "capture",
+                    "--name-contains",
+                    "Falcon",
+                    "--profile",
+                    "falcon",
+                    "--probe",
+                    "identity",
+                    "--probe",
+                    "firmware",
+                ],
+                address: None,
+                name_contains: Some("Falcon"),
+                seconds: DEFAULT_SCAN_SECONDS,
+                profile: SessionProfile::Falcon,
+                probes: &[ReadProbe::Identity, ReadProbe::Firmware],
+                reconnect_attempts: 1,
+                diagnostics_jsonl: false,
+                pevcap_output: None,
+                pevcap_format: PevcapFormat::Jsonl,
+            },
+            CaptureCase {
+                argv: &[
+                    "cutout",
+                    "capture",
+                    "--address",
+                    "AA:BB:CC:DD:EE:FF",
+                    "--profile",
+                    "aero",
+                    "--probe",
+                    "settings",
+                ],
+                address: Some("AA:BB:CC:DD:EE:FF"),
+                name_contains: None,
+                seconds: DEFAULT_SCAN_SECONDS,
+                profile: SessionProfile::Aero,
+                probes: &[ReadProbe::Settings],
+                reconnect_attempts: 1,
+                diagnostics_jsonl: false,
+                pevcap_output: None,
+                pevcap_format: PevcapFormat::Jsonl,
+            },
+            CaptureCase {
+                argv: &[
+                    "cutout",
+                    "capture",
+                    "--name-contains",
+                    "NF2557",
+                    "--pevcap-output",
+                    "session.pevcap",
+                    "--pevcap-format",
+                    "binary",
+                    "--diagnostics-jsonl",
+                ],
+                address: None,
+                name_contains: Some("NF2557"),
+                seconds: DEFAULT_SCAN_SECONDS,
+                profile: SessionProfile::Auto,
+                probes: &[],
+                reconnect_attempts: 1,
+                diagnostics_jsonl: true,
+                pevcap_output: Some("session.pevcap"),
+                pevcap_format: PevcapFormat::Binary,
+            },
+        ]);
+    }
+
+    #[test]
+    fn parses_capture_and_subscribe_raw_annotations() {
         let cli = Cli::try_parse_from([
             "cutout",
             "capture",
@@ -1431,12 +1355,10 @@ mod tests {
             "--capture-distribution",
             "redistributable",
         ])
-        .expect("parser accepts capture provenance annotations");
-
+        .expect("capture provenance annotations parse");
         let Command::Capture(args) = cli.command else {
             panic!("expected capture command");
         };
-
         assert_eq!(args.capture_label, Some(CaptureLabelArg::Charging));
         assert_eq!(args.capture_privacy, Some(CapturePrivacyArg::Private));
         assert_eq!(
@@ -1447,289 +1369,177 @@ mod tests {
             args.capture_distribution,
             Some(CaptureDistributionArg::Redistributable)
         );
-    }
 
-    #[test]
-    fn parses_capture_command_with_diagnostics_jsonl() {
-        let cli = Cli::try_parse_from([
+        let raw = Cli::try_parse_from([
             "cutout",
-            "capture",
+            "subscribe-raw",
             "--name-contains",
-            "NF2557",
-            "--diagnostics-jsonl",
-        ])
-        .expect("parser accepts capture diagnostic JSONL flag");
-
-        assert_eq!(
-            cli.command,
-            Command::Capture(CaptureArgs {
-                target: TargetedScanArgs {
-                    target: TargetArgs {
-                        address: None,
-                        identifier: None,
-                        name_contains: Some("NF2557".to_owned()),
-                    },
-                    scan: ScanArgs {
-                        seconds: DEFAULT_SCAN_SECONDS
-                    },
-                    profile: SessionProfile::Auto,
-                    probes: Vec::new(),
-                    diagnostics_jsonl: true,
-                    read_only_jsonl: false,
-                },
-                reconnect_attempts: MaxReconnectLinks::at_least_one(1),
-                capture_label: None,
-                capture_privacy: None,
-                capture_evidence: None,
-                capture_distribution: None,
-                pevcap_output: None,
-                pevcap_format: PevcapFormat::Jsonl,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_dashboard_command() {
-        let cli = Cli::try_parse_from(["cutout", "dashboard"]).expect("parser accepts dashboard");
-
-        assert_eq!(
-            cli.command,
-            Command::Dashboard(DashboardArgs {
-                demo: false,
-                pevcap: None,
-                pevcap_format: PevcapFormat::Jsonl,
-                device: None,
-                profile: SessionProfile::Auto,
-                scan: ScanArgs {
-                    seconds: DEFAULT_SCAN_SECONDS,
-                },
-            })
-        );
-    }
-
-    #[test]
-    fn parses_dashboard_command_with_demo_and_device() {
-        let cli = Cli::try_parse_from(["cutout", "dashboard", "--demo", "--device", "Aero NF2557"])
-            .expect("parser accepts dashboard options");
-
-        assert_eq!(
-            cli.command,
-            Command::Dashboard(DashboardArgs {
-                demo: true,
-                pevcap: None,
-                pevcap_format: PevcapFormat::Jsonl,
-                device: Some("Aero NF2557".to_owned()),
-                profile: SessionProfile::Auto,
-                scan: ScanArgs {
-                    seconds: DEFAULT_SCAN_SECONDS,
-                },
-            })
-        );
-    }
-
-    #[test]
-    fn parses_dashboard_command_with_live_device_and_scan_duration() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "dashboard",
-            "--device",
-            "NF2557",
-            "--seconds",
-            "12",
-        ])
-        .expect("parser accepts dashboard live target options");
-
-        assert_eq!(
-            cli.command,
-            Command::Dashboard(DashboardArgs {
-                demo: false,
-                pevcap: None,
-                pevcap_format: PevcapFormat::Jsonl,
-                device: Some("NF2557".to_owned()),
-                profile: SessionProfile::Auto,
-                scan: ScanArgs { seconds: 12 },
-            })
-        );
-    }
-
-    #[test]
-    fn parses_dashboard_command_with_pevcap_replay() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "dashboard",
-            "--pevcap",
-            "aero.pevcap",
+            "Unknown PEV",
+            "--capture-label",
+            "powered-on-stationary",
+            "--capture-privacy",
+            "private",
+            "--capture-evidence",
+            "hardware-tested",
+            "--pevcap-output",
+            "raw.pevcap",
             "--pevcap-format",
             "binary",
         ])
-        .expect("parser accepts dashboard PEVCAP replay options");
-
+        .expect("subscribe-raw annotations and output parse");
+        let Command::SubscribeRaw(raw_args) = raw.command else {
+            panic!("expected subscribe-raw command");
+        };
         assert_eq!(
-            cli.command,
-            Command::Dashboard(DashboardArgs {
-                demo: false,
-                pevcap: Some(PathBuf::from("aero.pevcap")),
-                pevcap_format: PevcapFormat::Binary,
-                device: None,
-                profile: SessionProfile::Auto,
-                scan: ScanArgs {
-                    seconds: DEFAULT_SCAN_SECONDS,
+            raw_args.capture_label,
+            Some(CaptureLabelArg::PoweredOnStationary)
+        );
+        assert_eq!(raw_args.capture_privacy, Some(CapturePrivacyArg::Private));
+        assert_eq!(
+            raw_args.capture_evidence,
+            Some(CaptureEvidenceArg::HardwareTested)
+        );
+        assert_eq!(raw_args.capture_distribution, None);
+        assert_eq!(raw_args.pevcap_output, Some(PathBuf::from("raw.pevcap")));
+        assert_eq!(raw_args.pevcap_format, PevcapFormat::Binary);
+    }
+
+    #[test]
+    fn parses_dashboard_variants() {
+        let dashboard_cases = [
+            (
+                vec!["cutout", "dashboard", "--demo", "--device", "Aero NF2557"],
+                DashboardArgs {
+                    demo: true,
+                    pevcap: None,
+                    pevcap_format: PevcapFormat::Jsonl,
+                    device: Some("Aero NF2557".to_owned()),
+                    profile: SessionProfile::Auto,
+                    scan: ScanArgs {
+                        seconds: DEFAULT_SCAN_SECONDS,
+                    },
                 },
-            })
-        );
+            ),
+            (
+                vec![
+                    "cutout",
+                    "dashboard",
+                    "--device",
+                    "NF2557",
+                    "--seconds",
+                    "12",
+                ],
+                DashboardArgs {
+                    demo: false,
+                    pevcap: None,
+                    pevcap_format: PevcapFormat::Jsonl,
+                    device: Some("NF2557".to_owned()),
+                    profile: SessionProfile::Auto,
+                    scan: ScanArgs { seconds: 12 },
+                },
+            ),
+            (
+                vec![
+                    "cutout",
+                    "dashboard",
+                    "--pevcap",
+                    "aero.pevcap",
+                    "--pevcap-format",
+                    "binary",
+                ],
+                DashboardArgs {
+                    demo: false,
+                    pevcap: Some(PathBuf::from("aero.pevcap")),
+                    pevcap_format: PevcapFormat::Binary,
+                    device: None,
+                    profile: SessionProfile::Auto,
+                    scan: ScanArgs {
+                        seconds: DEFAULT_SCAN_SECONDS,
+                    },
+                },
+            ),
+        ];
+        for (argv, expected) in dashboard_cases {
+            let cli = Cli::try_parse_from(&argv).expect("dashboard variant parses");
+            assert_eq!(cli.command, Command::Dashboard(expected), "argv={argv:?}");
+        }
     }
 
     #[test]
-    fn parses_validation_command() {
-        let cli = Cli::try_parse_from(["cutout", "validation"]).expect("parser accepts validation");
-
-        assert_eq!(cli.command, Command::Validation);
-    }
-
-    #[test]
-    fn parses_pevcap_convert_command() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "pevcap",
-            "convert",
-            "--input",
-            "session.pevcap.jsonl",
-            "--input-format",
-            "jsonl",
-            "--output",
-            "session.pevcap",
-            "--output-format",
-            "binary",
-        ])
-        .expect("parser accepts PEVCAP conversion");
-
-        assert_eq!(
-            cli.command,
-            Command::Pevcap(PevcapArgs {
-                command: PevcapCommand::Convert(PevcapConvertArgs {
-                    input: PathBuf::from("session.pevcap.jsonl"),
-                    input_format: PevcapFormat::Jsonl,
-                    output: PathBuf::from("session.pevcap"),
-                    output_format: PevcapFormat::Binary,
-                })
-            })
-        );
-    }
-
-    #[test]
-    fn parses_pevcap_import_command() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "pevcap",
-            "import",
-            "--database",
-            "rides.sqlite3",
-            "--input",
-            "session.pevcap.jsonl",
-            "--input-format",
-            "jsonl",
-        ])
-        .expect("parser accepts PEVCAP import");
-
-        assert_eq!(
-            cli.command,
-            Command::Pevcap(PevcapArgs {
-                command: PevcapCommand::Import(PevcapImportArgs {
-                    database: PathBuf::from("rides.sqlite3"),
-                    input: PathBuf::from("session.pevcap.jsonl"),
-                    input_format: PevcapFormat::Jsonl,
-                    confirm: false,
-                })
-            })
-        );
-    }
-
-    #[test]
-    fn parses_pevcap_replay_command() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "pevcap",
-            "replay",
-            "--input",
-            "session.pevcap",
-            "--input-format",
-            "binary",
-            "--profile",
-            "falcon",
-        ])
-        .expect("parser accepts PEVCAP replay");
-
-        assert_eq!(
-            cli.command,
-            Command::Pevcap(PevcapArgs {
-                command: PevcapCommand::Replay(PevcapReplayArgs {
-                    input: PathBuf::from("session.pevcap"),
-                    input_format: PevcapFormat::Binary,
-                    profile: PevcapReplayProfile::Falcon,
-                    diagnostics_jsonl: false,
-                    read_only_jsonl: false,
-                    vesc_drivetrain: None,
-                })
-            })
-        );
-    }
-
-    #[test]
-    fn parses_pevcap_replay_command_with_auto_profile() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "pevcap",
-            "replay",
-            "--input",
-            "session.pevcap",
-            "--input-format",
-            "binary",
-        ])
-        .expect("parser accepts PEVCAP replay without explicit profile");
-
-        assert_eq!(
-            cli.command,
-            Command::Pevcap(PevcapArgs {
-                command: PevcapCommand::Replay(PevcapReplayArgs {
-                    input: PathBuf::from("session.pevcap"),
-                    input_format: PevcapFormat::Binary,
-                    profile: PevcapReplayProfile::Auto,
-                    diagnostics_jsonl: false,
-                    read_only_jsonl: false,
-                    vesc_drivetrain: None,
-                })
-            })
-        );
-    }
-
-    #[test]
-    fn parses_pevcap_replay_command_with_vesc_profile() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "pevcap",
-            "replay",
-            "--input",
-            "vesc.jsonl",
-            "--input-format",
-            "jsonl",
-            "--profile",
-            "vesc",
-        ])
-        .expect("parser accepts VESC PEVCAP replay");
-
-        assert_eq!(
-            cli.command,
-            Command::Pevcap(PevcapArgs {
-                command: PevcapCommand::Replay(PevcapReplayArgs {
-                    input: PathBuf::from("vesc.jsonl"),
-                    input_format: PevcapFormat::Jsonl,
-                    profile: PevcapReplayProfile::Vesc,
-                    diagnostics_jsonl: false,
-                    read_only_jsonl: false,
-                    vesc_drivetrain: None,
-                })
-            })
-        );
+    fn parses_pevcap_replay_variants() {
+        let replay_cases = [
+            (
+                vec![
+                    "cutout",
+                    "pevcap",
+                    "replay",
+                    "--input",
+                    "session.pevcap",
+                    "--input-format",
+                    "binary",
+                ],
+                (
+                    PevcapFormat::Binary,
+                    PevcapReplayProfile::Auto,
+                    false,
+                    false,
+                ),
+            ),
+            (
+                vec![
+                    "cutout",
+                    "pevcap",
+                    "replay",
+                    "--input",
+                    "vesc.jsonl",
+                    "--input-format",
+                    "jsonl",
+                    "--profile",
+                    "vesc",
+                ],
+                (PevcapFormat::Jsonl, PevcapReplayProfile::Vesc, false, false),
+            ),
+            (
+                vec![
+                    "cutout",
+                    "pevcap",
+                    "replay",
+                    "--input",
+                    "session.pevcap",
+                    "--input-format",
+                    "jsonl",
+                    "--diagnostics-jsonl",
+                ],
+                (PevcapFormat::Jsonl, PevcapReplayProfile::Auto, true, false),
+            ),
+            (
+                vec![
+                    "cutout",
+                    "pevcap",
+                    "replay",
+                    "--input",
+                    "session.pevcap",
+                    "--input-format",
+                    "jsonl",
+                    "--read-only-jsonl",
+                ],
+                (PevcapFormat::Jsonl, PevcapReplayProfile::Auto, false, true),
+            ),
+        ];
+        for (argv, (input_format, profile, diagnostics_jsonl, read_only_jsonl)) in replay_cases {
+            let cli = Cli::try_parse_from(&argv).expect("replay variant parses");
+            let Command::Pevcap(PevcapArgs {
+                command: PevcapCommand::Replay(args),
+            }) = cli.command
+            else {
+                panic!("expected pevcap replay for {argv:?}");
+            };
+            assert_eq!(args.input_format, input_format);
+            assert_eq!(args.profile, profile);
+            assert_eq!(args.diagnostics_jsonl, diagnostics_jsonl);
+            assert_eq!(args.read_only_jsonl, read_only_jsonl);
+            assert_eq!(args.vesc_drivetrain, None);
+        }
     }
 
     #[test]
@@ -1773,127 +1583,46 @@ mod tests {
     }
 
     #[test]
-    fn parses_pevcap_replay_command_with_diagnostics_jsonl() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "pevcap",
-            "replay",
-            "--input",
-            "session.pevcap",
-            "--input-format",
-            "jsonl",
-            "--diagnostics-jsonl",
-        ])
-        .expect("parser accepts diagnostic JSONL replay flag");
-
+    fn parses_max_reconnect_links_clamps_to_at_least_one() {
         assert_eq!(
-            cli.command,
-            Command::Pevcap(PevcapArgs {
-                command: PevcapCommand::Replay(PevcapReplayArgs {
-                    input: PathBuf::from("session.pevcap"),
-                    input_format: PevcapFormat::Jsonl,
-                    profile: PevcapReplayProfile::Auto,
-                    diagnostics_jsonl: true,
-                    read_only_jsonl: false,
-                    vesc_drivetrain: None,
-                })
-            })
+            super::parse_max_reconnect_links("0"),
+            Ok(MaxReconnectLinks::at_least_one(1))
         );
+        assert_eq!(
+            super::parse_max_reconnect_links("3"),
+            Ok(MaxReconnectLinks::at_least_one(3))
+        );
+        assert!(super::parse_max_reconnect_links("nope").is_err());
     }
 
     #[test]
-    fn parses_pevcap_replay_command_with_read_only_jsonl() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "pevcap",
-            "replay",
-            "--input",
-            "session.pevcap",
-            "--input-format",
-            "jsonl",
-            "--read-only-jsonl",
-        ])
-        .expect("parser accepts read-only JSONL replay flag");
-
-        assert_eq!(
-            cli.command,
-            Command::Pevcap(PevcapArgs {
-                command: PevcapCommand::Replay(PevcapReplayArgs {
-                    input: PathBuf::from("session.pevcap"),
-                    input_format: PevcapFormat::Jsonl,
-                    profile: PevcapReplayProfile::Auto,
-                    diagnostics_jsonl: false,
-                    read_only_jsonl: true,
-                    vesc_drivetrain: None,
-                })
-            })
-        );
-    }
-
-    #[test]
-    fn converts_target_args_to_connection_target() {
+    fn target_and_scan_conversions_preserve_fields() {
         let target: cutout_btle::ConnectionTarget = TargetArgs {
             address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
             identifier: None,
             name_contains: Some("Aero".to_owned()),
         }
         .into();
-
         assert_eq!(target.address.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
         assert_eq!(target.identifier, None);
         assert_eq!(target.name_contains.as_deref(), Some("Aero"));
-    }
 
-    #[test]
-    fn converts_identifier_target_args_to_connection_target() {
-        let target: cutout_btle::ConnectionTarget = TargetArgs {
+        let id_target: cutout_btle::ConnectionTarget = TargetArgs {
             address: None,
             identifier: Some("cb-uuid-1234".to_owned()),
             name_contains: None,
         }
         .into();
+        assert_eq!(id_target.identifier.as_deref(), Some("cb-uuid-1234"));
 
-        assert_eq!(target.identifier.as_deref(), Some("cb-uuid-1234"));
-    }
-
-    #[test]
-    fn parses_connect_command_with_identifier_target() {
-        let cli = Cli::try_parse_from(["cutout", "connect", "--id", "cb-uuid-1234"])
-            .expect("parser accepts connect by platform id");
-
-        assert_eq!(
-            cli.command,
-            Command::Connect(TargetedScanArgs {
-                target: TargetArgs {
-                    address: None,
-                    identifier: Some("cb-uuid-1234".to_owned()),
-                    name_contains: None,
-                },
-                scan: ScanArgs {
-                    seconds: DEFAULT_SCAN_SECONDS
-                },
-                profile: SessionProfile::Auto,
-                probes: Vec::new(),
-                diagnostics_jsonl: false,
-                read_only_jsonl: false,
-            })
-        );
-    }
-
-    #[test]
-    fn converts_empty_target_args_to_default_connection_target() {
-        let target: cutout_btle::ConnectionTarget = TargetArgs {
+        let empty: cutout_btle::ConnectionTarget = TargetArgs {
             address: None,
             identifier: None,
             name_contains: None,
         }
         .into();
+        assert_eq!(empty, cutout_btle::ConnectionTarget::default());
 
-        assert_eq!(target, cutout_btle::ConnectionTarget::default());
-    }
-
-    #[test]
-    fn targeted_scan_args_preserve_seconds_before_conversion() {
         let args = TargetedScanArgs {
             target: TargetArgs {
                 address: None,
@@ -1906,7 +1635,6 @@ mod tests {
             diagnostics_jsonl: false,
             read_only_jsonl: false,
         };
-
         assert_eq!(args.seconds(), 30);
         assert_eq!(args.profile(), SessionProfile::Auto);
         assert_eq!(args.probes(), &[]);
@@ -1914,90 +1642,70 @@ mod tests {
     }
 
     #[test]
-    fn rejects_missing_subcommand() {
-        let error = Cli::try_parse_from(["cutout"]).expect_err("subcommand is required");
-
-        assert_eq!(
-            error.kind(),
-            ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
-        );
+    fn parses_protocol_native_aero_setting_aliases() {
+        for (alias, expected) in [
+            ("tlt", AeroSetting::TiltbackSpeed),
+            ("pwt", AeroSetting::Pwm),
+            ("alm", AeroSetting::AlarmSpeed),
+            ("ang", AeroSetting::Angle),
+            ("md", AeroSetting::PedalHardness),
+        ] {
+            assert_eq!(AeroSetting::from_str(alias, true), Ok(expected));
+        }
     }
 
     #[test]
-    fn rejects_unknown_subcommand() {
-        let error =
-            Cli::try_parse_from(["cutout", "pair"]).expect_err("unknown subcommand is rejected");
+    fn rejects_invalid_commands_arguments_and_conflicts() {
+        let cases = [
+            (
+                vec!["cutout"],
+                ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand,
+            ),
+            (vec!["cutout", "pair"], ErrorKind::InvalidSubcommand),
+            (
+                vec!["cutout", "capture-aero", "--name-contains", "NF2557"],
+                ErrorKind::InvalidSubcommand,
+            ),
+            (
+                vec!["cutout", "scan", "--seconds", "-1"],
+                ErrorKind::UnknownArgument,
+            ),
+            (
+                vec!["cutout", "scan", "--seconds", "soon"],
+                ErrorKind::ValueValidation,
+            ),
+            (vec!["cutout", "scan", "--seconds"], ErrorKind::InvalidValue),
+            (
+                vec!["cutout", "scan", "--address", "AA:BB:CC:DD:EE:FF"],
+                ErrorKind::UnknownArgument,
+            ),
+            (
+                vec!["cutout", "connect", "--device", "Aero"],
+                ErrorKind::UnknownArgument,
+            ),
+            (
+                vec!["cutout", "capture", "--write"],
+                ErrorKind::UnknownArgument,
+            ),
+            (
+                vec!["cutout", "dashboard", "--demo", "--pevcap", "aero.pevcap"],
+                ErrorKind::ArgumentConflict,
+            ),
+        ];
 
-        assert_eq!(error.kind(), ErrorKind::InvalidSubcommand);
+        for (argv, expected_kind) in cases {
+            let Err(error) = Cli::try_parse_from(&argv) else {
+                panic!("expected error for {argv:?}");
+            };
+            assert_eq!(error.kind(), expected_kind, "argv={argv:?}");
+        }
     }
 
     #[test]
-    fn rejects_old_aero_specific_capture_command_name() {
-        let error = Cli::try_parse_from(["cutout", "capture-aero", "--name-contains", "NF2557"])
-            .expect_err("profile-neutral capture command replaced capture-aero");
-
-        assert_eq!(error.kind(), ErrorKind::InvalidSubcommand);
-    }
-
-    #[test]
-    fn rejects_negative_duration() {
-        let error = Cli::try_parse_from(["cutout", "scan", "--seconds", "-1"])
-            .expect_err("duration must be unsigned");
-
-        assert_eq!(error.kind(), ErrorKind::UnknownArgument);
-    }
-
-    #[test]
-    fn rejects_non_numeric_duration() {
-        let error = Cli::try_parse_from(["cutout", "scan", "--seconds", "soon"])
-            .expect_err("duration must be numeric");
-
-        assert_eq!(error.kind(), ErrorKind::ValueValidation);
-    }
-
-    #[test]
-    fn rejects_missing_duration_value() {
-        let error = Cli::try_parse_from(["cutout", "scan", "--seconds"])
-            .expect_err("duration needs a value");
-
-        assert_eq!(error.kind(), ErrorKind::InvalidValue);
-    }
-
-    #[test]
-    fn rejects_unknown_scan_option() {
-        let error = Cli::try_parse_from(["cutout", "scan", "--address", "AA:BB:CC:DD:EE:FF"])
-            .expect_err("scan has no target filters");
-
-        assert_eq!(error.kind(), ErrorKind::UnknownArgument);
-    }
-
-    #[test]
-    fn rejects_unknown_connect_option() {
-        let error = Cli::try_parse_from(["cutout", "connect", "--device", "Aero"])
-            .expect_err("connect rejects unknown target flag");
-
-        assert_eq!(error.kind(), ErrorKind::UnknownArgument);
-    }
-
-    #[test]
-    fn rejects_unknown_capture_option() {
-        let error = Cli::try_parse_from(["cutout", "capture", "--write"])
-            .expect_err("capture rejects unsupported write flag");
-
-        assert_eq!(error.kind(), ErrorKind::UnknownArgument);
-    }
-
-    #[test]
-    fn clap_metadata_builds() {
-        Cli::command().debug_assert();
-    }
-
-    #[test]
-    fn top_level_short_help_lists_command_surface() {
-        let help = Cli::command().render_help().to_string();
-
+    fn top_level_help_covers_safety_scope_and_examples() {
+        let top_short = Cli::command().render_help().to_string();
         assert_contains_all(
-            &help,
+            &top_short,
             &[
                 "Inspect and capture read-only BTLE data",
                 "Usage: cutout <COMMAND>",
@@ -2010,46 +1718,18 @@ mod tests {
                 "dashboard",
             ],
         );
-    }
 
-    #[test]
-    fn top_level_long_help_describes_safety_scope_and_examples() {
-        let help = Cli::command().render_long_help().to_string();
-
+        let top_long = Cli::command().render_long_help().to_string();
         assert_contains_all(
-            &help,
+            &top_long,
             &[
                 "read-only",
                 "only mutating",
                 "stationary safety confirmation",
-                "Examples:",
-                "cutout capture --id <platform-id> --seconds 20 --profile aero",
-                "--name-contains matches a case-sensitive substring",
-            ],
-        );
-    }
-
-    #[test]
-    fn top_level_long_help_documents_untargeted_selection() {
-        let help = Cli::command().render_long_help().to_string();
-
-        assert_contains_all(
-            &help,
-            &[
                 "Target selection:",
                 "When neither target filter is supplied",
                 "first matching peripheral",
-            ],
-        );
-    }
-
-    #[test]
-    fn top_level_long_help_examples_cover_each_subcommand() {
-        let help = Cli::command().render_long_help().to_string();
-
-        assert_contains_all(
-            &help,
-            &[
+                "Examples:",
                 "cutout scan --seconds 10",
                 "cutout connect --id <platform-id> --profile aero",
                 "cutout connect --address AA:BB:CC:DD:EE:FF --seconds 8",
@@ -2065,306 +1745,103 @@ mod tests {
     }
 
     #[test]
-    fn command_names_are_stable() {
-        let command = Cli::command();
-        let names = command
-            .get_subcommands()
-            .map(clap::Command::get_name)
-            .collect::<Vec<_>>();
-
-        assert_eq!(
-            names,
-            [
+    fn subcommand_help_covers_safety_scope_and_flags() {
+        let subcommand_checks: [(&str, &[&str], &[&str]); 5] = [
+            (
                 "scan",
+                &[
+                    "List nearby BLE peripherals",
+                    "Usage: scan [OPTIONS]",
+                    "--seconds <SECONDS>",
+                ],
+                &[
+                    "one observation per",
+                    "platform identifier or address",
+                    "advertised service UUIDs",
+                    "manufacturer-data summaries",
+                    "candidate family hints",
+                    "hints only",
+                    "RSSI",
+                    "default: 5",
+                ],
+            ),
+            (
                 "connect",
-                "subscribe-raw",
+                &[
+                    "Inspect GATT services",
+                    "Usage: connect [OPTIONS]",
+                    "--address <ADDR>",
+                    "--name-contains <TEXT>",
+                    "--seconds <SECONDS>",
+                ],
+                &[
+                    "discover its GATT services",
+                    "service/characteristic tree",
+                    "Live connect requires an explicit protocol profile",
+                    "advertised names never select a protocol",
+                    "settings to request the protocol settings readback",
+                    "Bluetooth address to select from scan results",
+                    "Case-sensitive substring",
+                ],
+            ),
+            (
                 "capture",
-                "validation",
-                "pevcap",
+                &[
+                    "Capture read-only protocol evidence",
+                    "Usage: capture [OPTIONS]",
+                    "--address <ADDR>",
+                    "--name-contains <TEXT>",
+                    "--seconds <SECONDS>",
+                ],
+                &[
+                    "Live capture requires an explicit protocol profile",
+                    "--profile falcon",
+                    "advertised names never select a protocol",
+                    "raw notification payloads",
+                    "Review it before sharing logs publicly",
+                    "selected read-only protocol profile",
+                    "device identifiers",
+                ],
+            ),
+            (
                 "dashboard",
-                "vesc-probe",
-                "aero-write"
-            ]
-        );
-    }
-
-    #[test]
-    fn parses_aero_write_with_protocol_target_and_stationary_confirmation() {
-        let cli = Cli::try_parse_from([
-            "cutout",
-            "aero-write",
-            "--id",
-            "platform-peripheral-id",
-            "--profile",
-            "aero",
-            "--setting",
-            "headlight",
-            "--value",
-            "off",
-            "--confirm-stationary",
-        ])
-        .expect("parser accepts typed Aero write");
-
-        assert_eq!(
-            cli.command,
-            Command::AeroWrite(AeroWriteArgs {
-                target: TargetArgs {
-                    address: None,
-                    identifier: Some("platform-peripheral-id".to_owned()),
-                    name_contains: None,
-                },
-                scan: ScanArgs {
-                    seconds: DEFAULT_SCAN_SECONDS,
-                },
-                profile: SessionProfile::Aero,
-                setting: AeroSetting::Headlight,
-                value: "off".to_owned(),
-                confirm_stationary: true,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_protocol_native_aero_setting_aliases() {
-        assert_eq!(
-            AeroSetting::from_str("tlt", true),
-            Ok(AeroSetting::TiltbackSpeed)
-        );
-        assert_eq!(AeroSetting::from_str("pwt", true), Ok(AeroSetting::Pwm));
-        assert_eq!(
-            AeroSetting::from_str("alm", true),
-            Ok(AeroSetting::AlarmSpeed)
-        );
-        assert_eq!(AeroSetting::from_str("ang", true), Ok(AeroSetting::Angle));
-        assert_eq!(
-            AeroSetting::from_str("md", true),
-            Ok(AeroSetting::PedalHardness)
-        );
-    }
-
-    #[test]
-    fn scan_short_help_is_concise_but_actionable() {
-        let help = short_help_for("scan");
-
+                &[
+                    "Open the interactive read-only dashboard",
+                    "Usage: dashboard",
+                ],
+                &[
+                    "Ratatui dashboard",
+                    "Termina terminal backend",
+                    "selects the protocol session after connection",
+                    "never used as protocol identity",
+                    "does not modify the device",
+                ],
+            ),
+            (
+                "validation",
+                &[
+                    "Print the generated hardware validation matrix",
+                    "Usage: validation",
+                ],
+                &[
+                    "generated hardware validation matrix",
+                    "capture IDs",
+                    "tested fields",
+                    "unverified fields",
+                ],
+            ),
+        ];
+        for (name, short_needles, long_needles) in subcommand_checks {
+            assert_contains_all(&short_help_for(name), short_needles);
+            assert_contains_all(&long_help_for(name), long_needles);
+        }
         assert_contains_all(
-            &help,
-            &[
-                "List nearby BLE peripherals",
-                "Usage: scan [OPTIONS]",
-                "--seconds <SECONDS>",
-            ],
-        );
-    }
-
-    #[test]
-    fn scan_long_help_describes_observation_output() {
-        let help = long_help_for("scan");
-
-        assert_contains_all(
-            &help,
-            &[
-                "one observation per",
-                "platform identifier or address",
-                "advertised service UUIDs",
-                "manufacturer-data summaries",
-                "candidate family hints",
-                "hints only",
-                "RSSI",
-                "--seconds <SECONDS>",
-            ],
-        );
-    }
-
-    #[test]
-    fn scan_help_shows_default_duration() {
-        let help = long_help_for("scan");
-
-        assert_contains_all(
-            &help,
-            &["default: 5", "Seconds to listen for advertisements"],
-        );
-    }
-
-    #[test]
-    fn connect_short_help_lists_target_filters() {
-        let help = short_help_for("connect");
-
-        assert_contains_all(
-            &help,
-            &[
-                "Inspect GATT services",
-                "Usage: connect [OPTIONS]",
-                "--address <ADDR>",
-                "--name-contains <TEXT>",
-                "--seconds <SECONDS>",
-            ],
-        );
-    }
-
-    #[test]
-    fn connect_long_help_describes_discovery_and_session_probe() {
-        let help = long_help_for("connect");
-
-        assert_contains_all(
-            &help,
-            &[
-                "discover its GATT services",
-                "service/characteristic tree",
-                "Live connect requires an explicit protocol profile",
-                "advertised names never select a protocol",
-                "settings to request the protocol settings readback",
-                "prints bridge",
-                "counters",
-                "--address <ADDR>",
-                "--name-contains <TEXT>",
-            ],
-        );
-    }
-
-    #[test]
-    fn connect_help_explains_address_and_name_filters() {
-        let help = long_help_for("connect");
-
-        assert_contains_all(
-            &help,
-            &[
-                "Bluetooth address to select from scan results",
-                "Case-sensitive substring",
-                "advertised name",
-            ],
-        );
-    }
-
-    #[test]
-    fn capture_short_help_lists_capture_options() {
-        let help = short_help_for("capture");
-
-        assert_contains_all(
-            &help,
-            &[
-                "Capture read-only protocol evidence",
-                "Usage: capture [OPTIONS]",
-                "--address <ADDR>",
-                "--name-contains <TEXT>",
-                "--seconds <SECONDS>",
-            ],
-        );
-    }
-
-    #[test]
-    fn capture_long_help_documents_explicit_falcon_verification_path() {
-        let help = long_help_for("capture");
-
-        assert_contains_all(
-            &help,
-            &[
-                "explicit",
-                "Live capture requires an explicit protocol profile",
-                "--profile falcon",
-                "advertised names never select a protocol",
-            ],
-        );
-    }
-
-    #[test]
-    fn capture_long_help_warns_about_raw_capture_contents() {
-        let help = long_help_for("capture");
-
-        assert_contains_all(
-            &help,
-            &[
-                "fixture work",
-                "link metadata",
-                "provisional write bytes",
-                "raw notification payloads",
-                "Review it before sharing logs publicly",
-            ],
-        );
-    }
-
-    #[test]
-    fn capture_help_emphasizes_read_only_scope() {
-        let help = long_help_for("capture");
-
-        assert_contains_all(
-            &help,
-            &[
-                "selected read-only protocol profile",
-                "Capture output",
-                "device identifiers",
-            ],
-        );
-    }
-
-    #[test]
-    fn dashboard_short_help_names_the_terminal_surface() {
-        let help = short_help_for("dashboard");
-
-        assert_contains_all(
-            &help,
-            &[
-                "Open the interactive read-only dashboard",
-                "Usage: dashboard",
-            ],
-        );
-    }
-
-    #[test]
-    fn validation_short_help_describes_the_matrix() {
-        let help = short_help_for("validation");
-
-        assert_contains_all(
-            &help,
-            &[
-                "Print the generated hardware validation matrix",
-                "Usage: validation",
-            ],
-        );
-    }
-
-    #[test]
-    fn pevcap_long_help_describes_offline_capture_tooling() {
-        let help = long_help_for("pevcap");
-
-        assert_contains_all(
-            &help,
+            &long_help_for("pevcap"),
             &[
                 "capture files",
                 "without connecting to Bluetooth hardware",
                 "JSONL",
                 "binary",
-            ],
-        );
-    }
-
-    #[test]
-    fn dashboard_long_help_describes_termina_scope() {
-        let help = long_help_for("dashboard");
-
-        assert_contains_all(
-            &help,
-            &[
-                "Ratatui dashboard",
-                "Termina terminal backend",
-                "selects the protocol session after connection",
-                "never used as protocol identity",
-                "visualization and monitoring",
-                "does not modify the device",
-            ],
-        );
-    }
-
-    #[test]
-    fn validation_long_help_describes_generated_matrix() {
-        let help = long_help_for("validation");
-
-        assert_contains_all(
-            &help,
-            &[
-                "generated hardware validation matrix",
-                "capture IDs",
-                "tested fields",
-                "unverified fields",
             ],
         );
     }

@@ -2192,39 +2192,14 @@ mod tests {
 
     const ACCOUNT: &str = "3a61d30c-669a-4a98-8b76-ddbb2b766e14";
 
-    fn ready<F: Future>(future: F) -> F::Output {
-        let waker = Waker::noop();
-        let mut context = Context::from_waker(waker);
-        match Box::pin(future).as_mut().poll(&mut context) {
-            Poll::Ready(value) => value,
-            Poll::Pending => panic!("test transport unexpectedly pending"),
-        }
+    fn temp_db() -> (tempfile::TempDir, PathBuf, RideDatabase) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ride.sqlite");
+        let database = RideDatabase::open(&path).unwrap();
+        (directory, path, database)
     }
 
-    fn finished_capture(database: &RideDatabase, directory: &Path, byte: u8) -> LiveCaptureId {
-        let writer = CaptureWriter::start_with_database(
-            directory.join(format!("capture-{byte}.jsonl")),
-            WallClockUnixTimestamp::new(1_700_000_000_000 + u64::from(byte)),
-            "unknown-device",
-            None,
-            &CaptureMetadata {
-                advertised_services: vec![],
-                gatt_fingerprints: vec![],
-                resolved_identity: None,
-                annotations: vec![],
-            },
-            database.clone(),
-        )
-        .unwrap();
-        assert_eq!(
-            writer.try_send_record(PevcapRecord::inbound_notification(
-                MonotonicTimestamp::new(1),
-                GattChannel::from_bytes([0x11; 16]),
-                GattChannel::from_bytes([0x22; 16]),
-                vec![byte],
-            )),
-            CaptureWriteOutcome::Accepted,
-        );
+    fn finish_and_retain(database: &RideDatabase, writer: CaptureWriter) -> LiveCaptureId {
         let CaptureWriterFinish::DatabaseFinished {
             live_capture_id,
             receipt,
@@ -2244,15 +2219,26 @@ mod tests {
         live_capture_id
     }
 
-    fn finished_capture_with_events(
+    fn ready<F: Future>(future: F) -> F::Output {
+        let waker = Waker::noop();
+        let mut context = Context::from_waker(waker);
+        match Box::pin(future).as_mut().poll(&mut context) {
+            Poll::Ready(value) => value,
+            Poll::Pending => panic!("test transport unexpectedly pending"),
+        }
+    }
+
+    fn start_test_writer(
         database: &RideDatabase,
         directory: &Path,
+        name: String,
+        started_at_ms: u64,
         byte: u8,
         events: u32,
-    ) -> LiveCaptureId {
+    ) -> CaptureWriter {
         let writer = CaptureWriter::start_with_database(
-            directory.join(format!("capture-{byte}-{events}.jsonl")),
-            WallClockUnixTimestamp::new(1_700_000_000_000 + u64::from(byte)),
+            directory.join(name),
+            WallClockUnixTimestamp::new(started_at_ms),
             "unknown-device",
             None,
             &CaptureMetadata {
@@ -2275,23 +2261,28 @@ mod tests {
                 CaptureWriteOutcome::Accepted,
             );
         }
-        let CaptureWriterFinish::DatabaseFinished {
-            live_capture_id,
-            receipt,
-            ..
-        } = writer.finish_without_export().unwrap()
-        else {
-            panic!("database completion required");
-        };
-        database
-            .retain_finished_database_capture(
-                &receipt,
-                CaptureOrigin::Manual,
-                None,
-                WallClockUnixTimestamp::new(1_700_000_001_000),
-            )
-            .unwrap();
-        live_capture_id
+        writer
+    }
+
+    fn finished_capture(database: &RideDatabase, directory: &Path, byte: u8) -> LiveCaptureId {
+        finished_capture_with_events(database, directory, byte, 1)
+    }
+
+    fn finished_capture_with_events(
+        database: &RideDatabase,
+        directory: &Path,
+        byte: u8,
+        events: u32,
+    ) -> LiveCaptureId {
+        let writer = start_test_writer(
+            database,
+            directory,
+            format!("capture-{byte}-{events}.jsonl"),
+            1_700_000_000_000 + u64::from(byte),
+            byte,
+            events,
+        );
+        finish_and_retain(database, writer)
     }
 
     fn finished_capture_without_provenance(
@@ -2299,28 +2290,13 @@ mod tests {
         directory: &Path,
         byte: u8,
     ) -> (LiveCaptureId, Box<crate::SavedDatabaseCapture>) {
-        let writer = CaptureWriter::start_with_database(
-            directory.join(format!("capture-unpublished-{byte}.jsonl")),
-            WallClockUnixTimestamp::new(1_700_000_100_000 + u64::from(byte)),
-            "unknown-device",
-            None,
-            &CaptureMetadata {
-                advertised_services: vec![],
-                gatt_fingerprints: vec![],
-                resolved_identity: None,
-                annotations: vec![],
-            },
-            database.clone(),
-        )
-        .unwrap();
-        assert_eq!(
-            writer.try_send_record(PevcapRecord::inbound_notification(
-                MonotonicTimestamp::new(1),
-                GattChannel::from_bytes([0x11; 16]),
-                GattChannel::from_bytes([0x22; 16]),
-                vec![byte],
-            )),
-            CaptureWriteOutcome::Accepted,
+        let writer = start_test_writer(
+            database,
+            directory,
+            format!("capture-unpublished-{byte}.jsonl"),
+            1_700_000_100_000 + u64::from(byte),
+            byte,
+            1,
         );
         let CaptureWriterFinish::DatabaseFinished {
             live_capture_id,
@@ -2404,8 +2380,7 @@ mod tests {
 
     #[test]
     fn review_lists_captures_before_reading_their_payloads() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         finished_capture(&database, directory.path(), 7);
         let seen = Mutex::new(Vec::new());
         let plan = database
@@ -2431,8 +2406,7 @@ mod tests {
 
     #[test]
     fn review_keeps_going_when_a_stored_header_cannot_be_read() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         finished_capture(&database, directory.path(), 9);
         let unreadable = database
             .begin_live_capture(b"{}".to_vec(), 1_700_000_300_000)
@@ -2456,9 +2430,7 @@ mod tests {
 
     #[test]
     fn review_keeps_going_when_an_imported_capture_cannot_be_read() {
-        let directory = tempfile::tempdir().unwrap();
-        let database_path = directory.path().join("ride.sqlite");
-        let database = RideDatabase::open(&database_path).unwrap();
+        let (directory, database_path, database) = temp_db();
         finished_capture(&database, directory.path(), 4);
         let digest = import_one_capture(&database, &directory.path().join("import.jsonl"));
         database.shutdown().unwrap();
@@ -2496,9 +2468,7 @@ mod tests {
 
     #[test]
     fn review_continues_when_one_import_has_two_source_identities() {
-        let directory = tempfile::tempdir().unwrap();
-        let database_path = directory.path().join("ride.sqlite");
-        let database = RideDatabase::open(&database_path).unwrap();
+        let (directory, database_path, database) = temp_db();
         let live_id = finished_capture(&database, directory.path(), 4);
         let digest = import_one_capture(&database, &directory.path().join("import.jsonl"));
         database.shutdown().unwrap();
@@ -2539,9 +2509,7 @@ mod tests {
 
     #[test]
     fn review_omits_a_live_capture_already_sent_under_another_identity() {
-        let directory = tempfile::tempdir().unwrap();
-        let database_path = directory.path().join("ride.sqlite");
-        let database = RideDatabase::open(&database_path).unwrap();
+        let (directory, database_path, database) = temp_db();
         let live_id = finished_capture(&database, directory.path(), 5);
         let prepared = database
             .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(live_id))
@@ -2695,8 +2663,7 @@ mod tests {
 
     #[test]
     fn review_stops_payload_reads_when_cancelled() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         finished_capture(&database, directory.path(), 8);
         let cancel = Arc::new(AtomicBool::new(false));
         let seen = Mutex::new(Vec::new());
@@ -2727,8 +2694,7 @@ mod tests {
 
     #[test]
     fn review_stopped_after_one_eligible_capture_can_still_send_it() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         finished_capture(&database, directory.path(), 11);
         finished_capture(&database, directory.path(), 12);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -2800,8 +2766,7 @@ mod tests {
                 false
             }
         }
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         finished_capture(&database, directory.path(), 21);
         finished_capture(&database, directory.path(), 22);
         let armed = Arc::new(AtomicBool::new(false));
@@ -2890,8 +2855,7 @@ mod tests {
                 false
             }
         }
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         // Older, so the history page reads it after the one-event capture.
         finished_capture_with_events(
             &database,
@@ -2968,8 +2932,7 @@ mod tests {
 
     #[test]
     fn batch_review_sends_finished_capture_without_writer_provenance() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         let (first_id, _) = finished_capture_without_provenance(&database, directory.path(), 71);
         let (second_id, _) = finished_capture_without_provenance(&database, directory.path(), 72);
         let source_ids = [first_id.to_string(), second_id.to_string()];
@@ -3016,8 +2979,7 @@ mod tests {
 
     #[test]
     fn batch_retries_throttled_upload_before_counting_a_failure() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         finished_capture(&database, directory.path(), 81);
         let plan = database.review_capture_submission_batch(&[]).unwrap();
         let selected = eligible_ids(&plan);
@@ -3047,9 +3009,7 @@ mod tests {
 
     #[test]
     fn batch_review_keeps_nonempty_interruption_with_unknown_provenance_eligible() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("ride.sqlite");
-        let database = RideDatabase::open(&path).unwrap();
+        let (_directory, path, database) = temp_db();
         let header = cutout_core::PevcapHeader::new(
             WallClockUnixTimestamp::new(1_700_000_200_000),
             "interrupted-wheel",
@@ -3157,8 +3117,7 @@ mod tests {
 
     #[test]
     fn batch_mixed_failure_and_success_keeps_failed_bytes_and_never_deletes_server_copies() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         let first = finished_capture(&database, directory.path(), 0x31);
         let second = finished_capture(&database, directory.path(), 0x32);
         let plan = database
@@ -3210,9 +3169,7 @@ mod tests {
 
     #[test]
     fn inventory_does_not_send_and_retry_after_reopen_reuses_the_durable_operation() {
-        let directory = tempfile::tempdir().unwrap();
-        let database_path = directory.path().join("ride.sqlite");
-        let database = RideDatabase::open(&database_path).unwrap();
+        let (directory, database_path, database) = temp_db();
         let source = finished_capture(&database, directory.path(), 0x41);
         let transport = BatchTransport {
             fail_next: Mutex::new(true),
@@ -3280,8 +3237,7 @@ mod tests {
 
     #[test]
     fn already_removed_source_without_managed_aliases_is_counted_cleaned_not_pending() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         let source = finished_capture(&database, directory.path(), 0x45);
         let first_plan = database.review_capture_submission_batch(&[]).unwrap();
         let selected = eligible_ids(&first_plan);
@@ -3332,9 +3288,7 @@ mod tests {
 
     #[test]
     fn reviewed_receipt_is_omitted_from_the_next_review() {
-        let directory = tempfile::tempdir().unwrap();
-        let database_path = directory.path().join("ride.sqlite");
-        let database = RideDatabase::open(&database_path).unwrap();
+        let (directory, database_path, database) = temp_db();
         let _source = finished_capture(&database, directory.path(), 0x46);
         let initial_plan = database.review_capture_submission_batch(&[]).unwrap();
         let selected = eligible_ids(&initial_plan);
@@ -3372,8 +3326,7 @@ mod tests {
 
     #[test]
     fn receipted_capture_is_deleted_while_an_unsent_capture_stays_sendable() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         let sent_id = finished_capture(&database, directory.path(), 0x51);
         let unsent_id = finished_capture(&database, directory.path(), 0x52);
         let plan = database.review_capture_submission_batch(&[]).unwrap();
@@ -3418,9 +3371,7 @@ mod tests {
 
     #[test]
     fn reviewed_cancelled_source_can_be_sent_and_rejected_source_stays_unavailable() {
-        let directory = tempfile::tempdir().unwrap();
-        let database_path = directory.path().join("ride.sqlite");
-        let database = RideDatabase::open(&database_path).unwrap();
+        let (directory, _database_path, database) = temp_db();
         let ((cancelled_source, cancelled), (rejected_source, rejected)) =
             cancelled_and_rejected_sources(&database, directory.path());
         let rejected_bytes =
@@ -3516,8 +3467,7 @@ mod tests {
 
     #[test]
     fn fresh_batch_review_keeps_retryable_operation_eligible_and_stable() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         let source = finished_capture(&database, directory.path(), 0x63);
         let prepared = database
             .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(source))
@@ -3577,8 +3527,7 @@ mod tests {
         ));
         assert_eq!(checked_transfer_size(max - 2, 2).unwrap(), max);
 
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         let source = finished_capture(&database, directory.path(), 0x47);
         let reviewed = database.review_capture_submission_batch(&[]).unwrap();
         let mut candidate = reviewed.candidates()[0].clone();
@@ -3620,8 +3569,7 @@ mod tests {
 
     #[test]
     fn invalid_receipt_keeps_local_payload_and_does_not_count_as_sent() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         let source = finished_capture(&database, directory.path(), 0x49);
         let plan = database.review_capture_submission_batch(&[]).unwrap();
         let transport = BatchTransport {
@@ -3657,8 +3605,7 @@ mod tests {
 
     #[test]
     fn review_includes_all_inactive_history_pages() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         for byte in 0..101_u8 {
             finished_capture(&database, directory.path(), byte);
         }
@@ -3880,8 +3827,7 @@ mod tests {
 
     #[test]
     fn evidence_bearing_live_receipt_authorizes_only_the_matching_raw_file_alias() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         let documents = directory.path().join("Documents");
         fs::create_dir_all(&documents).unwrap();
         let source = finished_capture(&database, directory.path(), 0x74);
@@ -3945,8 +3891,7 @@ mod tests {
 
     #[test]
     fn changed_evidence_since_review_fails_before_network_admission() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         let capture = finished_capture(&database, directory.path(), 0x61);
         let plan = database.review_capture_submission_batch(&[]).unwrap();
         let id = plan.candidates()[0].source_artifact_id.clone();
@@ -3980,8 +3925,7 @@ mod tests {
 
     #[test]
     fn cancelling_batch_after_current_item_stops_before_the_next_source() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        let (directory, _path, database) = temp_db();
         finished_capture(&database, directory.path(), 0x51);
         finished_capture(&database, directory.path(), 0x52);
         let plan = database.review_capture_submission_batch(&[]).unwrap();
@@ -4020,9 +3964,7 @@ mod tests {
             MusicRideEventKind, MusicTimelineOutcome,
         };
 
-        let directory = tempfile::tempdir().unwrap();
-        let database_path = directory.path().join("ride.sqlite");
-        let database = RideDatabase::open(&database_path).unwrap();
+        let (directory, database_path, database) = temp_db();
         let ride = database
             .create_started_live_ride(1_700_000_000_000, 100, None)
             .unwrap();

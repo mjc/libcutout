@@ -81,20 +81,9 @@ pub struct MobileDeviceActionDescriptorDto {
     /// Available completion evidence.
     pub confirmation: MobileDeviceActionConfirmationDto,
 }
-impl From<ActionDescriptor> for MobileDeviceActionDescriptorDto {
-    fn from(value: ActionDescriptor) -> Self {
-        Self {
-            id: value.id.into(),
-            label_key: value.label_key.into(),
-            help_key: value.help_key.into(),
-            order: value.order,
-            role: value.role.into(),
-            access: value.access.into(),
-            write_verification: value.write_verification.into(),
-            confirmation: value.confirmation.into(),
-        }
-    }
-}
+mirror_struct_from!(ActionDescriptor => MobileDeviceActionDescriptorDto {
+    id: into, label_key: into, help_key: into, order, role: into, access: into, write_verification: into, confirmation: into,
+});
 
 /// Original evidence for a reported action phase.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]

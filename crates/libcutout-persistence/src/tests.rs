@@ -40,7 +40,7 @@ use cutout_ride_maps::{
     RoutePrivacyGridE7, RoutePrivacyPolicy, RouteTelemetryState, RouteViewport, VehicleIdentity,
     WallClockUnixMilliseconds,
 };
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 
 use cutout_ride_maps::{RideLifecycleState, RideMapSegmentId, RideSegmentStartReason};
 
@@ -120,13 +120,7 @@ fn ride_inactivity_evidence_orders_events_survives_reopen_and_ignores_gps() {
         third
     );
 
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        2_000,
-        1_700_000_004_000,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 2_000, 1_700_000_004_000, None);
     assert_eq!(
         database.append_location(ride, sample).unwrap(),
         LocationAdmission::Accepted
@@ -239,13 +233,7 @@ fn accepted_location_persists_ride_inactivity_snapshot_in_the_same_write() {
         RideAppPresence::Background,
         background_at,
     ));
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        2_000,
-        1_700_000_000_200,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 2_000, 1_700_000_000_200, None);
 
     let result = database
         .queue_location_with_checkpoint(
@@ -278,13 +266,7 @@ fn accepted_location_persists_ride_inactivity_snapshot_in_the_same_write() {
             WallClockUnixMilliseconds::new(1_700_000_000_250),
         )
         .unwrap();
-    let later_sample = LocationSample::new(
-        Coordinate::from_degrees(40.0001, -105.0001).unwrap(),
-        3_000,
-        1_700_000_000_300,
-        None,
-        LocationSource::Live,
-    );
+    let later_sample = live_sample(40.0001, -105.0001, 3_000, 1_700_000_000_300, None);
     let stale_context_result = database
         .queue_location_with_checkpoint(
             ride,
@@ -457,13 +439,7 @@ fn inactive_live_settlement_rechecks_evidence_and_closes_at_last_material_point(
         .create_started_live_ride(1_000, 1_000, None)
         .unwrap();
     for (at_ms, latitude) in [(1_000_u64, 40.0), (2_000, 40.0001)] {
-        let sample = LocationSample::new(
-            Coordinate::from_degrees(latitude, -105.0).unwrap(),
-            at_ms,
-            1_700_000_000_000 + at_ms,
-            None,
-            LocationSource::Live,
-        );
+        let sample = live_sample(latitude, -105.0, at_ms, 1_700_000_000_000 + at_ms, None);
         assert_eq!(
             database.append_location(ride, sample).unwrap(),
             LocationAdmission::Accepted
@@ -534,13 +510,7 @@ fn legacy_waiting_location_keeps_inactivity_evidence_absent() {
     let ride = database
         .create_started_live_ride(1_700_000_000_000, 1_000, None)
         .unwrap();
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_000,
-        1_700_000_001_000,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 1_000, 1_700_000_001_000, None);
 
     let result = database
         .queue_location_with_moving_time_waiting_for_capacity(
@@ -976,13 +946,7 @@ fn diagnostic_consent_reads_do_not_wait_for_busy_worker_and_updates_follow_commi
     database.transition(ride, RideEvent::Start).unwrap();
     let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(0);
     let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(0);
-    let location = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_001,
-        1_700_000_000_001,
-        None,
-        LocationSource::Live,
-    );
+    let location = live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, None);
     let pending = database
         .enqueue_location_with_worker_gate_for_test(
             ride,
@@ -1036,23 +1000,6 @@ fn ride_autostart_defaults_enabled_and_survives_reopen_and_failed_write() {
     database.shutdown().unwrap();
     let database = RideDatabase::open(&path).unwrap();
     assert!(database.ride_autostart_enabled().unwrap());
-    close_music_test_database(database, path);
-}
-
-#[test]
-fn ride_autostart_migration_keeps_existing_installs_enabled() {
-    let _guard = TEST_LOCK.lock().unwrap();
-    let (database, path) = music_test_database("ride-autostart-migration");
-    database.shutdown().unwrap();
-    let connection = Connection::open(&path).unwrap();
-    connection
-        .execute_batch("DROP TABLE IF EXISTS ride_recording_preferences; PRAGMA user_version = 26;")
-        .unwrap();
-    drop(connection);
-    let database = RideDatabase::open(&path).unwrap();
-    assert!(database.ride_autostart_enabled().unwrap());
-    database.save_ride_autostart_enabled(false).unwrap();
-    assert!(!database.ride_autostart_enabled().unwrap());
     close_music_test_database(database, path);
 }
 
@@ -1630,50 +1577,6 @@ fn live_capture_event_pages_continue_without_duplicates_or_gaps() {
     let _ = std::fs::remove_file(path);
 }
 
-#[test]
-fn schema_v26_migration_adds_live_capture_tables_without_touching_existing_capture_data() {
-    let _guard = test_guard();
-    let path = music_test_path();
-    let database = RideDatabase::open(&path).expect("database opens");
-    database.shutdown().expect("database shuts down");
-    let connection = Connection::open(&path).expect("SQLite file opens");
-    connection
-        .execute_batch(
-            "DROP TABLE live_capture_ble_semantic_telemetry;
-             DROP TABLE live_capture_ble_raw_telemetry_fields;
-             DROP TABLE live_capture_ble_observations;
-             DROP TABLE live_capture_location_observations;
-             DROP TABLE live_capture_events;
-             DROP TABLE live_capture_sessions;
-             PRAGMA user_version = 26;",
-        )
-        .expect("database resembles schema 26");
-    drop(connection);
-
-    let migrated = RideDatabase::open(&path).expect("schema 26 database migrates");
-    let connection = Connection::open(&path).expect("migrated SQLite file opens");
-    assert_eq!(
-        connection
-            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-            .unwrap(),
-        crate::storage::CURRENT_SCHEMA_VERSION
-    );
-    for table in ["live_capture_sessions", "live_capture_events"] {
-        assert!(
-            connection
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
-                    [table],
-                    |row| row.get::<_, bool>(0),
-                )
-                .unwrap()
-        );
-    }
-    drop(connection);
-    migrated.shutdown().expect("migrated database shuts down");
-    let _ = std::fs::remove_file(path);
-}
-
 fn database_capture_test_location(index: u64, source_offset_ms: i64) -> PevcapLocationSample {
     PevcapLocationSample::new(
         MonotonicTimestamp::new(12 + index),
@@ -1874,176 +1777,28 @@ pub(crate) fn test_guard() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Removes the current normalized BMS view and storage from fixtures for schemas
-/// written before BMS history existed.
-fn remove_current_bms_storage(connection: &Connection) {
-    let object_type: Option<String> = connection
-        .query_row(
-            "SELECT type FROM sqlite_schema WHERE name = 'bms_voltage_samples'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .unwrap();
-    match object_type.as_deref() {
-        Some("view") => connection
-            .execute_batch("DROP VIEW bms_voltage_samples;")
-            .unwrap(),
-        Some("table") => connection
-            .execute_batch("DROP TABLE bms_voltage_samples;")
-            .unwrap(),
-        _ => {}
-    }
-    connection
-        .execute_batch(
-            "DROP TABLE IF EXISTS bms_cell_samples;
-             DROP TABLE IF EXISTS bms_sessions;
-             DROP TABLE IF EXISTS bms_devices;
-             DROP TABLE IF EXISTS bms_voltage_backfill_progress;
-             DROP TABLE IF EXISTS bms_voltage_samples_legacy;",
-        )
-        .unwrap();
+fn temp_sqlite_path(label: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("{label}-{}.sqlite", uuid::Uuid::new_v4()))
+}
+
+fn live_sample(
+    lat: f64,
+    lon: f64,
+    monotonic_ms: impl Into<MonotonicMilliseconds>,
+    wall_clock_ms: impl Into<WallClockUnixMilliseconds>,
+    accuracy_mm: Option<u32>,
+) -> LocationSample {
+    LocationSample::new(
+        Coordinate::from_degrees(lat, lon).unwrap(),
+        monotonic_ms,
+        wall_clock_ms,
+        accuracy_mm,
+        LocationSource::Live,
+    )
 }
 
 fn music_test_path() -> std::path::PathBuf {
     std::env::temp_dir().join(format!("libcutout-music-{}.sqlite", uuid::Uuid::new_v4()))
-}
-
-#[test]
-fn music_v16_migration_preserves_events_without_fabricating_observation_times() {
-    let _guard = test_guard();
-    let path = music_test_path();
-    let database = RideDatabase::open(&path).unwrap();
-    let ride = database
-        .create_started_live_ride(1_700_000_000_000, 100, None)
-        .unwrap();
-    let event = music_event();
-    database
-        .save_music_event(ride, MusicHistoryPolicy::OpaqueItem, 0, event.clone())
-        .unwrap();
-    database.shutdown().unwrap();
-    let connection = Connection::open(&path).unwrap();
-    remove_current_bms_storage(&connection);
-    connection
-        .execute_batch(
-            "ALTER TABLE ride_music_event DROP COLUMN observed_at_ms;
-         ALTER TABLE ride_music_history DROP COLUMN last_observed_at_ms;
-         ALTER TABLE ride_music_history DROP COLUMN deleted;
-         DROP TABLE phone_alarm_preferences;
-         DROP TABLE IF EXISTS ride_recording_preferences;
-         DROP TABLE live_capture_ble_semantic_telemetry;
-         DROP TABLE live_capture_ble_raw_telemetry_fields;
-         DROP TABLE live_capture_ble_observations;
-         DROP TABLE live_capture_location_observations;
-         DROP TABLE live_capture_events;
-         DROP TABLE live_capture_sessions;
-         PRAGMA user_version = 16;",
-        )
-        .unwrap();
-    drop(connection);
-    let database = RideDatabase::open(&path).unwrap();
-    assert_eq!(database.music_events(ride).unwrap(), vec![event]);
-    assert_eq!(
-        database.music_history(ride).unwrap().status,
-        crate::MusicHistoryStatus::Redacted
-    );
-    database.delete_music_history(ride).unwrap();
-    database.shutdown().unwrap();
-    let database = RideDatabase::open(&path).unwrap();
-    assert_eq!(
-        database.music_history(ride).unwrap().status,
-        crate::MusicHistoryStatus::Deleted
-    );
-    assert_eq!(
-        database.music_events(ride).unwrap(),
-        Vec::<MusicRideEvent>::new()
-    );
-    database.shutdown().unwrap();
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
-fn schema_v19_migration_adds_music_history_state() {
-    let _guard = test_guard();
-    let (database, path) = music_test_database("v19-state");
-    let ride = database
-        .create_started_live_ride(1_700_000_000_000, 100, None)
-        .expect("ride creates");
-    database.shutdown().expect("database shuts down");
-    let connection = Connection::open(&path).expect("sqlite opens");
-    remove_current_bms_storage(&connection);
-    connection
-        .execute_batch(
-            "ALTER TABLE ride_music_history DROP COLUMN state;
-             DROP TABLE phone_alarm_preferences;
-             DROP TABLE IF EXISTS ride_recording_preferences;
-             DROP TABLE live_capture_ble_semantic_telemetry;
-             DROP TABLE live_capture_ble_raw_telemetry_fields;
-             DROP TABLE live_capture_ble_observations;
-             DROP TABLE live_capture_location_observations;
-             DROP TABLE live_capture_events;
-             DROP TABLE live_capture_sessions;
-             PRAGMA user_version = 19;",
-        )
-        .expect("legacy v19 shape creates");
-    drop(connection);
-    let database = RideDatabase::open(&path).expect("v19 database migrates");
-    assert_eq!(
-        database.music_history_state(ride).expect("state reads"),
-        MusicHistoryState::Missing
-    );
-    database.shutdown().expect("database shuts down");
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
-fn pre_music_v16_migration_preserves_existing_capture_tables() {
-    let _guard = test_guard();
-    let path = music_test_path();
-    let database = RideDatabase::open(&path).unwrap();
-    database.shutdown().unwrap();
-
-    let connection = Connection::open(&path).unwrap();
-    remove_current_bms_storage(&connection);
-    connection
-        .execute_batch(
-            "DROP TABLE ride_music_event;
-             DROP TABLE ride_music_history;
-             DROP TABLE phone_alarm_preferences;
-             DROP TABLE IF EXISTS ride_recording_preferences;
-             DROP TABLE live_capture_ble_semantic_telemetry;
-             DROP TABLE live_capture_ble_raw_telemetry_fields;
-             DROP TABLE live_capture_ble_observations;
-             DROP TABLE live_capture_location_observations;
-             DROP TABLE live_capture_events;
-             DROP TABLE live_capture_sessions;
-             PRAGMA user_version = 16;",
-        )
-        .unwrap();
-    drop(connection);
-
-    let database = RideDatabase::open(&path).unwrap();
-    let connection = Connection::open(&path).unwrap();
-    assert_eq!(
-        connection
-            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .unwrap(),
-        crate::storage::CURRENT_SCHEMA_VERSION
-    );
-    for table in ["pevcap_captures", "pevcap_capture_chunks"] {
-        assert!(
-            connection
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
-                    [table],
-                    |row| row.get::<_, bool>(0),
-                )
-                .unwrap()
-        );
-    }
-    drop(connection);
-    database.shutdown().unwrap();
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -2115,93 +1870,6 @@ fn music_schema_bounds_utf8_text_by_bytes() {
     assert!(
         result.is_err(),
         "music text bounds must use UTF-8 byte length"
-    );
-    drop(connection);
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
-fn music_v16_migration_rebuilds_utf8_text_bounds() {
-    let _guard = test_guard();
-    let path = music_test_path();
-    let database = RideDatabase::open(&path).unwrap();
-    let ride = database
-        .create_started_live_ride(1_700_000_000_000, 100, None)
-        .unwrap();
-    database.shutdown().unwrap();
-
-    let connection = Connection::open(&path).unwrap();
-    remove_current_bms_storage(&connection);
-    connection
-        .execute_batch(
-            "ALTER TABLE ride_music_event RENAME TO ride_music_event_current;
-             CREATE TABLE ride_music_event (
-                 ride_id TEXT NOT NULL REFERENCES rides(id) ON DELETE CASCADE,
-                 sequence INTEGER NOT NULL CHECK (sequence >= 0),
-                 provider TEXT NOT NULL CHECK (provider IN ('apple_music', 'spotify')),
-                 item_identifier TEXT CHECK (item_identifier IS NULL OR length(item_identifier) BETWEEN 1 AND 256),
-                 title TEXT CHECK (title IS NULL OR length(title) BETWEEN 1 AND 512),
-                 artist TEXT CHECK (artist IS NULL OR length(artist) BETWEEN 1 AND 512),
-                 kind TEXT NOT NULL CHECK (kind IN ('play', 'pause', 'skip', 'item_changed', 'provider_disconnected')),
-                 monotonic_at_ms INTEGER NOT NULL CHECK (monotonic_at_ms >= 0),
-                 wall_clock_at_ms INTEGER NOT NULL CHECK (wall_clock_at_ms >= 0),
-                 clock_uncertainty_milliseconds INTEGER NOT NULL CHECK (clock_uncertainty_milliseconds >= 0),
-                 PRIMARY KEY (ride_id, sequence)
-             );",
-        )
-        .unwrap();
-    let legacy_title = "é".repeat(300);
-    connection
-        .execute(
-            "INSERT INTO ride_music_history (ride_id, policy) VALUES (?1, 'human_readable')",
-            [ride.uuid().to_string()],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "INSERT INTO ride_music_event
-                (ride_id, sequence, provider, title, kind, monotonic_at_ms,
-                 wall_clock_at_ms, clock_uncertainty_milliseconds)
-             VALUES (?1, 0, 'spotify', ?2, 'play', 110, 1700000000110, 5)",
-            rusqlite::params![ride.uuid().to_string(), legacy_title],
-        )
-        .unwrap();
-    connection
-        .execute_batch(
-            "DROP TABLE ride_music_event_current;
-             ALTER TABLE ride_music_history DROP COLUMN last_observed_at_ms;
-             ALTER TABLE ride_music_history DROP COLUMN deleted;
-             DROP TABLE phone_alarm_preferences;
-             DROP TABLE IF EXISTS ride_recording_preferences;
-             DROP TABLE live_capture_ble_semantic_telemetry;
-             DROP TABLE live_capture_ble_raw_telemetry_fields;
-             DROP TABLE live_capture_ble_observations;
-             DROP TABLE live_capture_location_observations;
-             DROP TABLE live_capture_events;
-             DROP TABLE live_capture_sessions;
-             PRAGMA user_version = 16;",
-        )
-        .unwrap();
-    drop(connection);
-
-    let database = RideDatabase::open(&path).unwrap();
-    let history = database.music_history(ride).unwrap();
-    assert_eq!(history.status, crate::MusicHistoryStatus::Available);
-    assert_eq!(history.events.len(), 1);
-    assert_eq!(history.events[0].title(), None);
-    database.shutdown().unwrap();
-    let connection = Connection::open(&path).unwrap();
-    let title = "é".repeat(257);
-    let result = connection.execute(
-        "INSERT INTO ride_music_event
-            (ride_id, sequence, provider, title, kind, monotonic_at_ms,
-             wall_clock_at_ms, clock_uncertainty_milliseconds)
-         VALUES (?1, 1, 'spotify', ?2, 'play', 110, 1700000000110, 5)",
-        rusqlite::params![ride.uuid().to_string(), title],
-    );
-    assert!(
-        result.is_err(),
-        "upgraded v16 schema must enforce byte bounds"
     );
     drop(connection);
     let _ = std::fs::remove_file(path);
@@ -2377,36 +2045,6 @@ fn failed_policy_validation_does_not_commit_a_privacy_upgrade() {
     let _ = std::fs::remove_file(path);
 }
 
-#[test]
-fn music_v16_migration_rejects_foreign_database_without_mutating_it() {
-    let _guard = test_guard();
-    let path = music_test_path();
-    let connection = Connection::open(&path).unwrap();
-    connection
-        .execute_batch(
-            "CREATE TABLE unrelated (value TEXT);
-         INSERT INTO unrelated VALUES ('keep');
-         DROP TABLE IF EXISTS ride_recording_preferences; PRAGMA user_version = 16;",
-        )
-        .unwrap();
-    drop(connection);
-    assert!(matches!(
-        RideDatabase::open(&path),
-        Err(StorageError::InvalidDatabaseIdentity)
-    ));
-    let connection = Connection::open(&path).unwrap();
-    let version: u64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, 16);
-    let value: String = connection
-        .query_row("SELECT value FROM unrelated", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(value, "keep");
-    drop(connection);
-    let _ = std::fs::remove_file(path);
-}
-
 fn pevcap_header() -> PevcapHeader {
     PevcapHeader::new(
         WallClockUnixTimestamp::new(1_700_000_000_000),
@@ -2542,71 +2180,10 @@ fn assert_duplicate_preview_variants_rejected(
     }
 }
 
-fn create_legacy_schema(path: &std::path::Path, version: i64) {
-    let connection = Connection::open(path).unwrap();
-    connection
-        .execute_batch(
-            "
-            CREATE TABLE rides (
-                id TEXT PRIMARY KEY NOT NULL,
-                source TEXT NOT NULL,
-                state TEXT NOT NULL,
-                created_at_ms INTEGER NOT NULL,
-                updated_at_ms INTEGER NOT NULL,
-                point_count INTEGER NOT NULL,
-                distance_mm INTEGER NOT NULL
-            );
-            CREATE TABLE ride_points (
-                ride_id TEXT NOT NULL,
-                sequence INTEGER NOT NULL,
-                monotonic_ms INTEGER NOT NULL,
-                wall_clock_ms INTEGER NOT NULL,
-                latitude_e7 INTEGER NOT NULL,
-                longitude_e7 INTEGER NOT NULL,
-                horizontal_accuracy_mm INTEGER,
-                source TEXT NOT NULL,
-                PRIMARY KEY (ride_id, sequence)
-            );
-            ",
-        )
-        .unwrap();
-    if version >= 2 {
-        connection
-            .execute_batch(
-                "
-                CREATE TABLE selected_device (
-                    id INTEGER PRIMARY KEY CHECK (id = 1),
-                    platform_identifier TEXT NOT NULL,
-                    updated_at_ms INTEGER NOT NULL
-                );
-                CREATE TABLE voltage_sag_models (
-                    device_identity TEXT PRIMARY KEY NOT NULL,
-                    schema_version INTEGER NOT NULL,
-                    effective_resistance_milliohms INTEGER NOT NULL,
-                    observations INTEGER NOT NULL,
-                    hardware_verified INTEGER NOT NULL,
-                    last_learned_wall_clock_ms INTEGER NOT NULL
-                );
-                CREATE TABLE ride_session_marker (
-                    id INTEGER PRIMARY KEY CHECK (id = 1),
-                    marker BLOB NOT NULL
-                );
-                ",
-            )
-            .unwrap();
-    }
-    connection
-        .pragma_update(None, "user_version", version)
-        .unwrap();
-}
-
 #[test]
 fn database_owns_one_service_and_reopens_persisted_rides() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence");
     let first = RideDatabase::open(&path).unwrap();
     let second = RideDatabase::open(&path).unwrap();
     assert_eq!(first.service_id(), second.service_id());
@@ -2616,24 +2193,12 @@ fn database_owns_one_service_and_reopens_persisted_rides() {
         .create_ride(RideSource::Live, 1_600_000_000_000)
         .unwrap();
     first.transition(ride, RideEvent::Start).unwrap();
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_000,
-        1_700_000_000_000,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 1_000, 1_700_000_000_000, None);
     assert_eq!(
         first.append_location(ride, sample).unwrap(),
         LocationAdmission::Accepted
     );
-    let second_sample = LocationSample::new(
-        Coordinate::from_degrees(40.001, -105.001).unwrap(),
-        2_500,
-        1_700_000_002_500,
-        None,
-        LocationSource::Live,
-    );
+    let second_sample = live_sample(40.001, -105.001, 2_500, 1_700_000_002_500, None);
     assert_eq!(
         first.append_location(ride, second_sample).unwrap(),
         LocationAdmission::Accepted
@@ -2665,10 +2230,7 @@ fn database_owns_one_service_and_reopens_persisted_rides() {
 #[test]
 fn database_integrity_check_runs_on_demand() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-integrity-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-integrity");
     let database = RideDatabase::open(&path).unwrap();
 
     database.integrity_check().unwrap();
@@ -2725,10 +2287,7 @@ fn current_database_repairs_monotonic_ride_creation_times() {
 #[test]
 fn ride_updates_follow_domain_timestamps_without_regressing() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-domain-time-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-domain-time");
     let database = RideDatabase::open(&path).unwrap();
     let created_at_ms = 10_000_000_000_000;
     let sample_at_ms = created_at_ms + 1_000;
@@ -2737,13 +2296,7 @@ fn ride_updates_follow_domain_timestamps_without_regressing() {
         .unwrap();
 
     database.transition(ride, RideEvent::Start).unwrap();
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_000,
-        sample_at_ms,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 1_000, sample_at_ms, None);
     assert_eq!(
         database.append_location(ride, sample).unwrap(),
         LocationAdmission::Accepted
@@ -2763,19 +2316,10 @@ fn ride_updates_follow_domain_timestamps_without_regressing() {
 #[test]
 fn queued_location_reports_worker_rejection() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-queued-location-error-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-queued-location-error");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1_000).unwrap();
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_001,
-        1_700_000_000_001,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, None);
 
     assert!(matches!(
         database.append_location_with_segment_and_telemetry(
@@ -2794,22 +2338,13 @@ fn queued_location_reports_worker_rejection() {
 #[test]
 fn queued_location_returns_durable_admission() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-queued-location-admission-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-queued-location-admission");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database
         .create_ride(RideSource::Live, 1_700_000_000_000)
         .unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_001,
-        1_700_000_000_001,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, None);
 
     assert_eq!(
         database
@@ -2841,47 +2376,26 @@ fn queued_location_returns_durable_admission() {
 #[test]
 fn durable_location_admission_matches_route_policy() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-route-policy-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-route-policy");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database
         .create_ride(RideSource::Live, 1_700_000_000_000)
         .unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
 
-    let first = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_000,
-        1_700_000_000_000,
-        None,
-        LocationSource::Live,
-    );
+    let first = live_sample(40.0, -105.0, 1_000, 1_700_000_000_000, None);
     assert_eq!(
         database.append_location(ride, first).unwrap(),
         LocationAdmission::Accepted
     );
 
-    let low_accuracy = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_001,
-        1_700_000_000_001,
-        Some(100_001),
-        LocationSource::Live,
-    );
+    let low_accuracy = live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, Some(100_001));
     assert_eq!(
         database.append_location(ride, low_accuracy).unwrap(),
         LocationAdmission::AccuracyTooLow
     );
 
-    let unrealistic_jump = LocationSample::new(
-        Coordinate::from_degrees(40.001, -105.0).unwrap(),
-        1_002,
-        1_700_000_000_002,
-        None,
-        LocationSource::Live,
-    );
+    let unrealistic_jump = live_sample(40.001, -105.0, 1_002, 1_700_000_000_002, None);
     assert_eq!(
         database.append_location(ride, unrealistic_jump).unwrap(),
         LocationAdmission::UnrealisticJump
@@ -2895,22 +2409,13 @@ fn durable_location_admission_matches_route_policy() {
 #[test]
 fn queued_location_write_returns_before_worker_completion_and_can_be_polled() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-queued-location-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-queued-location");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database
         .create_ride(RideSource::Live, 1_700_000_000_000)
         .unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_001,
-        1_700_000_000_001,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, None);
 
     let started = Instant::now();
     let mut pending = database
@@ -2941,20 +2446,11 @@ fn queued_location_write_returns_before_worker_completion_and_can_be_polled() {
 #[test]
 fn queued_location_write_wait_consumes_and_does_not_lose_result() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-queued-location-consumption-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-queued-location-consumption");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1_000).unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_001,
-        1_700_000_000_001,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, None);
     let mut pending = database
         .queue_location(
             ride,
@@ -2984,10 +2480,7 @@ fn queued_location_write_wait_consumes_and_does_not_lose_result() {
 #[test]
 fn queued_location_write_can_bound_wait_for_a_delayed_worker() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-queued-location-deadline-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-queued-location-deadline");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1_000).unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
@@ -2997,13 +2490,7 @@ fn queued_location_write_can_bound_wait_for_a_delayed_worker() {
     database
         .install_route_projection_test_gate(entered_sender, release_receiver)
         .unwrap();
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_001,
-        1_700_000_000_001,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, None);
     let mut pending = database
         .queue_location(
             ride,
@@ -3034,23 +2521,14 @@ fn queued_location_write_can_bound_wait_for_a_delayed_worker() {
 #[test]
 fn queued_location_write_can_bound_wait_for_a_worker_gate() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-queued-location-worker-gate-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-queued-location-worker-gate");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1_000).unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
 
     let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(0);
     let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(0);
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_001,
-        1_700_000_000_001,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, None);
     let mut pending = database
         .enqueue_location_with_worker_gate_for_test(
             ride,
@@ -3082,10 +2560,7 @@ fn queued_location_write_can_bound_wait_for_a_worker_gate() {
 #[test]
 fn queued_lifecycle_transition_does_not_wait_for_sqlite() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-queued-lifecycle-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-queued-lifecycle");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1_000).unwrap();
     database
@@ -3094,13 +2569,7 @@ fn queued_lifecycle_transition_does_not_wait_for_sqlite() {
 
     let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(0);
     let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(0);
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_001,
-        1_700_000_000_001,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, None);
     let _pending_location = database
         .enqueue_location_with_worker_gate_for_test(
             ride,
@@ -3128,22 +2597,13 @@ fn queued_lifecycle_transition_does_not_wait_for_sqlite() {
 #[test]
 fn consumed_location_write_reports_worker_failure_and_recovers() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-worker-failure-location-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-worker-failure-location");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1_000).unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
 
     let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(0);
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_001,
-        1_700_000_000_001,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, None);
     let mut pending = database
         .enqueue_location_with_worker_failure_for_test(
             ride,
@@ -3183,10 +2643,7 @@ fn consumed_location_write_reports_worker_failure_and_recovers() {
 #[test]
 fn database_reopens_after_an_unexpected_worker_exit() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-worker-recovery-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-worker-recovery");
     let database = RideDatabase::open(&path).unwrap();
     let stale_handle = database.clone();
 
@@ -3205,10 +2662,7 @@ fn database_reopens_after_an_unexpected_worker_exit() {
 #[test]
 fn database_commands_restart_the_worker_after_an_unexpected_exit() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-worker-auto-recovery-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-worker-auto-recovery");
     let database = RideDatabase::open(&path).unwrap();
     let service_id = database.service_id();
 
@@ -3222,10 +2676,7 @@ fn database_commands_restart_the_worker_after_an_unexpected_exit() {
 #[test]
 fn shutdown_prevents_stale_handles_from_restarting_the_worker() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-worker-shutdown-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-worker-shutdown");
     let database = RideDatabase::open(&path).unwrap();
     let stale_handle = database.clone();
 
@@ -3245,29 +2696,14 @@ fn shutdown_prevents_stale_handles_from_restarting_the_worker() {
 #[test]
 fn ride_history_duration_is_derived_from_rust_monotonic_state() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-duration-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-duration");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database
         .create_ride(RideSource::Live, 1_700_000_000_000)
         .unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
-    let first = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        3_000,
-        1_700_000_003_000,
-        None,
-        LocationSource::Live,
-    );
-    let second = LocationSample::new(
-        Coordinate::from_degrees(40.0001, -105.0).unwrap(),
-        5_000,
-        1_700_000_005_000,
-        None,
-        LocationSource::Live,
-    );
+    let first = live_sample(40.0, -105.0, 3_000, 1_700_000_003_000, None);
+    let second = live_sample(40.0001, -105.0, 5_000, 1_700_000_005_000, None);
     database.append_location(ride, first).unwrap();
     database.append_location(ride, second).unwrap();
 
@@ -3291,10 +2727,7 @@ fn ride_history_duration_is_derived_from_rust_monotonic_state() {
 #[test]
 fn monotonic_ride_start_is_persisted_separately_from_wall_clock_ordering() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-monotonic-ride-start-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-monotonic-ride-start");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database
         .create_ride_with_monotonic_start(RideSource::Live, 1_700_000_000_000, Some(1_000))
@@ -3303,13 +2736,7 @@ fn monotonic_ride_start_is_persisted_separately_from_wall_clock_ordering() {
     database
         .append_location(
             ride,
-            LocationSample::new(
-                Coordinate::from_degrees(40.0, -105.0).unwrap(),
-                2_000,
-                1_700_000_001_000,
-                None,
-                LocationSource::Live,
-            ),
+            live_sample(40.0, -105.0, 2_000, 1_700_000_001_000, None),
         )
         .unwrap();
     database.shutdown().unwrap();
@@ -3325,10 +2752,7 @@ fn monotonic_ride_start_is_persisted_separately_from_wall_clock_ordering() {
 #[test]
 fn lifecycle_transition_uses_latest_durable_location_timestamp() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-lifecycle-watermark-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-lifecycle-watermark");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database
         .create_ride_with_monotonic_start(RideSource::Live, 1_700_000_000_000, Some(1_000))
@@ -3339,13 +2763,7 @@ fn lifecycle_transition_uses_latest_durable_location_timestamp() {
     database
         .append_location(
             ride,
-            LocationSample::new(
-                Coordinate::from_degrees(40.0, -105.0).unwrap(),
-                5_000,
-                1_700_000_004_000,
-                None,
-                LocationSource::Live,
-            ),
+            live_sample(40.0, -105.0, 5_000, 1_700_000_004_000, None),
         )
         .unwrap();
     database
@@ -3362,10 +2780,7 @@ fn lifecycle_transition_uses_latest_durable_location_timestamp() {
 #[test]
 fn lifecycle_timing_is_persisted_across_pause_and_reopen() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-lifecycle-timing-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-lifecycle-timing");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database
         .create_ride_with_monotonic_start(RideSource::Live, 1_700_000_000_000, Some(1_000))
@@ -3399,10 +2814,7 @@ fn lifecycle_timing_is_persisted_across_pause_and_reopen() {
 #[test]
 fn saved_ride_keeps_the_terminal_recording_watermark_after_reopen() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-terminal-watermark-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-terminal-watermark");
     let database = RideDatabase::open(&path).unwrap();
     let stopped = database
         .create_ride_with_monotonic_start(RideSource::Live, 1_700_000_000_000, Some(1_000))
@@ -3442,10 +2854,7 @@ fn saved_ride_keeps_the_terminal_recording_watermark_after_reopen() {
 #[test]
 fn interrupted_ride_can_resume_without_counting_downtime() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-interrupted-resume-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-interrupted-resume");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database
         .create_ride_with_monotonic_start(RideSource::Live, 1_700_000_000_000, Some(1_000))
@@ -3473,13 +2882,7 @@ fn interrupted_ride_can_resume_without_counting_downtime() {
     database
         .append_location(
             ride,
-            LocationSample::new(
-                Coordinate::from_degrees(40.0, -105.0).unwrap(),
-                9_000,
-                1_700_000_009_000,
-                None,
-                LocationSource::Live,
-            ),
+            live_sample(40.0, -105.0, 9_000, 1_700_000_009_000, None),
         )
         .unwrap();
     assert_eq!(
@@ -3497,10 +2900,7 @@ fn interrupted_ride_can_resume_without_counting_downtime() {
 #[test]
 fn ride_history_separates_wall_clock_order_from_monotonic_duration() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-dual-clock-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-dual-clock");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database
         .create_ride_with_monotonic_start(RideSource::Live, 1_700_000_000_000, Some(10_000))
@@ -3509,13 +2909,7 @@ fn ride_history_separates_wall_clock_order_from_monotonic_duration() {
     database
         .append_location(
             ride,
-            LocationSample::new(
-                Coordinate::from_degrees(40.0, -105.0).unwrap(),
-                12_500,
-                1_700_000_002_500,
-                None,
-                LocationSource::Live,
-            ),
+            live_sample(40.0, -105.0, 12_500, 1_700_000_002_500, None),
         )
         .unwrap();
 
@@ -3531,20 +2925,11 @@ fn ride_history_separates_wall_clock_order_from_monotonic_duration() {
 #[test]
 fn queued_location_preserves_the_durable_admission_outcome() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-queued-location-admission-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-queued-location-admission");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1_000).unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_001,
-        1_700_000_000_001,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, None);
     assert_eq!(
         database
             .append_location_with_segment_and_telemetry(
@@ -3575,10 +2960,7 @@ fn queued_location_preserves_the_durable_admission_outcome() {
 #[test]
 fn database_persists_migrated_mobile_state() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-mobile-state-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-mobile-state");
     let database = RideDatabase::open(&path).unwrap();
     database
         .remember_last_connected_device("  ios-local-aero  ", 41)
@@ -3640,10 +3022,7 @@ fn database_persists_migrated_mobile_state() {
 #[test]
 fn database_persists_phone_alarm_preferences_per_device() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-phone-alarms-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-phone-alarms");
     let database = RideDatabase::open(&path).unwrap();
 
     assert_eq!(database.phone_alarm_preferences("wheel-a").unwrap(), None);
@@ -3677,111 +3056,9 @@ fn database_persists_phone_alarm_preferences_per_device() {
 }
 
 #[test]
-fn schema_v21_migration_adds_phone_alarm_preferences() {
-    let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-phone-alarm-migration-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
-    let connection = Connection::open(&path).unwrap();
-    crate::storage::create_current_schema(&connection).unwrap();
-    connection
-        .execute_batch(
-            "DROP TABLE phone_alarm_preferences;
-             DROP TABLE IF EXISTS ride_recording_preferences; PRAGMA user_version = 21;",
-        )
-        .unwrap();
-    drop(connection);
-
-    let database = RideDatabase::open(&path).unwrap();
-    assert_eq!(database.phone_alarm_preferences("wheel-a").unwrap(), None);
-    database.shutdown().unwrap();
-
-    let connection = Connection::open(&path).unwrap();
-    let version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, crate::storage::CURRENT_SCHEMA_VERSION);
-    drop(connection);
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
-fn schema_v23_migration_repairs_phone_alarm_preferences_gap() {
-    let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-phone-alarm-v23-gap-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
-    let connection = Connection::open(&path).unwrap();
-    crate::storage::create_current_schema(&connection).unwrap();
-    connection
-        .execute_batch(
-            "DROP TABLE phone_alarm_preferences;
-             DROP TABLE IF EXISTS ride_recording_preferences; PRAGMA user_version = 23;",
-        )
-        .unwrap();
-    drop(connection);
-
-    let database = RideDatabase::open(&path).unwrap();
-    assert_eq!(database.phone_alarm_preferences("wheel-a").unwrap(), None);
-    database.shutdown().unwrap();
-
-    let connection = Connection::open(&path).unwrap();
-    let version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, crate::storage::CURRENT_SCHEMA_VERSION);
-    drop(connection);
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
-fn vehicle_classification_migration_preserves_existing_device_metadata() {
-    let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-device-classification-migration-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
-    let database = RideDatabase::open(&path).unwrap();
-    database
-        .remember_selected_device("controller-a", Some("My board"), 1)
-        .unwrap();
-    database.shutdown().unwrap();
-    let connection = Connection::open(&path).unwrap();
-    connection
-        .execute_batch("DROP TABLE device_vehicle_classifications; PRAGMA user_version = 49;")
-        .unwrap();
-    drop(connection);
-    let database = RideDatabase::open(&path).unwrap();
-    assert_eq!(
-        database.selected_device().unwrap().as_deref(),
-        Some("controller-a")
-    );
-    assert_eq!(
-        database.device_name("controller-a").unwrap().as_deref(),
-        Some("My board")
-    );
-    assert_eq!(
-        database
-            .device_vehicle_classification("controller-a")
-            .unwrap(),
-        None
-    );
-    database
-        .save_user_vehicle_kind("controller-a", cutout_core::VehicleKind::Eskate, 2)
-        .unwrap();
-    database.shutdown().unwrap();
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
 fn vehicle_classification_is_per_device_and_survives_reopen_without_a_name() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-device-classification-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-device-classification");
     let database = RideDatabase::open(&path).unwrap();
     database
         .save_user_vehicle_kind("  controller-a  ", cutout_core::VehicleKind::Eskate, 42)
@@ -3849,10 +3126,7 @@ fn vehicle_classification_is_per_device_and_survives_reopen_without_a_name() {
 #[test]
 fn remember_selected_device_normalizes_identity_and_name_together() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-device-selection-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-device-selection");
     let database = RideDatabase::open(&path).unwrap();
 
     database
@@ -3875,10 +3149,7 @@ fn remember_selected_device_normalizes_identity_and_name_together() {
 #[test]
 fn ride_map_metadata_normalizes_and_bounds_text() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-map-metadata-validation-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-map-metadata-validation");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1).unwrap();
 
@@ -3914,10 +3185,7 @@ fn ride_map_metadata_normalizes_and_bounds_text() {
 #[test]
 fn device_names_normalize_lookup_and_bound_text() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-device-name-validation-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-device-name-validation");
     let database = RideDatabase::open(&path).unwrap();
 
     database
@@ -3976,10 +3244,7 @@ fn device_names_normalize_lookup_and_bound_text() {
 #[test]
 fn database_preflights_confirms_and_deduplicates_sqlite_canonical_pevcap_artifacts() {
     let _guard = test_guard();
-    let database_path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-pevcap-db-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let database_path = temp_sqlite_path("libcutout-persistence-pevcap-db");
     let artifact_path = std::env::temp_dir().join(format!(
         "libcutout-persistence-pevcap-{}.jsonl",
         uuid::Uuid::new_v4()
@@ -4212,7 +3477,7 @@ fn reopening_legacy_import_retires_only_verified_managed_sidecar() {
         )
         .unwrap();
     connection
-        .execute_batch("DROP TABLE storage_normalization_progress; PRAGMA user_version = 57;")
+        .execute_batch("UPDATE storage_normalization_progress SET semantic_capture_id = NULL, semantic_sequence = NULL, semantic_complete = 0, artifact_digest = NULL, artifact_complete = 0, compaction_pending = 0, compaction_complete = 0 WHERE singleton = 1;")
         .unwrap();
     drop(connection);
     database.shutdown().unwrap();
@@ -4342,7 +3607,7 @@ fn reopening_file_only_legacy_import_backfills_before_sidecar_retirement() {
         )
         .unwrap();
     connection
-        .execute_batch("DROP TABLE storage_normalization_progress; PRAGMA user_version = 57;")
+        .execute_batch("UPDATE storage_normalization_progress SET semantic_capture_id = NULL, semantic_sequence = NULL, semantic_complete = 0, artifact_digest = NULL, artifact_complete = 0, compaction_pending = 0, compaction_complete = 0 WHERE singleton = 1;")
         .unwrap();
     drop(connection);
     database.shutdown().unwrap();
@@ -4439,7 +3704,7 @@ fn missing_legacy_chunk_preserves_source_and_does_not_block_later_receipts() {
         .unwrap();
     Connection::open(&database_path)
         .unwrap()
-        .execute_batch("DROP TABLE storage_normalization_progress; PRAGMA user_version = 57;")
+        .execute_batch("UPDATE storage_normalization_progress SET semantic_capture_id = NULL, semantic_sequence = NULL, semantic_complete = 0, artifact_digest = NULL, artifact_complete = 0, compaction_pending = 0, compaction_complete = 0 WHERE singleton = 1;")
         .unwrap();
     database.shutdown().unwrap();
 
@@ -4527,7 +3792,7 @@ fn backfill_contention_does_not_block_later_receipts() {
     drop(bad_sidecar);
     Connection::open(&database_path)
         .unwrap()
-        .execute_batch("DROP TABLE storage_normalization_progress; PRAGMA user_version = 57;")
+        .execute_batch("UPDATE storage_normalization_progress SET semantic_capture_id = NULL, semantic_sequence = NULL, semantic_complete = 0, artifact_digest = NULL, artifact_complete = 0, compaction_pending = 0, compaction_complete = 0 WHERE singleton = 1;")
         .unwrap();
     database.shutdown().unwrap();
     for (_, _, _, source_path) in &imports {
@@ -4613,7 +3878,7 @@ fn file_only_backfill_keeps_sidecar_if_published_chunks_fail_readback() {
         )
         .unwrap();
     connection
-        .execute_batch("DROP TABLE storage_normalization_progress; PRAGMA user_version = 57;")
+        .execute_batch("UPDATE storage_normalization_progress SET semantic_capture_id = NULL, semantic_sequence = NULL, semantic_complete = 0, artifact_digest = NULL, artifact_complete = 0, compaction_pending = 0, compaction_complete = 0 WHERE singleton = 1;")
         .unwrap();
     drop(connection);
     database.shutdown().unwrap();
@@ -4709,7 +3974,7 @@ fn missing_legacy_sidecar_is_cleared_only_after_canonical_bytes_verify() {
         .unwrap();
     Connection::open(&database_path)
         .unwrap()
-        .execute_batch("DROP TABLE storage_normalization_progress; PRAGMA user_version = 57;")
+        .execute_batch("UPDATE storage_normalization_progress SET semantic_capture_id = NULL, semantic_sequence = NULL, semantic_complete = 0, artifact_digest = NULL, artifact_complete = 0, compaction_pending = 0, compaction_complete = 0 WHERE singleton = 1;")
         .unwrap();
     database.shutdown().unwrap();
     std::fs::remove_file(&source_path).unwrap();
@@ -4781,7 +4046,7 @@ fn same_size_in_place_sidecar_edit_during_hashing_is_never_retired() {
         .unwrap();
     Connection::open(&database_path)
         .unwrap()
-        .execute_batch("DROP TABLE storage_normalization_progress; PRAGMA user_version = 57;")
+        .execute_batch("UPDATE storage_normalization_progress SET semantic_capture_id = NULL, semantic_sequence = NULL, semantic_complete = 0, artifact_digest = NULL, artifact_complete = 0, compaction_pending = 0, compaction_complete = 0 WHERE singleton = 1;")
         .unwrap();
     database.shutdown().unwrap();
     std::fs::remove_file(&source_path).unwrap();
@@ -4930,7 +4195,7 @@ fn add_legacy_semantic_rows(
         row.unwrap();
     }
     connection
-        .execute_batch("DROP TABLE storage_normalization_progress; PRAGMA user_version = 57;")
+        .execute_batch("UPDATE storage_normalization_progress SET semantic_capture_id = NULL, semantic_sequence = NULL, semantic_complete = 0, artifact_digest = NULL, artifact_complete = 0, compaction_pending = 0, compaction_complete = 0 WHERE singleton = 1;")
         .unwrap();
     connection
         .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
@@ -5106,10 +4371,7 @@ fn assert_oversized_legacy_override_is_preserved(
 #[test]
 fn pevcap_import_keeps_a_valid_location_without_horizontal_accuracy() {
     let _guard = test_guard();
-    let database_path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-pevcap-no-accuracy-db-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let database_path = temp_sqlite_path("libcutout-persistence-pevcap-no-accuracy-db");
     let artifact_path = std::env::temp_dir().join(format!(
         "libcutout-persistence-pevcap-no-accuracy-{}.jsonl",
         uuid::Uuid::new_v4()
@@ -5174,10 +4436,7 @@ fn pevcap_import_keeps_a_valid_location_without_horizontal_accuracy() {
 #[test]
 fn pevcap_import_deduplicates_repeated_attached_location_context() {
     let _guard = test_guard();
-    let database_path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-pevcap-context-db-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let database_path = temp_sqlite_path("libcutout-persistence-pevcap-context-db");
     let artifact_path = std::env::temp_dir().join(format!(
         "libcutout-persistence-pevcap-context-{}.jsonl",
         uuid::Uuid::new_v4()
@@ -5260,10 +4519,7 @@ fn pevcap_jsonl_and_binary_imports_preserve_merged_route_order() {
     let mut imported_routes = Vec::new();
 
     for encoding in [PevcapEncoding::Jsonl, PevcapEncoding::Binary] {
-        let database_path = std::env::temp_dir().join(format!(
-            "libcutout-persistence-pevcap-order-db-{}.sqlite",
-            uuid::Uuid::new_v4()
-        ));
+        let database_path = temp_sqlite_path("libcutout-persistence-pevcap-order-db");
         let artifact_path = std::env::temp_dir().join(format!(
             "libcutout-persistence-pevcap-order-{}.artifact",
             uuid::Uuid::new_v4()
@@ -5316,18 +4572,12 @@ fn pevcap_jsonl_and_binary_imports_preserve_merged_route_order() {
 #[test]
 fn malformed_pevcap_import_does_not_publish_an_orphan_ride() {
     let _guard = test_guard();
-    let database_path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-malformed-pevcap-db-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let database_path = temp_sqlite_path("libcutout-persistence-malformed-pevcap-db");
     let artifact_path = std::env::temp_dir().join(format!(
         "libcutout-persistence-malformed-pevcap-{}.jsonl",
         uuid::Uuid::new_v4()
     ));
-    let backup_path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-malformed-pevcap-backup-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let backup_path = temp_sqlite_path("libcutout-persistence-malformed-pevcap-backup");
     std::fs::write(&artifact_path, b"not a PEVCAP document\n").unwrap();
 
     let database = RideDatabase::open(&database_path).unwrap();
@@ -5711,65 +4961,6 @@ fn recording_publication_rolls_back_and_reconciles_lost_reply() {
 }
 
 #[test]
-fn recording_schema_migrates_from_25_without_changing_existing_capture() {
-    let _guard = test_guard();
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("ride.sqlite");
-    let source = directory.path().join("capture.jsonl");
-    std::fs::write(
-        &source,
-        PevcapCapture::new(pevcap_header(), vec![])
-            .to_jsonl()
-            .unwrap(),
-    )
-    .unwrap();
-    let database = RideDatabase::open(&path).unwrap();
-    let preview = database
-        .preflight_pevcap(&source, PevcapEncoding::Jsonl)
-        .unwrap();
-    let receipt = database.confirm_pevcap_import(&preview, 1234).unwrap();
-    database.shutdown().unwrap();
-    let connection = Connection::open(&path).unwrap();
-    let schema = || {
-        connection
-            .query_row::<String, _, _>(
-                "SELECT sql FROM sqlite_schema WHERE name = 'pevcap_recordings'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap()
-    };
-    let fresh_schema = schema();
-    connection
-        .execute_batch(
-            "DROP TABLE pevcap_recordings;
-             DROP TABLE IF EXISTS ride_recording_preferences;
-             DROP TABLE live_capture_ble_semantic_telemetry;
-             DROP TABLE live_capture_ble_raw_telemetry_fields;
-             DROP TABLE live_capture_ble_observations;
-             DROP TABLE live_capture_location_observations;
-             DROP TABLE live_capture_events;
-             DROP TABLE live_capture_sessions;
-             PRAGMA user_version = 25;",
-        )
-        .unwrap();
-    let database = RideDatabase::open(&path).unwrap();
-    assert_eq!(schema(), fresh_schema);
-    let history = database
-        .list_pevcap_captures(None, QueryLimit::new(1).unwrap())
-        .unwrap();
-    assert_eq!(history.captures[0].artifact_digest, receipt.artifact_digest);
-    assert_eq!(history.captures[0].recording, None);
-    assert_eq!(
-        database
-            .pevcap_capture_chunk(&receipt.artifact_digest, 0)
-            .unwrap(),
-        Some(std::fs::read(source).unwrap())
-    );
-    database.shutdown().unwrap();
-}
-
-#[test]
 fn recording_digest_collision_preserves_the_first_writer_identity() {
     let _guard = test_guard();
     let directory = tempfile::tempdir().unwrap();
@@ -5825,54 +5016,6 @@ fn recording_digest_collision_preserves_the_first_writer_identity() {
 }
 
 #[test]
-fn stored_capture_history_index_is_identical_after_schema_24_migration() {
-    let _guard = test_guard();
-    let directory =
-        std::env::temp_dir().join(format!("cutout-history-migration-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&directory).unwrap();
-    let path = directory.join("ride.sqlite");
-    RideDatabase::open(&path).unwrap().shutdown().unwrap();
-    let connection = Connection::open(&path).unwrap();
-    let fresh_sql: String = connection
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE name = 'pevcap_imports_history'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("fresh schema has the capture history index");
-    connection
-        .execute_batch(
-            "DROP INDEX pevcap_imports_history;
-             DROP TABLE IF EXISTS ride_recording_preferences;
-             DROP TABLE live_capture_ble_semantic_telemetry;
-             DROP TABLE live_capture_ble_raw_telemetry_fields;
-             DROP TABLE live_capture_ble_observations;
-             DROP TABLE live_capture_location_observations;
-             DROP TABLE live_capture_events;
-             DROP TABLE live_capture_sessions;
-             PRAGMA user_version = 24;",
-        )
-        .unwrap();
-    drop(connection);
-    RideDatabase::open(&path).unwrap().shutdown().unwrap();
-    let connection = Connection::open(&path).unwrap();
-    let migrated_sql: String = connection
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE name = 'pevcap_imports_history'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("migration adds the capture history index");
-    assert_eq!(fresh_sql, migrated_sql);
-    let version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, crate::storage::CURRENT_SCHEMA_VERSION);
-    drop(connection);
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[test]
 fn stored_capture_history_survives_restart_and_missing_files() {
     let _guard = test_guard();
     let directory = std::env::temp_dir().join(format!("cutout-history-{}", uuid::Uuid::new_v4()));
@@ -5900,21 +5043,6 @@ fn stored_capture_history_survives_restart_and_missing_files() {
     }
     std::fs::remove_file(&source).unwrap();
     database.shutdown().unwrap();
-    let connection = Connection::open(&path).unwrap();
-    connection
-        .execute_batch(
-            "DROP INDEX pevcap_imports_history;
-             DROP TABLE IF EXISTS ride_recording_preferences;
-             DROP TABLE live_capture_ble_semantic_telemetry;
-             DROP TABLE live_capture_ble_raw_telemetry_fields;
-             DROP TABLE live_capture_ble_observations;
-             DROP TABLE live_capture_location_observations;
-             DROP TABLE live_capture_events;
-             DROP TABLE live_capture_sessions;
-             PRAGMA user_version = 24;",
-        )
-        .unwrap();
-    drop(connection);
     let database = RideDatabase::open(&path).unwrap();
     expected.sort_by(|left, right| right.0.cmp(&left.0));
     let mut cursor = None;
@@ -6086,102 +5214,9 @@ fn original_capture_exports_from_sqlite_byte_identically_without_overwriting() {
 }
 
 #[test]
-fn schema_fifteen_capture_backfill_preserves_receipts_and_rides() {
-    let _guard = test_guard();
-    for with_gps in [false, true] {
-        let directory =
-            std::env::temp_dir().join(format!("cutout-capture-backfill-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&directory).unwrap();
-        let path = directory.join("ride.sqlite");
-        let source = directory.join("source.jsonl");
-        let record = if with_gps {
-            pevcap_location_record(1, 40.0, Some(3.0))
-        } else {
-            PevcapRecord::link_up(MonotonicTimestamp::new(1), None)
-        };
-        let bytes = PevcapCapture::new(pevcap_header(), vec![record])
-            .encode(PevcapEncoding::Jsonl)
-            .unwrap();
-        std::fs::write(&source, &bytes).unwrap();
-        let database = RideDatabase::open(&path).unwrap();
-        let preview = database
-            .preflight_pevcap(&source, PevcapEncoding::Jsonl)
-            .unwrap();
-        let original = database
-            .confirm_pevcap_import(&preview, 1_700_000_000_010)
-            .unwrap();
-        database.shutdown().unwrap();
-        let connection = Connection::open(&path).unwrap();
-        remove_current_bms_storage(&connection);
-        connection
-            .execute_batch(
-                "DROP TABLE pevcap_capture_chunks; DROP TABLE pevcap_captures;
-             DROP TABLE phone_alarm_preferences;
-             DROP TABLE IF EXISTS ride_recording_preferences;
-             DROP TABLE live_capture_ble_semantic_telemetry;
-             DROP TABLE live_capture_ble_raw_telemetry_fields;
-             DROP TABLE live_capture_ble_observations;
-             DROP TABLE live_capture_location_observations;
-             DROP TABLE live_capture_events;
-             DROP TABLE live_capture_sessions;
-             PRAGMA user_version = 15;",
-            )
-            .unwrap();
-        drop(connection);
-        let database = RideDatabase::open(&path).unwrap();
-        assert_eq!(
-            database
-                .pevcap_capture_chunk(&original.artifact_digest, 0)
-                .unwrap(),
-            None
-        );
-        let duplicate = database
-            .confirm_pevcap_import(&preview, 1_700_000_000_020)
-            .unwrap();
-        assert!(duplicate.duplicate);
-        assert_eq!(duplicate.ride_id, original.ride_id);
-        assert_eq!(
-            database
-                .pevcap_capture_chunk(&original.artifact_digest, 0)
-                .unwrap(),
-            Some(bytes)
-        );
-        assert_eq!(
-            database
-                .list_rides(None, QueryLimit::new(10).unwrap())
-                .unwrap()
-                .rides()
-                .len(),
-            usize::from(with_gps)
-        );
-        database.shutdown().unwrap();
-        let connection = Connection::open(&path).unwrap();
-        let imported_at: u64 = connection
-            .query_row("SELECT imported_at_ms FROM pevcap_imports", [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        assert_eq!(imported_at, 1_700_000_000_010);
-        assert!(
-            connection
-                .execute(
-                    "UPDATE pevcap_captures SET written_bytes = written_bytes - 1",
-                    []
-                )
-                .is_err()
-        );
-        drop(connection);
-        std::fs::remove_dir_all(&directory).unwrap();
-    }
-}
-
-#[test]
 fn capture_only_pevcap_import_does_not_publish_an_empty_ride() {
     let _guard = test_guard();
-    let database_path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-capture-only-db-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let database_path = temp_sqlite_path("libcutout-persistence-capture-only-db");
     let artifact_path = std::env::temp_dir().join(format!(
         "libcutout-persistence-capture-only-{}.jsonl",
         uuid::Uuid::new_v4()
@@ -6260,10 +5295,7 @@ fn capture_only_pevcap_import_does_not_publish_an_empty_ride() {
 #[test]
 fn location_only_pevcap_preflight_applies_duration_limit() {
     let _guard = test_guard();
-    let database_path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-pevcap-location-duration-db-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let database_path = temp_sqlite_path("libcutout-persistence-pevcap-location-duration-db");
     let artifact_path = std::env::temp_dir().join(format!(
         "libcutout-persistence-pevcap-location-duration-{}.jsonl",
         uuid::Uuid::new_v4()
@@ -6327,10 +5359,7 @@ fn location_only_pevcap_preflight_applies_duration_limit() {
 #[test]
 fn pevcap_confirmation_rejects_a_source_changed_after_preflight() {
     let _guard = test_guard();
-    let database_path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-changed-pevcap-db-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let database_path = temp_sqlite_path("libcutout-persistence-changed-pevcap-db");
     let artifact_path = std::env::temp_dir().join(format!(
         "libcutout-persistence-changed-pevcap-{}.jsonl",
         uuid::Uuid::new_v4()
@@ -6382,10 +5411,7 @@ fn pevcap_confirmation_rejects_a_source_changed_after_preflight() {
 #[test]
 fn pevcap_confirmation_reconciles_a_committed_finish_response_loss() {
     let _guard = test_guard();
-    let database_path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-pevcap-finish-response-loss-db-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let database_path = temp_sqlite_path("libcutout-persistence-pevcap-finish-response-loss-db");
     let artifact_path = std::env::temp_dir().join(format!(
         "libcutout-persistence-pevcap-finish-response-loss-{}.jsonl",
         uuid::Uuid::new_v4()
@@ -6541,10 +5567,7 @@ fn capture_submission_gps_snapshot_recovers_lost_publication_response() {
 #[test]
 fn duplicate_pevcap_confirmation_rejects_tampered_reviewed_facts() {
     let _guard = test_guard();
-    let database_path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-pevcap-duplicate-tampered-db-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let database_path = temp_sqlite_path("libcutout-persistence-pevcap-duplicate-tampered-db");
     let artifact_path = std::env::temp_dir().join(format!(
         "libcutout-persistence-pevcap-duplicate-tampered-{}.jsonl",
         uuid::Uuid::new_v4()
@@ -6596,10 +5619,7 @@ fn duplicate_pevcap_confirmation_rejects_tampered_reviewed_facts() {
 #[test]
 fn pevcap_confirmation_cleans_managed_artifact_when_begin_fails() {
     let _guard = test_guard();
-    let database_path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-pevcap-begin-failure-db-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let database_path = temp_sqlite_path("libcutout-persistence-pevcap-begin-failure-db");
     let artifact_path = std::env::temp_dir().join(format!(
         "libcutout-persistence-pevcap-begin-failure-{}.jsonl",
         uuid::Uuid::new_v4()
@@ -6675,10 +5695,7 @@ fn pevcap_begin_failure_preserves_preexisting_managed_artifact() {
 #[test]
 fn pevcap_preflight_rejects_artifact_and_duration_limit_overruns() {
     let _guard = test_guard();
-    let database_path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-pevcap-limits-db-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let database_path = temp_sqlite_path("libcutout-persistence-pevcap-limits-db");
     let database = RideDatabase::open(&database_path).unwrap();
     let oversized_path = std::env::temp_dir().join(format!(
         "libcutout-persistence-oversized-pevcap-{}.jsonl",
@@ -6737,10 +5754,7 @@ fn pevcap_preflight_rejects_artifact_and_duration_limit_overruns() {
 #[test]
 fn reopen_removes_abandoned_pevcap_work_and_draft_ride() {
     let _guard = test_guard();
-    let database_path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-abandoned-pevcap-db-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let database_path = temp_sqlite_path("libcutout-persistence-abandoned-pevcap-db");
     let canonical_database_path = database_path
         .parent()
         .unwrap()
@@ -6814,112 +5828,9 @@ fn reopen_removes_abandoned_pevcap_work_and_draft_ride() {
 }
 
 #[test]
-fn legacy_schema_versions_migrate_to_the_current_schema() {
-    let _guard = test_guard();
-    for version in [1_i64, 2_i64] {
-        let path = std::env::temp_dir().join(format!(
-            "libcutout-persistence-legacy-v{version}-{}.sqlite",
-            uuid::Uuid::new_v4()
-        ));
-        create_legacy_schema(&path, version);
-        let ride_id = uuid::Uuid::new_v4().to_string();
-        let connection = Connection::open(&path).unwrap();
-        connection
-            .execute(
-                "INSERT INTO rides
-                    (id, source, state, created_at_ms, updated_at_ms, point_count, distance_mm)
-                 VALUES (?1, 'live', 'saved', 10, 20, 1, 1234)",
-                [&ride_id],
-            )
-            .unwrap();
-        connection
-            .execute(
-                "INSERT INTO ride_points
-                    (ride_id, sequence, monotonic_ms, wall_clock_ms, latitude_e7,
-                     longitude_e7, horizontal_accuracy_mm, source)
-                 VALUES (?1, 0, 1, 2, 400000000, -1050000000, NULL, 'live')",
-                [&ride_id],
-            )
-            .unwrap();
-        if version >= 2 {
-            connection
-                .execute(
-                    "INSERT INTO selected_device (id, platform_identifier, updated_at_ms)
-                     VALUES (1, 'legacy-device', 42)",
-                    [],
-                )
-                .unwrap();
-        }
-        drop(connection);
-        let database = RideDatabase::open(&path)
-            .unwrap_or_else(|error| panic!("schema v{version} migration failed: {error:?}"));
-        database.shutdown().unwrap();
-
-        let connection = Connection::open(&path).unwrap();
-        let current_version: i64 = connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap();
-        assert_eq!(current_version, crate::storage::CURRENT_SCHEMA_VERSION);
-        let music_tables: i64 = connection
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_schema
-                 WHERE type = 'table' AND name IN ('ride_music_history', 'ride_music_event')",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(music_tables, 2);
-        drop(connection);
-
-        let reopened = RideDatabase::open(&path).unwrap();
-        reopened.shutdown().unwrap();
-
-        let connection = Connection::open(&path).unwrap();
-        let devices_table: String = connection
-            .query_row(
-                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'devices'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(devices_table, "devices");
-        let pevcap_table: String = connection
-            .query_row(
-                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pevcap_imports'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(pevcap_table, "pevcap_imports");
-        let persisted_ride: (String, u64, u64) = connection
-            .query_row(
-                "SELECT id, point_count, distance_mm FROM rides WHERE id = ?1",
-                [&ride_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .unwrap();
-        assert_eq!(persisted_ride, (ride_id, 1, 1234));
-        if version >= 2 {
-            let selected: String = connection
-                .query_row(
-                    "SELECT platform_identifier FROM selected_device WHERE singleton_key = ?1",
-                    [crate::storage::SelectedDeviceKey::VALUE.blob()],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            assert_eq!(selected, "legacy-device");
-        }
-        let _ = std::fs::remove_file(path);
-    }
-}
-
-#[test]
 fn newer_schema_is_rejected_without_resetting_the_database() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-newer-schema-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-newer-schema");
     let connection = Connection::open(&path).unwrap();
     connection
         .pragma_update(None, "user_version", 99_i64)
@@ -6943,10 +5854,7 @@ fn newer_schema_is_rejected_without_resetting_the_database() {
 fn bms_voltage_samples_are_durable_without_a_ride_and_duplicate_batches_are_idempotent() {
     type BmsSampleRow = (String, u64, u64, u16, Option<u16>, Option<u16>, i32);
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-bms-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-bms");
     let database = RideDatabase::open(&path).unwrap();
     let samples = [
         BmsVoltageSampleRecord::new("wheel-a", "session-a", 1, 1_000, 2_000, 45, 4_193)
@@ -7014,23 +5922,14 @@ fn bms_voltage_samples_are_durable_without_a_ride_and_duplicate_batches_are_idem
 #[test]
 fn queued_bms_samples_do_not_wait_for_a_busy_sqlite_worker() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-queued-bms-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-queued-bms");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1_000).unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
 
     let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(0);
     let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(0);
-    let location = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_001,
-        1_700_000_000_001,
-        None,
-        LocationSource::Live,
-    );
+    let location = live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, None);
     let _pending_location = database
         .enqueue_location_with_worker_gate_for_test(
             ride,
@@ -7062,10 +5961,7 @@ fn queued_bms_samples_do_not_wait_for_a_busy_sqlite_worker() {
 #[test]
 fn queued_live_ride_start_does_not_wait_for_a_busy_sqlite_worker() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-queued-live-start-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-queued-live-start");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database
         .create_started_live_ride(1_000, 100, Some("wheel-a"))
@@ -7073,13 +5969,7 @@ fn queued_live_ride_start_does_not_wait_for_a_busy_sqlite_worker() {
 
     let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(0);
     let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(0);
-    let location = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_001,
-        1_700_000_000_001,
-        None,
-        LocationSource::Live,
-    );
+    let location = live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, None);
     let _pending_location = database
         .enqueue_location_with_worker_gate_for_test(
             ride,
@@ -7115,10 +6005,7 @@ fn queued_live_ride_start_does_not_wait_for_a_busy_sqlite_worker() {
 #[test]
 fn ride_checkpoint_waits_for_preceding_location_writes() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-ride-checkpoint-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-ride-checkpoint");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database
         .create_started_live_ride(1_000, 100, Some("wheel-a"))
@@ -7126,13 +6013,7 @@ fn ride_checkpoint_waits_for_preceding_location_writes() {
 
     let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(0);
     let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(0);
-    let location = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_001,
-        1_700_000_000_001,
-        None,
-        LocationSource::Live,
-    );
+    let location = live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, None);
     let pending_location = database
         .enqueue_location_with_worker_gate_for_test(
             ride,
@@ -7170,13 +6051,7 @@ fn blocking_ride_checkpoint_waits_for_capacity_in_a_full_worker_queue() {
     let pending = database
         .enqueue_location_with_worker_gate_for_test(
             ride,
-            LocationSample::new(
-                Coordinate::from_degrees(40.0, -105.0).unwrap(),
-                1_001,
-                1_700_000_000_001,
-                None,
-                LocationSource::Live,
-            ),
+            live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, None),
             RideMapSegmentId::new(0),
             RouteTelemetryState::GpsOnly,
             entered_sender,
@@ -7228,15 +6103,7 @@ fn background_location_submission_waits_for_capacity_without_losing_the_point() 
     let _guard = test_guard();
     let (database, path) = music_test_database("full-location-queue");
     let ride = database.create_started_live_ride(1_000, 100, None).unwrap();
-    let sample = |at| {
-        LocationSample::new(
-            Coordinate::from_degrees(40.0, -105.0).unwrap(),
-            at,
-            1_700_000_000_000 + at,
-            None,
-            LocationSource::Live,
-        )
-    };
+    let sample = |at| live_sample(40.0, -105.0, at, 1_700_000_000_000 + at, None);
     let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(0);
     let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(0);
     let first = database
@@ -7316,12 +6183,12 @@ fn lifecycle_transition_succeeds_behind_sixty_four_pending_locations_on_gated_wo
     let sample = |index: u64| {
         let monotonic_ms = 1_001 + index * 1_000;
         let lat = 40.0 + f64::from(u32::try_from(index).unwrap()) * 0.000_01;
-        LocationSample::new(
-            Coordinate::from_degrees(lat, -105.0).unwrap(),
+        live_sample(
+            lat,
+            -105.0,
             monotonic_ms,
             1_700_000_000_000 + monotonic_ms,
             None,
-            LocationSource::Live,
         )
     };
     let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(0);
@@ -7369,10 +6236,7 @@ fn lifecycle_transition_succeeds_behind_sixty_four_pending_locations_on_gated_wo
 #[test]
 fn queued_ride_restore_snapshot_does_not_wait_for_a_busy_sqlite_worker() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-queued-ride-restore-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-queued-ride-restore");
     let database = RideDatabase::open(&path).unwrap();
     database
         .remember_last_connected_device("wheel-a", 1_000)
@@ -7380,13 +6244,7 @@ fn queued_ride_restore_snapshot_does_not_wait_for_a_busy_sqlite_worker() {
     let ride = database
         .create_started_live_ride(1_000, 100, Some("wheel-a"))
         .unwrap();
-    let location = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_001,
-        1_700_000_000_001,
-        None,
-        LocationSource::Live,
-    );
+    let location = live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, None);
     database.append_location(ride, location).unwrap();
 
     let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(0);
@@ -7394,13 +6252,7 @@ fn queued_ride_restore_snapshot_does_not_wait_for_a_busy_sqlite_worker() {
     let _pending_location = database
         .enqueue_location_with_worker_gate_for_test(
             ride,
-            LocationSample::new(
-                Coordinate::from_degrees(40.00001, -105.0).unwrap(),
-                1_002,
-                1_700_000_000_002,
-                None,
-                LocationSource::Live,
-            ),
+            live_sample(40.00001, -105.0, 1_002, 1_700_000_000_002, None),
             RideMapSegmentId::new(0),
             RouteTelemetryState::GpsOnly,
             entered_sender,
@@ -7430,10 +6282,7 @@ fn queued_ride_restore_snapshot_does_not_wait_for_a_busy_sqlite_worker() {
 #[test]
 fn verified_connection_admission_is_compound_and_does_not_wait_for_sqlite() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-verified-connection-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-verified-connection");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database
         .create_started_live_ride(1_000, 100, Some("wheel-a"))
@@ -7444,13 +6293,7 @@ fn verified_connection_admission_is_compound_and_does_not_wait_for_sqlite() {
 
     let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(0);
     let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(0);
-    let location = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_001,
-        1_700_000_000_001,
-        None,
-        LocationSource::Live,
-    );
+    let location = live_sample(40.0, -105.0, 1_001, 1_700_000_000_001, None);
     let _pending_location = database
         .enqueue_location_with_worker_gate_for_test(
             ride,
@@ -7514,10 +6357,7 @@ fn verified_connection_admission_is_compound_and_does_not_wait_for_sqlite() {
 #[test]
 fn verified_connection_admission_rolls_back_lifecycle_and_history_together() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-verified-connection-rollback-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-verified-connection-rollback");
     let database = RideDatabase::open(&path).unwrap();
     database
         .remember_selected_device("wheel-a", None, 1_000)
@@ -7611,10 +6451,7 @@ fn verified_connection_music_default_failure_rolls_back_new_ride_and_connection(
 #[test]
 fn unselected_verified_connection_skips_automatic_lifecycle_mutations() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-unselected-connection-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-unselected-connection");
     let database = RideDatabase::open(&path).unwrap();
     database
         .remember_selected_device("wheel-a", None, 1_000)
@@ -7657,10 +6494,7 @@ fn unselected_verified_connection_skips_automatic_lifecycle_mutations() {
 #[test]
 fn unselected_verified_connection_uses_its_metadata_branch_without_starting_a_ride() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-unselected-metadata-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-unselected-metadata");
     let database = RideDatabase::open(&path).unwrap();
     database
         .remember_selected_device("wheel-a", None, 1_000)
@@ -7718,10 +6552,7 @@ fn unselected_verified_connection_uses_its_metadata_branch_without_starting_a_ri
 #[test]
 fn bms_voltage_constructor_requires_distinct_event_identities_for_successive_samples() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-bms-events-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-bms-events");
     let database = RideDatabase::open(&path).unwrap();
     let samples = [
         BmsVoltageSampleRecord::new("wheel-a", "session-a", 1, 1_000, 2_000, 45, 4_177).unwrap(),
@@ -7752,196 +6583,9 @@ fn bms_voltage_constructor_requires_distinct_event_identities_for_successive_sam
 }
 
 #[test]
-fn version_20_database_adds_device_scoped_bms_history_without_resetting_existing_data() {
-    let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-bms-migration-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
-    let connection = Connection::open(&path).unwrap();
-    crate::storage::create_current_schema(&connection).unwrap();
-    remove_current_bms_storage(&connection);
-    connection
-        .execute_batch(
-            "DROP TABLE last_connected_device;
-             DROP TABLE phone_alarm_preferences;
-             PRAGMA application_id = 1129665615;
-             DROP TABLE IF EXISTS ride_recording_preferences; PRAGMA user_version = 20;",
-        )
-        .unwrap();
-    drop(connection);
-
-    let database = RideDatabase::open(&path).unwrap();
-    database.shutdown().unwrap();
-
-    let connection = Connection::open(&path).unwrap();
-    let version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, crate::storage::CURRENT_SCHEMA_VERSION);
-    let object_type: String = connection
-        .query_row(
-            "SELECT type FROM sqlite_schema WHERE name = 'bms_voltage_samples'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(object_type, "view");
-    for table in ["bms_devices", "bms_sessions", "bms_cell_samples"] {
-        assert!(
-            connection
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
-                    [table],
-                    |row| row.get::<_, bool>(0),
-                )
-                .unwrap(),
-            "normalized BMS storage table {table} exists"
-        );
-    }
-    drop(connection);
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
-fn version_21_bms_history_preserves_existing_samples_with_legacy_event_identities() {
-    let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-bms-v21-migration-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
-    let connection = Connection::open(&path).unwrap();
-    crate::storage::create_current_schema(&connection).unwrap();
-    remove_current_bms_storage(&connection);
-    connection
-        .execute_batch(
-            "DROP TABLE last_connected_device;
-             CREATE TABLE bms_voltage_samples (
-                 device_identity TEXT NOT NULL,
-                 monotonic_ms INTEGER NOT NULL,
-                 wall_clock_ms INTEGER NOT NULL,
-                 observation_index INTEGER NOT NULL,
-                 pack_index INTEGER,
-                 pack_observation_index INTEGER,
-                 millivolts INTEGER NOT NULL,
-                 PRIMARY KEY (device_identity, monotonic_ms, wall_clock_ms, observation_index)
-             );
-             INSERT INTO bms_voltage_samples
-                 (device_identity, monotonic_ms, wall_clock_ms, observation_index,
-                  pack_index, pack_observation_index, millivolts)
-             VALUES ('wheel-a', 1000, 2000, 45, 1, 15, 4193);
-             PRAGMA application_id = 1129665615;
-             DROP TABLE IF EXISTS ride_recording_preferences; PRAGMA user_version = 21;",
-        )
-        .unwrap();
-    drop(connection);
-
-    let database = RideDatabase::open(&path).unwrap();
-    database.shutdown().unwrap();
-
-    let connection = Connection::open(&path).unwrap();
-    assert!(
-        connection
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_schema
-                 WHERE type = 'table' AND name = 'last_connected_device')",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-            .unwrap()
-    );
-    let sample: (String, u64, u64, u16, Option<u16>, Option<u16>, i32) = connection
-        .query_row(
-            "SELECT session_identifier, event_sequence, monotonic_ms, observation_index,
-                    pack_index, pack_observation_index, millivolts
-             FROM bms_voltage_samples",
-            [],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                ))
-            },
-        )
-        .unwrap();
-    assert_eq!(
-        sample,
-        ("legacy".to_owned(), 1, 1_000, 45, Some(1), Some(15), 4_193)
-    );
-    drop(connection);
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
-fn version_20_database_with_v21_bms_shape_runs_the_remaining_migrations() {
-    let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-bms-v20-shortcut-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
-    let connection = Connection::open(&path).unwrap();
-    crate::storage::create_current_schema(&connection).unwrap();
-    remove_current_bms_storage(&connection);
-    connection
-        .execute_batch(
-            "DROP TABLE last_connected_device;
-             CREATE TABLE bms_voltage_samples (
-                 device_identity TEXT NOT NULL,
-                 session_identifier TEXT NOT NULL,
-                 event_sequence INTEGER NOT NULL,
-                 monotonic_ms INTEGER NOT NULL,
-                 wall_clock_ms INTEGER NOT NULL,
-                 observation_index INTEGER NOT NULL,
-                 pack_index INTEGER,
-                 pack_observation_index INTEGER,
-                 millivolts INTEGER NOT NULL,
-                 PRIMARY KEY (device_identity, session_identifier, event_sequence, observation_index)
-             );
-             PRAGMA application_id = 1129665615;
-             DROP TABLE IF EXISTS ride_recording_preferences; PRAGMA user_version = 20;",
-        )
-        .unwrap();
-    drop(connection);
-
-    let database = RideDatabase::open(&path).unwrap();
-    database.shutdown().unwrap();
-
-    let connection = Connection::open(&path).unwrap();
-    assert_eq!(
-        connection
-            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-            .unwrap(),
-        crate::storage::CURRENT_SCHEMA_VERSION
-    );
-    assert!(
-        connection
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_schema
-                 WHERE type = 'table' AND name = 'last_connected_device')",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-            .unwrap()
-    );
-    drop(connection);
-
-    let reopened = RideDatabase::open(&path).unwrap();
-    reopened.shutdown().unwrap();
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
 fn database_indexes_trails_and_map_points_with_rtree() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-spatial-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-spatial");
     let database = RideDatabase::open(&path).unwrap();
     if !database.capabilities().unwrap().has_rtree() {
         database.shutdown().unwrap();
@@ -7971,10 +6615,7 @@ fn database_indexes_trails_and_map_points_with_rtree() {
             .points(),
         points.points()
     );
-    let backup_path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-backup-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let backup_path = temp_sqlite_path("libcutout-persistence-backup");
     database.backup_to(&backup_path).unwrap();
     assert!(backup_path.is_file());
     let ride = database.create_ride(RideSource::Live, 1).unwrap();
@@ -8006,10 +6647,7 @@ fn spatial_queries_validate_page_and_cross_the_antimeridian() {
         Err(StorageError::InvalidGeographicBounds)
     ));
 
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-antimeridian-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-antimeridian");
     let database = RideDatabase::open(&path).unwrap();
     if !database.capabilities().unwrap().has_rtree() {
         database.shutdown().unwrap();
@@ -8045,13 +6683,13 @@ fn spatial_queries_validate_page_and_cross_the_antimeridian() {
 #[test]
 fn database_rejects_an_unrelated_current_version_schema() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-unrelated-schema-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-unrelated-schema");
     let connection = Connection::open(&path).unwrap();
     connection
-        .execute_batch("CREATE TABLE unrelated (id INTEGER); PRAGMA user_version = 3;")
+        .execute_batch(&format!(
+            "CREATE TABLE unrelated (id INTEGER); PRAGMA user_version = {};",
+            crate::storage::CURRENT_SCHEMA_VERSION
+        ))
         .unwrap();
     drop(connection);
 
@@ -8192,184 +6830,9 @@ fn spatial_domain_ids_are_uuid_backed_and_rtree_keys_are_internal() {
 }
 
 #[test]
-fn schema_v13_spatial_rows_migrate_without_integer_domain_ids() {
-    let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-spatial-identity-migration-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
-    let connection = Connection::open(&path).unwrap();
-    crate::storage::create_current_schema(&connection).unwrap();
-    remove_current_bms_storage(&connection);
-    connection
-        .execute_batch(
-            "PRAGMA foreign_keys = OFF;
-             DROP TABLE map_points_rtree;
-             DROP TABLE map_point_spatial_keys;
-             DROP TABLE map_points;
-             DROP TABLE trail_segments_rtree;
-             DROP TABLE trail_segment_spatial_keys;
-             DROP TABLE trail_segments;
-             CREATE TABLE trail_segments (
-                 id INTEGER PRIMARY KEY,
-                 trail_id TEXT NOT NULL REFERENCES trails(id) ON DELETE CASCADE,
-                 sequence INTEGER NOT NULL,
-                 start_lat_e7 INTEGER NOT NULL,
-                 start_lon_e7 INTEGER NOT NULL,
-                 end_lat_e7 INTEGER NOT NULL,
-                 end_lon_e7 INTEGER NOT NULL,
-                 UNIQUE (trail_id, sequence)
-             );
-             CREATE VIRTUAL TABLE trail_segments_rtree
-                 USING rtree_i32(id, min_lat_e7, max_lat_e7, min_lon_e7, max_lon_e7);
-             CREATE TABLE map_points (
-                 id INTEGER PRIMARY KEY,
-                 name TEXT NOT NULL,
-                 latitude_e7 INTEGER NOT NULL,
-                 longitude_e7 INTEGER NOT NULL
-             );
-             CREATE VIRTUAL TABLE map_points_rtree
-                 USING rtree_i32(id, min_lat_e7, max_lat_e7, min_lon_e7, max_lon_e7);
-             INSERT INTO trails (id, name)
-             VALUES ('00000000-0000-0000-0000-000000000001', 'Legacy trail');
-             INSERT INTO trail_segments
-                 (id, trail_id, sequence, start_lat_e7, start_lon_e7, end_lat_e7, end_lon_e7)
-             VALUES (7, '00000000-0000-0000-0000-000000000001', 0,
-                     400000000, -1050000000, 400010000, -1050010000);
-             INSERT INTO map_points (id, name, latitude_e7, longitude_e7)
-             VALUES (11, 'Legacy point', 400000000, -1050000000);
-             INSERT INTO trail_segments_rtree
-                 VALUES (7, 400000000, 400010000, -1050010000, -1050000000);
-             INSERT INTO map_points_rtree
-                 VALUES (11, 400000000, 400000000, -1050000000, -1050000000);
-             PRAGMA application_id = 1129665615;
-             DROP TABLE pevcap_capture_chunks;
-             DROP TABLE pevcap_captures;
-             DROP TABLE phone_alarm_preferences;
-             DROP TABLE IF EXISTS ride_recording_preferences; PRAGMA user_version = 13;",
-        )
-        .unwrap();
-    drop(connection);
-
-    let database = RideDatabase::open(&path).unwrap();
-    let bounds = GeoBounds::new(39.9, 40.1, -105.1, -104.9).unwrap();
-    assert_eq!(
-        database
-            .trail_segments_in_bounds(bounds, None, QueryLimit::new(10).unwrap())
-            .unwrap()
-            .segments()
-            .len(),
-        1
-    );
-    let points = database
-        .map_points_in_bounds(bounds, None, QueryLimit::new(10).unwrap())
-        .unwrap();
-    assert_eq!(points.points().len(), 1);
-    assert_eq!(points.points()[0].name, "Legacy point");
-    assert_ne!(points.points()[0].id.uuid(), uuid::Uuid::nil());
-    database.shutdown().unwrap();
-
-    let connection = Connection::open(&path).unwrap();
-    let version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, crate::storage::CURRENT_SCHEMA_VERSION);
-    let rtree_id: i64 = connection
-        .query_row(
-            "SELECT rtree_id FROM trail_segment_spatial_keys",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(rtree_id, 7);
-    let point_id_type: String = connection
-        .query_row(
-            "SELECT type FROM pragma_table_info('map_points') WHERE name = 'id'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(point_id_type, "BLOB");
-    drop(connection);
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
-fn schema_v12_singleton_rows_migrate_to_uuid_keys_without_data_loss() {
-    let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-singleton-key-migration-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
-    let connection = Connection::open(&path).unwrap();
-    crate::storage::create_current_schema(&connection).unwrap();
-    remove_current_bms_storage(&connection);
-    connection
-        .execute_batch(
-            "DROP TABLE selected_device;
-             DROP TABLE ride_session_marker;
-             CREATE TABLE selected_device (
-                 id INTEGER PRIMARY KEY CHECK (id = 1),
-                 platform_identifier TEXT NOT NULL,
-                 updated_at_ms INTEGER NOT NULL
-             );
-             CREATE TABLE ride_session_marker (
-                 id INTEGER PRIMARY KEY CHECK (id = 1),
-                 marker BLOB NOT NULL
-             );
-             INSERT INTO selected_device (id, platform_identifier, updated_at_ms)
-             VALUES (1, 'corebluetooth-a', 42);
-             INSERT INTO ride_session_marker (id, marker) VALUES (1, X'010203');
-             PRAGMA application_id = 1129665615;
-             DROP TABLE pevcap_capture_chunks;
-             DROP TABLE pevcap_captures;
-             DROP TABLE phone_alarm_preferences;
-             DROP TABLE IF EXISTS ride_recording_preferences; PRAGMA user_version = 12;",
-        )
-        .unwrap();
-    drop(connection);
-
-    let database = RideDatabase::open(&path).unwrap();
-    assert_eq!(
-        database.selected_device().unwrap().as_deref(),
-        Some("corebluetooth-a")
-    );
-    assert_eq!(database.ride_session_marker().unwrap(), Some(vec![1, 2, 3]));
-    database.shutdown().unwrap();
-
-    let connection = Connection::open(&path).unwrap();
-    let version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, crate::storage::CURRENT_SCHEMA_VERSION);
-    let selected_key_length: u64 = connection
-        .query_row(
-            "SELECT length(singleton_key) FROM selected_device",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(selected_key_length, 16);
-    assert!(
-        !connection
-            .prepare("PRAGMA table_info(selected_device)")
-            .unwrap()
-            .query_map([], |row| row.get::<_, String>(1))
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap()
-            .contains(&"id".to_owned())
-    );
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
 fn reopen_recovers_recording_rides_and_reports_them_in_bootstrap() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-recovery-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-recovery");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 10).unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
@@ -8393,10 +6856,7 @@ fn reopen_recovers_recording_rides_and_reports_them_in_bootstrap() {
 #[test]
 fn settling_a_recovered_ride_and_replacement_is_atomic() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-recovery-replacement-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-recovery-replacement");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 10).unwrap();
     database.transition_at(ride, RideEvent::Start, 100).unwrap();
@@ -8422,22 +6882,13 @@ fn settling_a_recovered_ride_and_replacement_is_atomic() {
 #[test]
 fn expired_interrupted_ride_duration_ends_at_its_last_recorded_point() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-recovery-last-point-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-recovery-last-point");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1_000).unwrap();
     database
         .transition_at(ride, RideEvent::Start, 1_000)
         .unwrap();
-    let point = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        10_000,
-        1_700_000_010_000,
-        None,
-        LocationSource::Live,
-    );
+    let point = live_sample(40.0, -105.0, 10_000, 1_700_000_010_000, None);
     assert_eq!(
         database.append_location(ride, point).unwrap(),
         LocationAdmission::Accepted
@@ -8486,22 +6937,13 @@ fn expired_interrupted_ride_duration_ends_at_its_last_recorded_point() {
 #[test]
 fn expired_interrupted_ride_does_not_subtract_a_pause_after_its_last_point() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-recovery-last-point-pause-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-recovery-last-point-pause");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1_000).unwrap();
     database
         .transition_at(ride, RideEvent::Start, 1_000)
         .unwrap();
-    let point = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        10_000,
-        1_700_000_010_000,
-        None,
-        LocationSource::Live,
-    );
+    let point = live_sample(40.0, -105.0, 10_000, 1_700_000_010_000, None);
     assert_eq!(
         database.append_location(ride, point).unwrap(),
         LocationAdmission::Accepted
@@ -8530,10 +6972,7 @@ fn expired_interrupted_ride_does_not_subtract_a_pause_after_its_last_point() {
 #[test]
 fn expired_interrupted_ride_without_a_recorded_point_keeps_legacy_duration() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-recovery-no-point-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-recovery-no-point");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1_000).unwrap();
     database
@@ -8570,22 +7009,13 @@ fn expired_interrupted_ride_without_a_recorded_point_keeps_legacy_duration() {
 #[test]
 fn expired_paused_interrupted_ride_uses_pause_boundary_instead_of_point_checkpoint() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-recovery-explicit-pause-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-recovery-explicit-pause");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1_000).unwrap();
     database
         .transition_at(ride, RideEvent::Start, 1_000)
         .unwrap();
-    let point = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        10_000,
-        1_700_000_010_000,
-        None,
-        LocationSource::Live,
-    );
+    let point = live_sample(40.0, -105.0, 10_000, 1_700_000_010_000, None);
     assert_eq!(
         database.append_location(ride, point).unwrap(),
         LocationAdmission::Accepted
@@ -8622,22 +7052,13 @@ fn expired_paused_interrupted_ride_uses_pause_boundary_instead_of_point_checkpoi
 #[test]
 fn failed_recovered_settlement_rolls_back_and_can_retry_with_point_checkpoint() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-recovery-checkpoint-retry-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-recovery-checkpoint-retry");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1_000).unwrap();
     database
         .transition_at(ride, RideEvent::Start, 1_000)
         .unwrap();
-    let point = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        10_000,
-        1_700_000_010_000,
-        None,
-        LocationSource::Live,
-    );
+    let point = live_sample(40.0, -105.0, 10_000, 1_700_000_010_000, None);
     assert_eq!(
         database.append_location(ride, point).unwrap(),
         LocationAdmission::Accepted
@@ -8673,22 +7094,13 @@ fn failed_recovered_settlement_rolls_back_and_can_retry_with_point_checkpoint() 
 #[test]
 fn generic_interrupted_save_keeps_the_recorded_lifecycle_duration() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-generic-interrupted-save-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-generic-interrupted-save");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1_000).unwrap();
     database
         .transition_at(ride, RideEvent::Start, 1_000)
         .unwrap();
-    let point = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        10_000,
-        1_700_000_010_000,
-        None,
-        LocationSource::Live,
-    );
+    let point = live_sample(40.0, -105.0, 10_000, 1_700_000_010_000, None);
     assert_eq!(
         database.append_location(ride, point).unwrap(),
         LocationAdmission::Accepted
@@ -8711,22 +7123,13 @@ fn generic_interrupted_save_keeps_the_recorded_lifecycle_duration() {
 #[test]
 fn accepted_live_point_with_unknown_duration_clears_prior_checkpoint() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-checkpoint-clearing-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-checkpoint-clearing");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1_000).unwrap();
     database
         .transition_at(ride, RideEvent::Start, 1_000)
         .unwrap();
-    let first_point = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        10_000,
-        1_700_000_010_000,
-        None,
-        LocationSource::Live,
-    );
+    let first_point = live_sample(40.0, -105.0, 10_000, 1_700_000_010_000, None);
     assert_eq!(
         database.append_location(ride, first_point).unwrap(),
         LocationAdmission::Accepted
@@ -8749,13 +7152,7 @@ fn accepted_live_point_with_unknown_duration_clears_prior_checkpoint() {
         )
         .unwrap();
     drop(connection);
-    let second_point = LocationSample::new(
-        Coordinate::from_degrees(40.0001, -105.0).unwrap(),
-        11_000,
-        1_700_000_011_000,
-        None,
-        LocationSource::Live,
-    );
+    let second_point = live_sample(40.0001, -105.0, 11_000, 1_700_000_011_000, None);
     assert_eq!(
         database.append_location(ride, second_point).unwrap(),
         LocationAdmission::Accepted
@@ -8775,22 +7172,13 @@ fn accepted_live_point_with_unknown_duration_clears_prior_checkpoint() {
 #[test]
 fn invalid_recovered_point_checkpoint_is_rejected_without_settlement() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-invalid-checkpoint-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-invalid-checkpoint");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 1_000).unwrap();
     database
         .transition_at(ride, RideEvent::Start, 1_000)
         .unwrap();
-    let point = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        10_000,
-        1_700_000_010_000,
-        None,
-        LocationSource::Live,
-    );
+    let point = live_sample(40.0, -105.0, 10_000, 1_700_000_010_000, None);
     assert_eq!(
         database.append_location(ride, point).unwrap(),
         LocationAdmission::Accepted
@@ -8824,10 +7212,7 @@ fn invalid_recovered_point_checkpoint_is_rejected_without_settlement() {
 #[test]
 fn ride_history_and_route_queries_are_stably_bounded() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-bounded-history-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-bounded-history");
     let database = RideDatabase::open(&path).unwrap();
     let mut rides = Vec::new();
     for created_at in [10_u64, 20, 30] {
@@ -8856,12 +7241,12 @@ fn ride_history_and_route_queries_are_stably_bounded() {
     let ride = database.create_ride(RideSource::Live, 40).unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
     for sequence in 0_u32..3 {
-        let sample = LocationSample::new(
-            Coordinate::from_degrees(40.0 + f64::from(sequence) / 10_000.0, -105.0).unwrap(),
+        let sample = live_sample(
+            40.0 + f64::from(sequence) / 10_000.0,
+            -105.0,
             u64::from(sequence + 1) * 1_000,
             1_700_000_000_000 + u64::from(sequence + 1) * 1_000,
             None,
-            LocationSource::Live,
         );
         assert_eq!(
             database.append_location(ride, sample).unwrap(),
@@ -8886,10 +7271,7 @@ fn ride_history_and_route_queries_are_stably_bounded() {
 #[test]
 fn expired_durable_route_projection_returns_a_typed_deadline() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-route-projection-deadline-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-route-projection-deadline");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 40).unwrap();
     let cancellation = RouteProjectionCancellation::with_deadline(
@@ -8916,10 +7298,7 @@ fn expired_durable_route_projection_returns_a_typed_deadline() {
 #[test]
 fn cancelled_in_flight_route_projection_leaves_worker_usable() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-route-projection-recovery-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-route-projection-recovery");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 40).unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
@@ -8975,13 +7354,7 @@ fn cancelled_in_flight_route_projection_leaves_worker_usable() {
     assert!(matches!(error, StorageError::Cancelled));
 
     assert!(database.find_ride(ride).unwrap().is_some());
-    let next_sample = LocationSample::new(
-        Coordinate::from_degrees(40.001, -105.0).unwrap(),
-        5_000,
-        1_700_000_005_000,
-        None,
-        LocationSource::Live,
-    );
+    let next_sample = live_sample(40.001, -105.0, 5_000, 1_700_000_005_000, None);
     assert_eq!(
         database.append_location(ride, next_sample).unwrap(),
         LocationAdmission::Accepted
@@ -8994,10 +7367,7 @@ fn cancelled_in_flight_route_projection_leaves_worker_usable() {
 #[test]
 fn durable_history_context_projection_excludes_selected_and_bounds_each_route() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-history-context-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-history-context");
     let database = RideDatabase::open(&path).unwrap();
     let mut rides = Vec::new();
     for ride_index in 0..3_u64 {
@@ -9057,10 +7427,7 @@ fn durable_history_context_projection_excludes_selected_and_bounds_each_route() 
 #[test]
 fn durable_history_context_projection_reports_aggregate_budget_omissions() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-history-context-budget-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-history-context-budget");
     let database = RideDatabase::open(&path).unwrap();
     for ride_index in 0..3_u64 {
         let ride = database
@@ -9109,10 +7476,7 @@ fn durable_history_context_projection_reports_aggregate_budget_omissions() {
 #[test]
 fn filtered_ride_history_queries_stay_rust_owned_and_bounded() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-filtered-history-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-filtered-history");
     let database = RideDatabase::open(&path).unwrap();
     let first = database.create_ride(RideSource::Live, 10).unwrap();
     let second = database.create_ride(RideSource::Live, 20).unwrap();
@@ -9207,10 +7571,7 @@ fn filtered_ride_history_queries_stay_rust_owned_and_bounded() {
 #[test]
 fn filtered_single_ride_lookup_retains_matching_rows_beyond_the_first_page() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-filtered-single-ride-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-filtered-single-ride");
     let database = RideDatabase::open(&path).unwrap();
     let selected = database.create_ride(RideSource::Live, 10).unwrap();
     let newer_matching = database.create_ride(RideSource::Live, 20).unwrap();
@@ -9267,10 +7628,7 @@ fn filtered_single_ride_lookup_retains_matching_rows_beyond_the_first_page() {
 #[test]
 fn history_distance_filter_excludes_short_rides_before_pagination() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-history-distance-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-history-distance");
     let database = RideDatabase::open(&path).unwrap();
     let (above, exact, below, newer_above) = create_history_distance_fixtures(&database);
 
@@ -9426,10 +7784,7 @@ fn create_history_distance_fixtures(database: &RideDatabase) -> (RideId, RideId,
 #[test]
 fn rolling_ride_history_window_includes_recent_days_and_its_inclusive_boundary() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-rolling-history-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-rolling-history");
     let database = RideDatabase::open(&path).unwrap();
 
     // October 2, 2026 UTC minus 30 * 24 hours. A ride from September 27
@@ -9473,10 +7828,7 @@ fn rolling_ride_history_window_includes_recent_days_and_its_inclusive_boundary()
 #[test]
 fn filtered_history_escapes_like_wildcards() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-filtered-wildcards-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-filtered-wildcards");
     let database = RideDatabase::open(&path).unwrap();
     let wildcard_decoy = database.create_ride(RideSource::Live, 30).unwrap();
     let wildcard_literal = database.create_ride(RideSource::Live, 40).unwrap();
@@ -9528,64 +7880,9 @@ fn filtered_history_escapes_like_wildcards() {
 }
 
 #[test]
-fn version_eight_migration_adds_monotonic_ride_start_column() {
-    let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-legacy-v8-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
-    let connection = Connection::open(&path).unwrap();
-    crate::storage::create_current_schema(&connection).unwrap();
-    remove_current_bms_storage(&connection);
-    connection
-        .execute_batch(
-            "
-            ALTER TABLE rides DROP COLUMN monotonic_created_at_ms;
-            ALTER TABLE rides DROP COLUMN monotonic_last_event_ms;
-            ALTER TABLE rides DROP COLUMN paused_at_ms;
-            ALTER TABLE rides DROP COLUMN paused_duration_ms;
-            ALTER TABLE rides DROP COLUMN completed_duration_ms;
-            DROP TABLE devices;
-            PRAGMA application_id = 1129665615;
-            DROP TABLE pevcap_capture_chunks;
-            DROP TABLE pevcap_captures;
-            DROP TABLE phone_alarm_preferences;
-            DROP TABLE IF EXISTS ride_recording_preferences; PRAGMA user_version = 8;
-            ",
-        )
-        .unwrap();
-    drop(connection);
-
-    let database = RideDatabase::open(&path).unwrap();
-    database.shutdown().unwrap();
-
-    let connection = Connection::open(&path).unwrap();
-    let version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    let has_monotonic_start: bool = connection
-        .query_row(
-            "SELECT EXISTS(
-                 SELECT 1 FROM pragma_table_info('rides')
-                 WHERE name = 'monotonic_created_at_ms'
-             )",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(version, crate::storage::CURRENT_SCHEMA_VERSION);
-    assert!(has_monotonic_start);
-
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
 fn ride_history_excludes_explicitly_discarded_rides() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-discarded-history-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-discarded-history");
     let database = RideDatabase::open(&path).unwrap();
     let discarded = database.create_ride(RideSource::Live, 10).unwrap();
     database.transition(discarded, RideEvent::Start).unwrap();
@@ -9614,10 +7911,7 @@ fn ride_history_excludes_explicitly_discarded_rides() {
 #[test]
 fn ride_history_persists_map_association_metadata() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-map-metadata-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-map-metadata");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 10).unwrap();
     database
@@ -9650,20 +7944,11 @@ fn ride_history_persists_map_association_metadata() {
 #[test]
 fn route_points_persist_telemetry_provenance() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-map-telemetry-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-map-telemetry");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 10).unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        11,
-        1_700_000_000_011,
-        Some(3_000),
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 11, 1_700_000_000_011, Some(3_000));
     database
         .append_location_with_segment_and_telemetry(
             ride,
@@ -9687,21 +7972,18 @@ fn route_points_persist_telemetry_provenance() {
 #[test]
 fn route_projection_is_bounded_viewport_aware_and_cancellable() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-route-projection-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-route-projection");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 10).unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
     for sequence in 0_u32..100 {
         let sequence_ms = u64::from(sequence);
-        let sample = LocationSample::new(
-            Coordinate::from_degrees(40.0 + f64::from(sequence) / 1_000_000.0, -105.0).unwrap(),
+        let sample = live_sample(
+            40.0 + f64::from(sequence) / 1_000_000.0,
+            -105.0,
             1_000 + sequence_ms * 1_000,
             1_700_000_000_000 + sequence_ms * 1_000,
             None,
-            LocationSource::Live,
         );
         assert_eq!(
             database.append_location(ride, sample).unwrap(),
@@ -9780,22 +8062,13 @@ fn route_projection_is_bounded_viewport_aware_and_cancellable() {
 #[test]
 fn route_projection_revision_changes_when_points_share_a_wall_clock_timestamp() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-route-projection-revision-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-route-projection-revision");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 10).unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
 
     for (monotonic_ms, latitude) in [(1_000, 40.0), (2_000, 40.00001)] {
-        let sample = LocationSample::new(
-            Coordinate::from_degrees(latitude, -105.0).unwrap(),
-            monotonic_ms,
-            1_700_000_000_000,
-            None,
-            LocationSource::Live,
-        );
+        let sample = live_sample(latitude, -105.0, monotonic_ms, 1_700_000_000_000, None);
         assert_eq!(
             database.append_location(ride, sample).unwrap(),
             LocationAdmission::Accepted
@@ -9820,21 +8093,18 @@ fn route_projection_revision_changes_when_points_share_a_wall_clock_timestamp() 
 #[test]
 fn route_projection_camera_bounds_include_points_omitted_by_display_lod() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-route-camera-bounds-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-route-camera-bounds");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 10).unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
 
     for (sequence, latitude) in [(0_u64, 40.0), (1, 40.01), (2, 40.0)] {
-        let sample = LocationSample::new(
-            Coordinate::from_degrees(latitude, -105.0).unwrap(),
+        let sample = live_sample(
+            latitude,
+            -105.0,
             1_000 + sequence * 60_000,
             1_700_000_000_000 + sequence * 60_000,
             None,
-            LocationSource::Live,
         );
         assert_eq!(
             database.append_location(ride, sample).unwrap(),
@@ -9866,33 +8136,24 @@ fn route_projection_camera_bounds_include_points_omitted_by_display_lod() {
 #[test]
 fn route_projection_preserves_each_segment_metadata() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-segment-projection-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-segment-projection");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 10).unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
 
-    let first = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_000,
-        1_700_000_000_000,
-        None,
-        LocationSource::Live,
-    );
+    let first = live_sample(40.0, -105.0, 1_000, 1_700_000_000_000, None);
     assert_eq!(
         database
             .append_location_with_segment(ride, first, 0)
             .unwrap(),
         LocationAdmission::Accepted
     );
-    let second = LocationSample::new(
-        Coordinate::from_degrees(40.000_01, -105.0).unwrap(),
+    let second = live_sample(
+        40.000_01,
+        -105.0,
         1_001 + MAX_GAP_MILLISECONDS,
         1_700_000_000_001 + MAX_GAP_MILLISECONDS,
         None,
-        LocationSource::Live,
     );
     assert_eq!(
         database
@@ -9942,20 +8203,11 @@ fn route_projection_preserves_each_segment_metadata() {
 #[test]
 fn route_projection_ignores_empty_segment_rows() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-empty-segment-projection-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-empty-segment-projection");
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_ride(RideSource::Live, 10).unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_000,
-        1_700_000_000_000,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 1_000, 1_700_000_000_000, None);
     assert_eq!(
         database.append_location(ride, sample).unwrap(),
         LocationAdmission::Accepted
@@ -9993,13 +8245,9 @@ fn route_projection_ignores_empty_segment_rows() {
 }
 
 #[test]
-fn migrated_ride_tables_enforce_the_current_constraints() {
+fn ride_tables_enforce_the_current_constraints() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-migrated-constraints-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
-    create_legacy_schema(&path, 1);
+    let path = temp_sqlite_path("libcutout-persistence-constraints");
     let database = RideDatabase::open(&path).unwrap();
     database.shutdown().unwrap();
 
@@ -10555,32 +8803,23 @@ fn lowering_music_history_policy_redacts_existing_display_metadata() {
 #[test]
 fn recovery_metadata_preserves_background_gaps_without_route_projection() {
     let _guard = test_guard();
-    let path = std::env::temp_dir().join(format!(
-        "libcutout-persistence-background-gap-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
+    let path = temp_sqlite_path("libcutout-persistence-background-gap");
     let database = RideDatabase::open(&path).expect("database opens");
     let ride = database.create_ride(RideSource::Live, 10).unwrap();
     database.transition(ride, RideEvent::Start).unwrap();
-    let first = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_000,
-        1_700_000_000_000,
-        None,
-        LocationSource::Live,
-    );
+    let first = live_sample(40.0, -105.0, 1_000, 1_700_000_000_000, None);
     assert_eq!(
         database
             .append_location_with_segment(ride, first, 0)
             .unwrap(),
         LocationAdmission::Accepted
     );
-    let after_gap = LocationSample::new(
-        Coordinate::from_degrees(40.000_01, -105.0).unwrap(),
+    let after_gap = live_sample(
+        40.000_01,
+        -105.0,
         1_001 + MAX_GAP_MILLISECONDS,
         1_700_000_000_001 + MAX_GAP_MILLISECONDS,
         None,
-        LocationSource::Live,
     );
     assert_eq!(
         database
@@ -10788,13 +9027,7 @@ fn discarding_a_stopped_complete_moving_time_checkpoint_preserves_closed_totals(
     let ride = creation.ride_id();
 
     for (at_ms, latitude) in [(1_000_u64, 40.0), (2_000, 40.0001)] {
-        let sample = LocationSample::new(
-            Coordinate::from_degrees(latitude, -105.0).unwrap(),
-            at_ms,
-            1_700_000_000_000 + at_ms,
-            None,
-            LocationSource::Live,
-        );
+        let sample = live_sample(latitude, -105.0, at_ms, 1_700_000_000_000 + at_ms, None);
         let result = database
             .queue_location_with_moving_time(
                 ride,
@@ -11058,13 +9291,7 @@ fn moving_time_expired_recovery_uses_last_point_prefix() {
             )
             .unwrap();
     }
-    let point = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        2_000,
-        1_700_000_002_000,
-        None,
-        LocationSource::Live,
-    );
+    let point = live_sample(40.0, -105.0, 2_000, 1_700_000_002_000, None);
     let result = database
         .queue_location_with_moving_time(
             ride_with_prefix,
@@ -11218,13 +9445,7 @@ fn elapsed_time_point_receipt_advances_without_moving_evidence() {
     let ride = database
         .create_started_live_ride(1_000, 1_000, None)
         .unwrap();
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_060,
-        1_700_000_000_060,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 1_060, 1_700_000_000_060, None);
     database
         .queue_location(
             ride,
@@ -11259,13 +9480,7 @@ fn elapsed_time_restart_marks_prefix_partial_without_counting_unknown_gap() {
     let path = music_test_path();
     let database = RideDatabase::open(&path).unwrap();
     let ride = database.create_started_live_ride(0, 0, None).unwrap();
-    let first_point = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        60,
-        1_700_000_000_060,
-        None,
-        LocationSource::Live,
-    );
+    let first_point = live_sample(40.0, -105.0, 60, 1_700_000_000_060, None);
     database
         .queue_location(
             ride,
@@ -11289,13 +9504,7 @@ fn elapsed_time_restart_marks_prefix_partial_without_counting_unknown_gap() {
             duration: cutout_ride_maps::ElapsedTimeMilliseconds::new(60),
         }
     );
-    let resumed_point = LocationSample::new(
-        Coordinate::from_degrees(40.0001, -105.0).unwrap(),
-        1_000,
-        1_700_000_001_000,
-        None,
-        LocationSource::Live,
-    );
+    let resumed_point = live_sample(40.0001, -105.0, 1_000, 1_700_000_001_000, None);
     database
         .queue_location(
             ride,
@@ -11375,13 +9584,7 @@ fn moving_time_expired_recovery_is_unavailable_without_reconstructible_prefix() 
             )),
         )
         .unwrap();
-    let older_point = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        11_000,
-        1_700_000_011_000,
-        None,
-        LocationSource::Live,
-    );
+    let older_point = live_sample(40.0, -105.0, 11_000, 1_700_000_011_000, None);
     let result = database
         .queue_location_with_moving_time(
             ride_without_prefix,
@@ -11449,13 +9652,7 @@ fn moving_time_location_and_checkpoint_roll_back_together_then_retry_once() {
              BEGIN SELECT RAISE(ABORT, 'injected moving-time commit failure'); END;",
         )
         .unwrap();
-    let sample = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        1_000,
-        1_700_000_000_000,
-        None,
-        LocationSource::Live,
-    );
+    let sample = live_sample(40.0, -105.0, 1_000, 1_700_000_000_000, None);
     let failed = database
         .queue_location_with_moving_time(
             ride,
@@ -11557,13 +9754,7 @@ fn moving_time_cached_wheel_replay_does_not_refresh_original_expiry() {
         )
         .unwrap();
 
-    let first = LocationSample::new(
-        Coordinate::from_degrees(40.0, -105.0).unwrap(),
-        2_000,
-        1_700_000_002_000,
-        None,
-        LocationSource::Live,
-    );
+    let first = live_sample(40.0, -105.0, 2_000, 1_700_000_002_000, None);
     let first_result = database
         .queue_location_with_moving_time(
             ride,
@@ -11585,13 +9776,7 @@ fn moving_time_cached_wheel_replay_does_not_refresh_original_expiry() {
         .unwrap();
     assert_eq!(first_result.admission(), LocationAdmission::Accepted);
 
-    let second = LocationSample::new(
-        Coordinate::from_degrees(40.000_001, -105.0).unwrap(),
-        2_500,
-        1_700_000_002_500,
-        None,
-        LocationSource::Live,
-    );
+    let second = live_sample(40.000_001, -105.0, 2_500, 1_700_000_002_500, None);
     let second_result = database
         .queue_location_with_moving_time(
             ride,
@@ -11638,13 +9823,7 @@ fn moving_time_paired_observations_require_a_shared_receipt() {
         .unwrap();
     let mismatched_receipt = database.queue_location_with_moving_time(
         ride,
-        LocationSample::new(
-            Coordinate::from_degrees(40.0, -105.0).unwrap(),
-            3_000,
-            1_700_000_003_000,
-            None,
-            LocationSource::Live,
-        ),
+        live_sample(40.0, -105.0, 3_000, 1_700_000_003_000, None),
         RideMapSegmentId::new(0),
         RideSegmentStartReason::Initial,
         RouteTelemetryState::GpsOnly,
@@ -11741,13 +9920,11 @@ fn verified_connection_generation_boundary_clears_cached_wheel_freshness() {
 }
 
 #[test]
-fn malformed_moving_time_source_pairs_fail_closed_on_fresh_and_migrated_reads() {
+fn malformed_moving_time_source_pairs_fail_closed_on_read() {
     let _guard = test_guard();
-    for (migrated, speed_column) in [
-        (false, "moving_time_phone_speed_mm_s"),
-        (false, "moving_time_vehicle_speed_mm_s"),
-        (true, "moving_time_phone_speed_mm_s"),
-        (true, "moving_time_vehicle_speed_mm_s"),
+    for speed_column in [
+        "moving_time_phone_speed_mm_s",
+        "moving_time_vehicle_speed_mm_s",
     ] {
         let path = music_test_path();
         let database = RideDatabase::open(&path).unwrap();
@@ -11769,17 +9946,12 @@ fn malformed_moving_time_source_pairs_fail_closed_on_fresh_and_migrated_reads() 
                 [ride.uuid().to_string()],
             )
             .unwrap();
-        if migrated {
-            connection
-                .pragma_update(None, "user_version", 41_i64)
-                .unwrap();
-        }
         drop(connection);
 
         let reopened = RideDatabase::open(&path).unwrap();
         assert!(
             reopened.find_ride(ride).is_err(),
-            "a mismatched {speed_column}/source pair must fail hydration (migrated={migrated})"
+            "a mismatched {speed_column}/source pair must fail hydration"
         );
         reopened.shutdown().unwrap();
         let _ = std::fs::remove_file(path);
@@ -12026,7 +10198,7 @@ fn reopening_legacy_capture_removes_only_its_redundant_semantic_projection() {
         )
         .unwrap();
     connection
-        .execute_batch("DROP TABLE storage_normalization_progress; PRAGMA user_version = 57;")
+        .execute_batch("UPDATE storage_normalization_progress SET semantic_capture_id = NULL, semantic_sequence = NULL, semantic_complete = 0, artifact_digest = NULL, artifact_complete = 0, compaction_pending = 0, compaction_complete = 0 WHERE singleton = 1;")
         .unwrap();
     drop(connection);
 
@@ -12108,7 +10280,7 @@ fn legacy_semantic_normalization_batches_yield_to_database_commands() {
             .unwrap();
     }
     connection
-        .execute_batch("DROP TABLE storage_normalization_progress; PRAGMA user_version = 57;")
+        .execute_batch("UPDATE storage_normalization_progress SET semantic_capture_id = NULL, semantic_sequence = NULL, semantic_complete = 0, artifact_digest = NULL, artifact_complete = 0, compaction_pending = 0, compaction_complete = 0 WHERE singleton = 1;")
         .unwrap();
     drop(connection);
 

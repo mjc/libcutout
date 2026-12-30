@@ -4,14 +4,6 @@ use crate::{
     MobileVehicleKindDto,
 };
 
-fn database() -> Arc<crate::RideDatabaseHandle> {
-    let path = std::env::temp_dir().join(format!(
-        "cutout-phone-drive-{}.sqlite",
-        uuid::Uuid::new_v4()
-    ));
-    crate::open_ride_database(path.to_string_lossy().into_owned()).unwrap()
-}
-
 fn eligible_eskate_attempt(
     handle: &CutoutSessionStateHandle,
     identity: &str,
@@ -76,10 +68,8 @@ fn eligible_eskate_attempt(
 
 #[test]
 fn phone_drive_ffi_loads_preferences_only_for_the_eligible_target() {
-    let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let database = database();
+    let temp_db = crate::test_support::TempRideDb::new("cutout-phone-drive");
+    let database = temp_db.handle();
     let handle = CutoutSessionStateHandle::with_database(database.clone());
     let token = eligible_eskate_attempt(&handle, "board-a", 1_000);
 
@@ -100,10 +90,8 @@ fn phone_drive_ffi_loads_preferences_only_for_the_eligible_target() {
 
 #[test]
 fn phone_drive_ffi_rejects_stale_device_attempts_without_publishing_into_replacement() {
-    let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let database = database();
+    let temp_db = crate::test_support::TempRideDb::new("cutout-phone-drive");
+    let database = temp_db.handle();
     let handle = CutoutSessionStateHandle::with_database(database.clone());
     let first = eligible_eskate_attempt(&handle, "board-a", 1_000);
     handle
@@ -170,10 +158,8 @@ fn phone_drive_ffi_rejects_stale_device_attempts_without_publishing_into_replace
 
 #[test]
 fn phone_drive_ffi_discards_a_completed_sql_load_after_attempt_replacement() {
-    let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let database = database();
+    let temp_db = crate::test_support::TempRideDb::new("cutout-phone-drive");
+    let database = temp_db.handle();
     let handle = Arc::new(CutoutSessionStateHandle::with_database(database.clone()));
     let first = eligible_eskate_attempt(&handle, "board-a", 1_000);
     handle
@@ -244,10 +230,8 @@ fn phone_drive_ffi_discards_a_completed_sql_load_after_attempt_replacement() {
 
 #[test]
 fn phone_drive_ffi_invalid_atomic_save_preserves_the_last_complete_device_record() {
-    let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let database = database();
+    let temp_db = crate::test_support::TempRideDb::new("cutout-phone-drive");
+    let database = temp_db.handle();
     let handle = CutoutSessionStateHandle::with_database(database.clone());
     let token = eligible_eskate_attempt(&handle, "board-a", 1_000);
     handle
@@ -291,10 +275,8 @@ fn phone_drive_ffi_invalid_atomic_save_preserves_the_last_complete_device_record
 
 #[test]
 fn phone_drive_ffi_rejects_activation_after_the_requested_input_generation_is_cancelled() {
-    let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let database = database();
+    let temp_db = crate::test_support::TempRideDb::new("cutout-phone-drive");
+    let database = temp_db.handle();
     let handle = CutoutSessionStateHandle::with_database(database.clone());
     let token = eligible_eskate_attempt(&handle, "board-a", 1_000);
     handle
@@ -346,10 +328,8 @@ fn phone_drive_ffi_rejects_activation_after_the_requested_input_generation_is_ca
 
 #[test]
 fn phone_drive_ffi_stores_an_unarmed_hold_and_clears_the_session() {
-    let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let database = database();
+    let temp_db = crate::test_support::TempRideDb::new("cutout-phone-drive");
+    let database = temp_db.handle();
     let handle = CutoutSessionStateHandle::with_database(database.clone());
     let token = eligible_eskate_attempt(&handle, "board-a", 1_000);
     handle
@@ -421,9 +401,7 @@ fn phone_drive_ffi_stores_an_unarmed_hold_and_clears_the_session() {
     reason = "integration test exercises stall and recovery"
 )]
 fn phone_drive_ffi_returns_an_admitted_write_while_evidence_storage_is_locked() {
-    let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let _guard = crate::test_support::lock_ride_database();
     let path = std::env::temp_dir().join(format!(
         "cutout-phone-drive-stall-{}.sqlite",
         uuid::Uuid::new_v4()
@@ -539,10 +517,8 @@ fn phone_drive_ffi_returns_an_admitted_write_while_evidence_storage_is_locked() 
 
 #[test]
 fn phone_drive_ffi_retries_a_queued_fact_when_a_tick_records_nothing() {
-    let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let database = database();
+    let temp_db = crate::test_support::TempRideDb::new("cutout-phone-drive");
+    let database = temp_db.handle();
     let handle = CutoutSessionStateHandle::with_database(database.clone());
     let token = eligible_eskate_attempt(&handle, "board-a", 1_000);
     handle
@@ -673,10 +649,8 @@ fn phone_drive_intent_at(milliseconds: u64) -> core::PhoneDriveEvidence {
 
 #[test]
 fn phone_drive_ffi_rejects_a_save_completion_after_same_attempt_cancellation() {
-    let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let database = database();
+    let temp_db = crate::test_support::TempRideDb::new("cutout-phone-drive");
+    let database = temp_db.handle();
     let handle = Arc::new(CutoutSessionStateHandle::with_database(database.clone()));
     let token = eligible_eskate_attempt(&handle, "board-a", 1_000);
     handle
@@ -736,10 +710,8 @@ fn phone_drive_ffi_rejects_a_save_completion_after_same_attempt_cancellation() {
 
 #[test]
 fn phone_drive_ffi_concurrent_loads_and_saves_keep_one_complete_record() {
-    let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let database = database();
+    let temp_db = crate::test_support::TempRideDb::new("cutout-phone-drive");
+    let database = temp_db.handle();
     let handle = CutoutSessionStateHandle::with_database(database.clone());
     let token = eligible_eskate_attempt(&handle, "board-a", 1_000);
     handle
@@ -798,10 +770,8 @@ fn phone_drive_ffi_concurrent_loads_and_saves_keep_one_complete_record() {
 
 #[test]
 fn phone_drive_ffi_modal_cancellation_does_not_wait_for_configuration_storage() {
-    let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let database = database();
+    let temp_db = crate::test_support::TempRideDb::new("cutout-phone-drive");
+    let database = temp_db.handle();
     let handle = Arc::new(CutoutSessionStateHandle::with_database(database.clone()));
     let token = eligible_eskate_attempt(&handle, "board-a", 1_000);
     handle

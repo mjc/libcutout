@@ -404,15 +404,9 @@ pub struct MobileCaptureFileDeduplicationDto {
     pub removed_bytes: u64,
 }
 
-impl From<persistence::CaptureFileDeduplication> for MobileCaptureFileDeduplicationDto {
-    fn from(result: persistence::CaptureFileDeduplication) -> Self {
-        Self {
-            scanned_files: result.scanned_files,
-            removed_files: result.removed_files,
-            removed_bytes: result.removed_bytes,
-        }
-    }
-}
+mirror_struct_from!(persistence::CaptureFileDeduplication => MobileCaptureFileDeduplicationDto {
+    scanned_files, removed_files, removed_bytes,
+});
 
 /// Rust-retained recording identity and device labels; not foreign completion authority.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]

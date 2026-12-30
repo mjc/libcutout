@@ -257,33 +257,18 @@ pub enum MobileVehicleKindDto {
     Emoto,
 }
 
-impl From<VehicleKind> for MobileVehicleKindDto {
-    fn from(value: VehicleKind) -> Self {
-        match value {
-            VehicleKind::Unknown => Self::Unknown,
-            VehicleKind::ElectricUnicycle => Self::ElectricUnicycle,
-            VehicleKind::Onewheel => Self::Onewheel,
-            VehicleKind::Scooter => Self::Scooter,
-            VehicleKind::Eskate => Self::Eskate,
-            VehicleKind::Ebike => Self::Ebike,
-            VehicleKind::Emoto => Self::Emoto,
-        }
+mirror_unit_enum_bi!(
+    VehicleKind,
+    MobileVehicleKindDto {
+        Unknown,
+        ElectricUnicycle,
+        Onewheel,
+        Scooter,
+        Eskate,
+        Ebike,
+        Emoto
     }
-}
-
-impl From<MobileVehicleKindDto> for VehicleKind {
-    fn from(value: MobileVehicleKindDto) -> Self {
-        match value {
-            MobileVehicleKindDto::Unknown => Self::Unknown,
-            MobileVehicleKindDto::ElectricUnicycle => Self::ElectricUnicycle,
-            MobileVehicleKindDto::Onewheel => Self::Onewheel,
-            MobileVehicleKindDto::Scooter => Self::Scooter,
-            MobileVehicleKindDto::Eskate => Self::Eskate,
-            MobileVehicleKindDto::Ebike => Self::Ebike,
-            MobileVehicleKindDto::Emoto => Self::Emoto,
-        }
-    }
-}
+);
 
 /// Evidence behind the device's physical type; this does not identify its model.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -351,18 +336,7 @@ pub enum MobileApplicationQueryTransportStatusDto {
     Cancelled,
 }
 
-impl From<MobileApplicationQueryTransportStatusDto>
-    for cutout_core::ApplicationQueryTransportStatus
-{
-    fn from(value: MobileApplicationQueryTransportStatusDto) -> Self {
-        match value {
-            MobileApplicationQueryTransportStatusDto::Queued => Self::Queued,
-            MobileApplicationQueryTransportStatusDto::Submitted => Self::Submitted,
-            MobileApplicationQueryTransportStatusDto::Rejected => Self::Rejected,
-            MobileApplicationQueryTransportStatusDto::Cancelled => Self::Cancelled,
-        }
-    }
-}
+mirror_unit_enum!(MobileApplicationQueryTransportStatusDto => cutout_core::ApplicationQueryTransportStatus { Queued, Submitted, Rejected, Cancelled });
 
 /// Query delivery evidence independent from installed-application evidence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -454,16 +428,7 @@ pub enum MobileVehicleSelectionError {
     },
 }
 
-impl From<cutout_protocols::VescApplicationDiscovery> for MobileVescApplicationDiscoveryDto {
-    fn from(value: cutout_protocols::VescApplicationDiscovery) -> Self {
-        match value {
-            cutout_protocols::VescApplicationDiscovery::Pending => Self::Pending,
-            cutout_protocols::VescApplicationDiscovery::Refloat => Self::Refloat,
-            cutout_protocols::VescApplicationDiscovery::Float => Self::Float,
-            cutout_protocols::VescApplicationDiscovery::Absent => Self::Absent,
-        }
-    }
-}
+mirror_unit_enum!(cutout_protocols::VescApplicationDiscovery => MobileVescApplicationDiscoveryDto { Pending, Refloat, Float, Absent });
 
 impl From<cutout_core::VehicleClassificationProvenance>
     for MobileVehicleClassificationProvenanceDto
@@ -1416,14 +1381,8 @@ mod tests {
 
     #[test]
     fn device_cockpit_projection_is_session_owned_and_cleared_on_replacement() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-device-cockpit-{}.sqlite",
-            uuid::Uuid::new_v4()
-        ));
-        let database = crate::open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-device-cockpit");
+        let database = temp_db.handle();
         let handle = CutoutSessionStateHandle::with_database(database.clone());
         let token = absent_vesc_application(&handle, "cockpit-a");
         handle
@@ -1610,9 +1569,7 @@ mod tests {
 
     #[test]
     fn captured_drivetrain_context_preserves_each_saved_revision() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = crate::test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-drivetrain-context-{}.sqlite",
             uuid::Uuid::new_v4()
@@ -1774,14 +1731,8 @@ mod tests {
 
     #[test]
     fn controller_drivetrain_ffi_keeps_targets_revisions_and_original_step_context() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-controller-drivetrain-{}.sqlite",
-            uuid::Uuid::new_v4()
-        ));
-        let database = crate::open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-controller-drivetrain");
+        let database = temp_db.handle();
         let handle = CutoutSessionStateHandle::with_database(database.clone());
         let token = absent_vesc_application(&handle, "scooter");
         let can = MobileVescDrivetrainTargetDto::Can {
@@ -1858,7 +1809,6 @@ mod tests {
         );
         assert_controller_drivetrain_reconnect(&handle, token, can, replacement);
         database.shutdown().unwrap();
-        let _ = std::fs::remove_file(path);
     }
 
     fn assert_controller_drivetrain_reconnect(
@@ -1944,12 +1894,8 @@ mod tests {
 
     #[test]
     fn user_drivetrain_save_applies_live_and_restores_only_same_device() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let path =
-            std::env::temp_dir().join(format!("cutout-drivetrain-{}.sqlite", uuid::Uuid::new_v4()));
-        let database = crate::open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-drivetrain");
+        let database = temp_db.handle();
         let handle = CutoutSessionStateHandle::with_database(database.clone());
         let token = absent_vesc_application(&handle, "controller-a");
         let identity = handle.device_session_snapshot().identity;
@@ -2023,7 +1969,6 @@ mod tests {
             1_617
         );
         database.shutdown().unwrap();
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]
@@ -2467,14 +2412,8 @@ mod tests {
 
     #[test]
     fn vehicle_selection_commits_before_admission_and_rejects_stale_or_unknown_choices() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-vehicle-choice-{}.sqlite",
-            uuid::Uuid::new_v4()
-        ));
-        let database = crate::open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-vehicle-choice");
+        let database = temp_db.handle();
         let handle = CutoutSessionStateHandle::with_database(database.clone());
         let token = absent_vesc_application(&handle, "controller-a");
         let before = handle.device_session_snapshot();
@@ -2535,7 +2474,6 @@ mod tests {
             None
         );
         database.shutdown().unwrap();
-        let _ = std::fs::remove_file(path);
     }
 
     fn veteran_frame_with_model_id(model_id: u16) -> Vec<u8> {
@@ -2701,9 +2639,7 @@ mod tests {
     #[test]
     fn battery_setup_reconnect_replacement_and_same_model_isolation() {
         use crate::MobileBatterySetupError as Error;
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = crate::test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!("battery-{}.sqlite", uuid::Uuid::new_v4()));
         let open = || crate::open_ride_database(path.to_string_lossy().into_owned()).unwrap();
         let db = open();

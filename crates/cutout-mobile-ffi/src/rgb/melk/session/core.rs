@@ -258,176 +258,49 @@ impl MobileMelkLightingSessionCore {
     }
 }
 
-impl From<MobileMelkLightingSessionEventDto> for application::LightingSessionEvent {
-    fn from(event: MobileMelkLightingSessionEventDto) -> Self {
-        use MobileMelkLightingSessionEventDto as Native;
-        use application::LightingSessionEvent as App;
-        match event {
-            Native::Resume => App::Resume,
-            Native::BluetoothState {
-                powered_on,
-                state_code,
-            } => App::BluetoothState {
-                powered_on,
-                state_code,
-            },
-            Native::Discovered {
-                name,
-                platform_identifier,
-                rssi,
-            } => App::Discovered {
-                name,
-                platform_identifier,
-                rssi,
-            },
-            Native::Restored {
-                name,
-                platform_identifier,
-                connected,
-                pending,
-            } => App::Restored {
-                name,
-                platform_identifier,
-                connected,
-                pending,
-            },
-            Native::RestoreUnavailable => App::RestoreUnavailable,
-            Native::Connected {
-                name,
-                platform_identifier,
-            } => App::Connected {
-                name,
-                platform_identifier,
-            },
-            Native::ConnectFailed { reason } => App::ConnectFailed { reason },
-            Native::ConnectTimeout => App::ConnectTimeout,
-            Native::ServicesDiscovered {
-                service_uuids,
-                error,
-            } => App::ServicesDiscovered {
-                service_uuids: service_uuids.into_iter().map(Into::into).collect(),
-                error,
-            },
-            Native::CharacteristicsDiscovered {
-                name,
-                service_uuid,
-                characteristics,
-                error,
-            } => App::CharacteristicsDiscovered {
-                name,
-                service_uuid: service_uuid.into(),
-                characteristics: characteristics.into_iter().map(Into::into).collect(),
-                error,
-            },
-            Native::NotificationState {
-                characteristic,
-                ready,
-                can_send,
-                error,
-            } => App::NotificationState {
-                characteristic: characteristic.into(),
-                ready,
-                can_send,
-                error,
-            },
-            Native::Notification {
-                characteristic,
-                bytes,
-            } => App::Notification {
-                characteristic: characteristic.into(),
-                bytes,
-            },
-            Native::WriteReady { can_send } => App::WriteReady { can_send },
-            Native::TimerFired { timer, can_send } => App::TimerFired {
-                timer: timer.into(),
-                can_send,
-            },
-            Native::Disconnected { reason, powered_on } => App::Disconnected { reason, powered_on },
-        }
-    }
-}
+mirror_enum!(MobileMelkLightingSessionEventDto => application::LightingSessionEvent {
+    Resume,
+    BluetoothState { powered_on, state_code },
+    Discovered { name, platform_identifier, rssi },
+    Restored { name, platform_identifier, connected, pending },
+    RestoreUnavailable,
+    Connected { name, platform_identifier },
+    ConnectFailed { reason },
+    ConnectTimeout,
+    ServicesDiscovered { service_uuids: vec_into, error },
+    CharacteristicsDiscovered { name, service_uuid: into, characteristics: vec_into, error },
+    NotificationState { characteristic: into, ready, can_send, error },
+    Notification { characteristic: into, bytes },
+    WriteReady { can_send },
+    TimerFired { timer: into, can_send },
+    Disconnected { reason, powered_on },
+});
 
-impl From<MobileMelkLightingSessionStateDto> for application::LightingSessionState {
-    fn from(state: MobileMelkLightingSessionStateDto) -> Self {
-        use MobileMelkLightingSessionStateDto as Native;
-        use application::LightingSessionState as App;
-        match state {
-            Native::Idle => App::Idle,
-            Native::Scanning => App::Scanning,
-            Native::Connecting => App::Connecting,
-            Native::Retrying {
-                attempt,
-                delay_milliseconds,
-            } => App::Retrying {
-                attempt,
-                delay_milliseconds,
-            },
-            Native::Discovering => App::Discovering,
-            Native::Ready => App::Ready,
-            Native::Disconnected => App::Disconnected,
-            Native::Failed { reason } => App::Failed { reason },
-        }
-    }
-}
+mirror_enum_bi!(MobileMelkLightingSessionStateDto, application::LightingSessionState {
+    Idle,
+    Scanning,
+    Connecting,
+    Retrying { attempt, delay_milliseconds },
+    Discovering,
+    Ready,
+    Disconnected,
+    Failed { reason },
+});
 
-impl From<application::LightingSessionState> for MobileMelkLightingSessionStateDto {
-    fn from(state: application::LightingSessionState) -> Self {
-        use MobileMelkLightingSessionStateDto as Native;
-        use application::LightingSessionState as App;
-        match state {
-            App::Idle => Native::Idle,
-            App::Scanning => Native::Scanning,
-            App::Connecting => Native::Connecting,
-            App::Retrying {
-                attempt,
-                delay_milliseconds,
-            } => Native::Retrying {
-                attempt,
-                delay_milliseconds,
-            },
-            App::Discovering => Native::Discovering,
-            App::Ready => Native::Ready,
-            App::Disconnected => Native::Disconnected,
-            App::Failed { reason } => Native::Failed { reason },
-        }
+mirror_unit_enum_bi!(
+    MobileMelkLightingTimerDto,
+    application::LightingTimer {
+        ConnectionAttempt,
+        Discovery,
+        Reconnect,
+        Initialization,
+        WriteDrain
     }
-}
+);
 
-impl From<MobileMelkLightingTimerDto> for application::LightingTimer {
-    fn from(timer: MobileMelkLightingTimerDto) -> Self {
-        match timer {
-            MobileMelkLightingTimerDto::ConnectionAttempt => Self::ConnectionAttempt,
-            MobileMelkLightingTimerDto::Discovery => Self::Discovery,
-            MobileMelkLightingTimerDto::Reconnect => Self::Reconnect,
-            MobileMelkLightingTimerDto::Initialization => Self::Initialization,
-            MobileMelkLightingTimerDto::WriteDrain => Self::WriteDrain,
-        }
-    }
-}
-
-impl From<application::LightingTimer> for MobileMelkLightingTimerDto {
-    fn from(timer: application::LightingTimer) -> Self {
-        match timer {
-            application::LightingTimer::ConnectionAttempt => Self::ConnectionAttempt,
-            application::LightingTimer::Discovery => Self::Discovery,
-            application::LightingTimer::Reconnect => Self::Reconnect,
-            application::LightingTimer::Initialization => Self::Initialization,
-            application::LightingTimer::WriteDrain => Self::WriteDrain,
-        }
-    }
-}
-
-impl From<MobileMelkLightingCharacteristicEvidenceDto>
-    for application::LightingCharacteristicEvidence
-{
-    fn from(value: MobileMelkLightingCharacteristicEvidenceDto) -> Self {
-        Self {
-            uuid: value.uuid.into(),
-            write_without_response: value.write_without_response,
-            notify_or_indicate: value.notify_or_indicate,
-        }
-    }
-}
+mirror_struct_from!(MobileMelkLightingCharacteristicEvidenceDto => application::LightingCharacteristicEvidence {
+    uuid: into, write_without_response, notify_or_indicate,
+});
 
 impl From<MobileMelkLightingWriteDto> for application_melk::LightingWrite {
     fn from(value: MobileMelkLightingWriteDto) -> Self {
@@ -457,86 +330,24 @@ impl From<application_melk::LightingWrite> for MobileMelkLightingWriteDto {
     }
 }
 
-impl From<application::LightingSessionSnapshot> for MobileMelkLightingSessionSnapshotDto {
-    fn from(value: application::LightingSessionSnapshot) -> Self {
-        Self {
-            state: value.state.into(),
-            platform_identifier: value.platform_identifier,
-            name: value.name,
-            command_status: value.command_status,
-            notification_ready: value.notification_ready,
-        }
-    }
-}
+mirror_struct_from!(application::LightingSessionSnapshot => MobileMelkLightingSessionSnapshotDto {
+    state: into, platform_identifier, name, command_status, notification_ready,
+});
 
-impl From<application::LightingSessionCandidate> for MobileMelkLightingSessionCandidateDto {
-    fn from(value: application::LightingSessionCandidate) -> Self {
-        Self {
-            platform_identifier: value.platform_identifier,
-            name: value.name,
-            rssi: value.rssi,
-        }
-    }
-}
+mirror_struct_from!(application::LightingSessionCandidate => MobileMelkLightingSessionCandidateDto {
+    platform_identifier, name, rssi,
+});
 
-impl From<application::LightingSessionAction> for MobileMelkLightingSessionActionDto {
-    fn from(action: application::LightingSessionAction) -> Self {
-        use MobileMelkLightingSessionActionDto as Native;
-        use application::LightingSessionAction as App;
-        match action {
-            App::RestartTransport => Native::RestartTransport,
-            App::Scan => Native::Scan,
-            App::StopScan => Native::StopScan,
-            App::RestorePeripheral {
-                platform_identifier,
-            } => Native::RestorePeripheral {
-                platform_identifier,
-            },
-            App::Connect {
-                platform_identifier,
-            } => Native::Connect {
-                platform_identifier,
-            },
-            App::CancelConnect {
-                platform_identifier,
-            } => Native::CancelConnect {
-                platform_identifier,
-            },
-            App::DiscoverServices {
-                platform_identifier,
-                service,
-            } => Native::DiscoverServices {
-                platform_identifier,
-                service: service.into(),
-            },
-            App::DiscoverCharacteristics {
-                platform_identifier,
-                service,
-            } => Native::DiscoverCharacteristics {
-                platform_identifier,
-                service: service.into(),
-            },
-            App::Subscribe {
-                platform_identifier,
-                characteristic,
-            } => Native::Subscribe {
-                platform_identifier,
-                characteristic: characteristic.into(),
-            },
-            App::Write {
-                platform_identifier,
-                write,
-            } => Native::Write {
-                platform_identifier,
-                write: write.into(),
-            },
-            App::ArmTimer {
-                timer,
-                delay_milliseconds,
-            } => Native::ArmTimer {
-                timer: timer.into(),
-                delay_milliseconds,
-            },
-        }
-    }
-}
+mirror_enum!(application::LightingSessionAction => MobileMelkLightingSessionActionDto {
+    RestartTransport,
+    Scan,
+    StopScan,
+    RestorePeripheral { platform_identifier },
+    Connect { platform_identifier },
+    CancelConnect { platform_identifier },
+    DiscoverServices { platform_identifier, service: into },
+    DiscoverCharacteristics { platform_identifier, service: into },
+    Subscribe { platform_identifier, characteristic: into },
+    Write { platform_identifier, write: into },
+    ArmTimer { timer: into, delay_milliseconds },
+});

@@ -39,21 +39,9 @@ pub struct MobileGarageVehicleDto {
     pub battery_observed_at_ms: Option<u64>,
 }
 
-impl From<GarageVehicleRecord> for MobileGarageVehicleDto {
-    fn from(value: GarageVehicleRecord) -> Self {
-        Self {
-            platform_identifier: value.platform_identifier,
-            display_name: value.display_name,
-            nickname: value.nickname,
-            vehicle_kind: value.vehicle_kind.into(),
-            last_connected_at_ms: value.last_connected_at_ms,
-            last_battery_percent: value.last_battery_percent,
-            last_voltage_mv: value.last_voltage_mv,
-            last_odometer_mm: value.last_odometer_mm,
-            battery_observed_at_ms: value.battery_observed_at_ms,
-        }
-    }
-}
+mirror_struct_from!(GarageVehicleRecord => MobileGarageVehicleDto {
+    platform_identifier, display_name, nickname, vehicle_kind: into, last_connected_at_ms, last_battery_percent, last_voltage_mv, last_odometer_mm, battery_observed_at_ms,
+});
 
 /// Upsert payload for recording or refreshing a vehicle in the garage.
 ///
@@ -834,19 +822,10 @@ impl RideDatabaseHandle {
 mod tests {
     use super::*;
 
-    fn open_test_database() -> (std::path::PathBuf, Arc<RideDatabaseHandle>) {
-        let db_path =
-            std::env::temp_dir().join(format!("cutout-ffi-garage-{}.sqlite", uuid::Uuid::new_v4()));
-        let handle = crate::open_ride_database(db_path.to_string_lossy().into_owned()).unwrap();
-        (db_path, handle)
-    }
-
     #[test]
     fn garage_owner_orders_writes_even_when_the_last_worker_runs_first() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let (_path, db) = open_test_database();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-ffi-garage");
+        let db = temp_db.handle();
         let owner = MobileGarageOwner::new();
         let observation = MobileGarageSnapshotObservationDto {
             platform_identifier: "garage-owner".to_owned(),
@@ -912,10 +891,8 @@ mod tests {
 
     #[test]
     fn garage_owner_keeps_errors_on_their_request_and_publishes_the_latest_projection() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let (_path, db) = open_test_database();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-ffi-garage");
+        let db = temp_db.handle();
         let owner = MobileGarageOwner::new();
         let bad = Arc::clone(&owner)
             .submit(MobileGarageCommand::Rename {
@@ -933,10 +910,8 @@ mod tests {
 
     #[test]
     fn garage_ffi_round_trip_upsert_rename_list_and_remove() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let (db_path, handle) = open_test_database();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-ffi-garage");
+        let handle = temp_db.handle();
 
         handle
             .upsert_garage_vehicle(MobileGarageVehicleUpsertDto {
@@ -987,15 +962,12 @@ mod tests {
         assert_eq!(handle.list_garage_vehicles().unwrap(), Vec::new());
 
         handle.shutdown().unwrap();
-        let _ = std::fs::remove_file(db_path);
     }
 
     #[test]
     fn garage_uses_the_battery_clock_across_speed_updates_and_disconnect() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let (db_path, handle) = open_test_database();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-ffi-garage");
+        let handle = temp_db.handle();
         let recorder = handle.garage_snapshot_recorder();
         let mut observation = MobileGarageSnapshotObservationDto {
             platform_identifier: "board".to_owned(),
@@ -1023,15 +995,12 @@ mod tests {
         assert_eq!(saved.last_battery_percent, Some(0));
         assert_eq!(saved.battery_observed_at_ms, Some(10_000));
         handle.shutdown().unwrap();
-        let _ = std::fs::remove_file(db_path);
     }
 
     #[test]
     fn recorder_initial_connection_and_re_render_do_not_restamp_battery() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let (db_path, handle) = open_test_database();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-ffi-garage");
+        let handle = temp_db.handle();
         let recorder = handle.garage_snapshot_recorder();
 
         let voltage_only = MobileGarageSnapshotObservationDto {
@@ -1100,15 +1069,12 @@ mod tests {
         assert_eq!(stored, vec![rec3]);
 
         handle.shutdown().unwrap();
-        let _ = std::fs::remove_file(db_path);
     }
 
     #[test]
     fn recorder_retains_fresh_sibling_battery_and_voltage_and_ignores_stale_sibling() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let (db_path, handle) = open_test_database();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-ffi-garage");
+        let handle = temp_db.handle();
         let recorder = MobileGarageSnapshotRecorder::new(Arc::clone(&handle));
 
         // 1. Fresh sibling voltage retained when battery-only update arrives within freshness window.
@@ -1214,15 +1180,12 @@ mod tests {
 
         // 3. Stale sibling battery (>2_000ms old) must NOT be paired with a later voltage-only timestamp.
         handle.shutdown().unwrap();
-        let _ = std::fs::remove_file(db_path);
     }
 
     #[test]
     fn recorder_ignores_stale_sibling_and_retains_without_telemetry_timestamps() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let (db_path, handle) = open_test_database();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-ffi-garage");
+        let handle = temp_db.handle();
         let recorder = MobileGarageSnapshotRecorder::new(Arc::clone(&handle));
 
         // 3. Stale sibling battery (>2_000ms old) must NOT be paired with a later voltage-only timestamp.
@@ -1322,15 +1285,12 @@ mod tests {
         assert_eq!(sibling_flush.battery_observed_at_ms, Some(40_500));
 
         handle.shutdown().unwrap();
-        let _ = std::fs::remove_file(db_path);
     }
 
     #[test]
     fn recorder_applies_30s_monotonic_throttle_and_emits_after_window() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let (db_path, handle) = open_test_database();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-ffi-garage");
+        let handle = temp_db.handle();
         let recorder = handle.garage_snapshot_recorder();
 
         let gt_obs = |wall_now_ms, monotonic_now_ms, battery_percent, voltage_mv, odometer_mm| {
@@ -1390,15 +1350,12 @@ mod tests {
         assert_battery_drop_bypassed(battery_drop);
 
         handle.shutdown().unwrap();
-        let _ = std::fs::remove_file(db_path);
     }
 
     #[test]
     fn recorder_disconnect_flushes_throttled_change_and_resets_session() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let (db_path, handle) = open_test_database();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-ffi-garage");
+        let handle = temp_db.handle();
         let recorder = handle.garage_snapshot_recorder();
 
         let _ = recorder
@@ -1489,15 +1446,12 @@ mod tests {
         assert_eq!(reconnected.battery_observed_at_ms, Some(14_000));
 
         handle.shutdown().unwrap();
-        let _ = std::fs::remove_file(db_path);
     }
 
     #[test]
     fn recorder_switching_platform_identifiers_flushes_previous_and_preserves_nickname() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let (db_path, handle) = open_test_database();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-ffi-garage");
+        let handle = temp_db.handle();
         let recorder = handle.garage_snapshot_recorder();
 
         let _ = recorder
@@ -1588,15 +1542,12 @@ mod tests {
         assert_eq!(listed[1], recorded);
 
         handle.shutdown().unwrap();
-        let _ = std::fs::remove_file(db_path);
     }
 
     #[test]
     fn recorder_preserves_db_battery_on_stale_disconnect_and_battery_free_reconnect() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let (db_path, handle) = open_test_database();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-ffi-garage");
+        let handle = temp_db.handle();
         let recorder = handle.garage_snapshot_recorder();
 
         let initial = recorder
@@ -1669,7 +1620,6 @@ mod tests {
         assert_invalid_observation_rejected(&recorder);
 
         handle.shutdown().unwrap();
-        let _ = std::fs::remove_file(db_path);
     }
 
     fn assert_battery_drop_bypassed(outcome: MobileGarageRecordOutcomeDto) {

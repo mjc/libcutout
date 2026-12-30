@@ -122,6 +122,22 @@ impl CaptureSubmissionTransport for Transport {
 
 const ACCOUNT: &str = "3a61d30c-669a-4a98-8b76-ddbb2b766e14";
 
+fn temp_db() -> (tempfile::TempDir, PathBuf, RideDatabase) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ride.sqlite");
+    let database = RideDatabase::open(&path).unwrap();
+    (directory, path, database)
+}
+
+fn retained_capture(
+    database: &RideDatabase,
+    directory: &Path,
+) -> (LiveCaptureId, Box<SavedDatabaseCapture>) {
+    let (id, receipt) = finished(recording(database, directory));
+    retain(database, &receipt, CaptureOrigin::Manual);
+    (id, receipt)
+}
+
 fn recording(database: &RideDatabase, directory: &Path) -> CaptureWriter {
     let writer = CaptureWriter::start_with_database(
         directory.join("private-original.jsonl"),
@@ -205,9 +221,7 @@ fn gps_recording(database: &RideDatabase, directory: &Path) -> LiveCaptureId {
 
 #[test]
 fn capture_submission_gps_snapshot_prepare_recovers_after_publication_before_status_insert() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&database_path).unwrap();
+    let (directory, database_path, database) = temp_db();
     let id = gps_recording(&database, directory.path());
     let source = CaptureSubmissionSource::LiveCapture(id);
     let snapshot = directory.path().join("snapshot.jsonl");
@@ -263,8 +277,7 @@ fn capture_submission_gps_snapshot_prepare_recovers_after_publication_before_sta
 
 #[test]
 fn capture_submission_reuses_existing_gps_import_receipt() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+    let (directory, _path, database) = temp_db();
     let id = gps_recording(&database, directory.path());
     let snapshot = directory.path().join("snapshot.jsonl");
     database.export_live_capture(id, &snapshot).unwrap();
@@ -299,11 +312,8 @@ fn capture_submission_reuses_existing_gps_import_receipt() {
 
 #[test]
 fn capture_submission_prepares_unknown_decoder_without_gps_and_reuses_durable_identity() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&database_path).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, database_path, database) = temp_db();
+    let (id, receipt) = retained_capture(&database, directory.path());
     let source = CaptureSubmissionSource::LiveCapture(id);
     assert!(database.capture_submission(source).unwrap().is_none());
     let prepared = database.prepare_capture_submission(source).unwrap();
@@ -345,8 +355,7 @@ fn capture_submission_prepares_unknown_decoder_without_gps_and_reuses_durable_id
 
 #[test]
 fn capture_submission_rejects_active_and_sends_finished_capture_without_writer_provenance() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+    let (directory, _path, database) = temp_db();
     let header = PevcapHeader::new(
         WallClockUnixTimestamp::new(1234),
         "active-wheel",
@@ -393,9 +402,7 @@ fn capture_submission_rejects_active_and_sends_finished_capture_without_writer_p
 
 #[test]
 fn capture_submission_rejects_recovered_interruption_without_promoting_integrity() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&path).unwrap();
+    let (_directory, path, database) = temp_db();
     let header = PevcapHeader::new(
         WallClockUnixTimestamp::new(1234),
         "interrupted-wheel",
@@ -543,9 +550,7 @@ fn capture_submission_can_prepare_nonempty_recovered_interruption_with_stable_pr
 
 #[test]
 fn live_capture_history_prefers_recording_submission_over_live_id_alias() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&path).unwrap();
+    let (directory, path, database) = temp_db();
     let writer = recording(&database, directory.path());
     let (id, receipt) = finished(writer);
     retain(&database, &receipt, CaptureOrigin::Manual);
@@ -602,9 +607,7 @@ fn live_capture_history_prefers_recording_submission_over_live_id_alias() {
 
 #[test]
 fn live_capture_history_does_not_fallback_to_alias_when_recording_identity_exists() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&path).unwrap();
+    let (directory, path, database) = temp_db();
     let writer = recording(&database, directory.path());
     let (id, receipt) = finished(writer);
     retain(&database, &receipt, CaptureOrigin::Manual);
@@ -662,9 +665,7 @@ fn live_capture_history_does_not_fallback_to_alias_when_recording_identity_exist
 
 #[test]
 fn recovered_interruption_history_alias_round_trips_evidence_and_prepares_same_operation() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&path).unwrap();
+    let (_directory, path, database) = temp_db();
     let header = PevcapHeader::new(
         WallClockUnixTimestamp::new(1234),
         "interrupted-wheel",
@@ -743,9 +744,7 @@ fn recovered_interruption_history_alias_round_trips_evidence_and_prepares_same_o
 
 #[test]
 fn recorded_artifact_file_resolution_precedes_live_id_alias_fallback() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&path).unwrap();
+    let (directory, path, database) = temp_db();
     let header = PevcapHeader::new(
         WallClockUnixTimestamp::new(1234),
         "interrupted-wheel",
@@ -990,9 +989,7 @@ fn assert_retained_import_receipt(
 
 #[test]
 fn pevcap_digest_resolves_the_prepared_live_owner_and_retained_receipt() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&database_path).unwrap();
+    let (_directory, database_path, database) = temp_db();
     let header = PevcapHeader::new(
         WallClockUnixTimestamp::new(1234),
         "interrupted-wheel",
@@ -1090,11 +1087,8 @@ fn pevcap_digest_resolves_the_prepared_live_owner_and_retained_receipt() {
 
 #[test]
 fn pevcap_digest_rejects_ambiguous_durable_submission_owners() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&database_path).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, database_path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let prepared = database
         .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(id))
         .unwrap();
@@ -1140,9 +1134,7 @@ fn pevcap_digest_rejects_ambiguous_durable_submission_owners() {
 
 #[test]
 fn digest_alias_keeps_live_owner_and_evidence_after_prepared_status_is_replaced() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&database_path).unwrap();
+    let (_directory, database_path, database) = temp_db();
     let header = PevcapHeader::new(
         WallClockUnixTimestamp::new(1234),
         "interrupted-wheel",
@@ -1231,9 +1223,7 @@ fn digest_alias_keeps_live_owner_and_evidence_after_prepared_status_is_replaced(
 
 #[test]
 fn digest_alias_keeps_published_live_context_through_receipt_cleanup() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&database_path).unwrap();
+    let (directory, database_path, database) = temp_db();
     let (id, receipt) = finished(recording(&database, directory.path()));
     let source_artifact_id = receipt.artifact_id();
     retain(&database, &receipt, CaptureOrigin::Manual);
@@ -1321,8 +1311,7 @@ fn digest_alias_keeps_published_live_context_through_receipt_cleanup() {
 
 #[test]
 fn capture_submission_still_rejects_an_active_live_capture() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+    let (_directory, _path, database) = temp_db();
     let header = PevcapHeader::new(
         WallClockUnixTimestamp::new(1234),
         "active-wheel",
@@ -1347,9 +1336,7 @@ fn capture_submission_still_rejects_an_active_live_capture() {
 
 #[test]
 fn capture_submission_keeps_corrupt_interrupted_bytes() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&path).unwrap();
+    let (_directory, path, database) = temp_db();
     let header = PevcapHeader::new(
         WallClockUnixTimestamp::new(1234),
         "corrupt-wheel",
@@ -1391,8 +1378,7 @@ fn capture_submission_keeps_corrupt_interrupted_bytes() {
 
 #[test]
 fn capture_submission_preserves_automatic_origin_as_provenance() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+    let (directory, _path, database) = temp_db();
     let (id, receipt) = finished(recording(&database, directory.path()));
     retain(&database, &receipt, CaptureOrigin::Automatic);
     let prepared = database
@@ -1415,10 +1401,8 @@ fn capture_submission_preserves_automatic_origin_as_provenance() {
 
 #[test]
 fn capture_submission_explicit_send_retains_raw_bytes_and_validates_receipt() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, _path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let prepared = database
         .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(id))
         .unwrap();
@@ -1454,9 +1438,7 @@ fn capture_submission_explicit_send_retains_raw_bytes_and_validates_receipt() {
     reason = "Keep receipt validation, bounded cleanup, reopen, and remote deletion in one lifecycle regression."
 )]
 fn matching_receipt_authorizes_bounded_reopenable_local_payload_cleanup() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&database_path).unwrap();
+    let (directory, database_path, database) = temp_db();
     let (id, receipt) = finished(recording(&database, directory.path()));
     let source_artifact_id = receipt.artifact_id();
     retain(&database, &receipt, CaptureOrigin::Manual);
@@ -1571,11 +1553,8 @@ fn matching_receipt_authorizes_bounded_reopenable_local_payload_cleanup() {
 
 #[test]
 fn deleted_submission_with_retained_payload_can_be_edited_and_reprepared() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&database_path).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, database_path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let original = database
         .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(id))
         .unwrap();
@@ -1706,10 +1685,8 @@ fn assert_cleanup_retains_receipt_and_catalog(
 
 #[test]
 fn confirmed_send_makes_local_capture_export_unavailable() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, _path, database) = temp_db();
+    let (id, receipt) = retained_capture(&database, directory.path());
     let prepared = database
         .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(id))
         .unwrap();
@@ -1744,8 +1721,7 @@ fn confirmed_send_wakes_finished_worker_maintenance() {
     ).unwrap();
     drop(connection);
     let database = RideDatabase::open(&path).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let prepared = database
         .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(id))
         .unwrap();
@@ -1784,11 +1760,8 @@ fn confirmed_send_wakes_finished_worker_maintenance() {
 
 #[test]
 fn sent_sidecar_is_archived_before_cleanup_can_remove_its_backfill_source() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&database_path).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, database_path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let prepared = database
         .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(id))
         .unwrap();
@@ -1920,11 +1893,8 @@ fn seed_sent_managed_sidecar(
 
 #[test]
 fn invalid_persisted_receipt_never_authorizes_local_payload_cleanup() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&database_path).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, database_path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let prepared = database
         .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(id))
         .unwrap();
@@ -1970,11 +1940,8 @@ fn invalid_persisted_receipt_never_authorizes_local_payload_cleanup() {
 
 #[test]
 fn unsent_submission_sharing_capture_keeps_shared_local_payload() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&database_path).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, database_path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let prepared = database
         .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(id))
         .unwrap();
@@ -2071,11 +2038,8 @@ fn unsent_submission_sharing_capture_keeps_shared_local_payload() {
 
 #[test]
 fn local_cleanup_does_not_invalidate_in_flight_remote_delete() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&database_path).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, database_path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let prepared = database
         .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(id))
         .unwrap();
@@ -2168,11 +2132,8 @@ fn local_cleanup_does_not_invalidate_in_flight_remote_delete() {
 
 #[test]
 fn metadata_invalid_rows_before_page_limit_do_not_starve_later_cleanup() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&database_path).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, database_path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let prepared = database
         .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(id))
         .unwrap();
@@ -2278,10 +2239,8 @@ fn metadata_invalid_rows_before_page_limit_do_not_starve_later_cleanup() {
 
 #[test]
 fn capture_submission_lost_response_retry_recovers_same_receipt_without_reupload() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, _path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let source = CaptureSubmissionSource::LiveCapture(id);
     let prepared = database.prepare_capture_submission(source).unwrap();
     let transport = Transport::default();
@@ -2323,10 +2282,8 @@ fn capture_submission_lost_response_retry_recovers_same_receipt_without_reupload
 
 #[test]
 fn capture_submission_cancel_fences_delayed_upload_and_retries_remote_tombstone() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, _path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let source = CaptureSubmissionSource::LiveCapture(id);
     let prepared = database.prepare_capture_submission(source).unwrap();
     let transport = Transport::default();
@@ -2386,10 +2343,8 @@ fn capture_submission_cancel_fences_delayed_upload_and_retries_remote_tombstone(
 
 #[test]
 fn capture_submission_prepared_cancel_is_local_and_preserves_original() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, _path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let prepared = database
         .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(id))
         .unwrap();
@@ -2419,10 +2374,8 @@ fn capture_submission_prepared_cancel_is_local_and_preserves_original() {
 
 #[test]
 fn transfer_admission_requires_retryable_or_prepared_and_retained_payload() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, _path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let mut status = database
         .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(id))
         .unwrap();
@@ -2492,10 +2445,8 @@ fn transfer_admission_requires_retryable_or_prepared_and_retained_payload() {
 
 #[test]
 fn capture_submission_cancel_during_receipt_lookup_does_not_start_upload() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, _path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let prepared = database
         .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(id))
         .unwrap();
@@ -2527,10 +2478,8 @@ fn capture_submission_cancel_during_receipt_lookup_does_not_start_upload() {
 
 #[test]
 fn capture_submission_sent_delete_requires_owner_and_preserves_receipt() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, _path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let prepared = database
         .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(id))
         .unwrap();
@@ -2593,9 +2542,7 @@ fn capture_submission_sent_delete_requires_owner_and_preserves_receipt() {
 
 #[test]
 fn capture_submission_preserves_finished_loss_and_rejects_corrupt_snapshot() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&path).unwrap();
+    let (directory, path, database) = temp_db();
     let writer = recording(&database, directory.path());
     let _ = writer.ingress().reject_location_batch(3);
     let (id, receipt) = finished(writer);
@@ -2700,11 +2647,8 @@ fn capture_submission_file_snapshot_preserves_original_and_exact_bytes() {
 
 #[test]
 fn capture_submission_interrupted_send_reopens_retryable_without_network() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&path).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let source = CaptureSubmissionSource::LiveCapture(id);
     let prepared = database.prepare_capture_submission(source).unwrap();
     let transport = Transport::default();
@@ -2730,10 +2674,8 @@ fn capture_submission_interrupted_send_reopens_retryable_without_network() {
 
 #[test]
 fn capture_submission_rejects_receipt_for_different_bytes() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, _path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let prepared = database
         .prepare_capture_submission(CaptureSubmissionSource::LiveCapture(id))
         .unwrap();
@@ -2761,40 +2703,9 @@ fn capture_submission_rejects_receipt_for_different_bytes() {
 }
 
 #[test]
-fn capture_submission_v48_migration_preserves_recording_and_starts_without_send() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&path).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
-    database.shutdown().unwrap();
-    let connection = Connection::open(&path).unwrap();
-    connection
-        .execute_batch("DROP TABLE capture_submissions; PRAGMA user_version = 48;")
-        .unwrap();
-    drop(connection);
-    let reopened = RideDatabase::open(&path).unwrap();
-    let source = CaptureSubmissionSource::LiveCapture(id);
-    assert!(reopened.capture_submission(source).unwrap().is_none());
-    let history = reopened
-        .list_live_capture_history(None, QueryLimit::new(1).unwrap())
-        .unwrap();
-    assert_eq!(
-        history.captures[0].recording.as_ref().unwrap().artifact_id,
-        receipt.artifact_id()
-    );
-    let prepared = reopened.prepare_capture_submission(source).unwrap();
-    assert_eq!(prepared.phase, CaptureSubmissionPhase::Prepared);
-    assert!(prepared.account_id.is_none());
-    assert!(prepared.receipt.is_none());
-}
-
-#[test]
 fn capture_submission_account_deletion_retires_late_receipt_and_preserves_original() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, _path, database) = temp_db();
+    let (id, receipt) = retained_capture(&database, directory.path());
     let source = CaptureSubmissionSource::LiveCapture(id);
     let prepared = database.prepare_capture_submission(source).unwrap();
     let transport = Transport::default();
@@ -2838,9 +2749,7 @@ fn capture_submission_account_deletion_retires_late_receipt_and_preserves_origin
 
 #[test]
 fn capture_submission_freezes_and_sends_reported_settings_after_relaunch() {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&database_path).unwrap();
+    let (directory, database_path, database) = temp_db();
     let writer = recording(&database, directory.path());
     let first = crate::capture_writer::settings_observation_tests::observation(
         writer.capture_identity(),
@@ -2896,9 +2805,7 @@ fn capture_notes_screenshots_survive_save_reopen_and_exact_send() {
         CaptureAttachments, CaptureEvidenceError, CaptureScreenshot,
         validate_capture_submission_payload,
     };
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&path).unwrap();
+    let (directory, path, database) = temp_db();
     let writer = recording(&database, directory.path());
     let (id, receipt) = finished(writer);
     retain(&database, &receipt, CaptureOrigin::Manual);
@@ -2972,59 +2879,9 @@ fn capture_notes_screenshots_survive_save_reopen_and_exact_send() {
 }
 
 #[test]
-fn capture_evidence_v49_migration_preserves_receipt_metadata_and_removes_local_payload() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&path).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
-    let source = CaptureSubmissionSource::LiveCapture(id);
-    let prepared = database.prepare_capture_submission(source).unwrap();
-    let sent = ready(database.send_capture_submission(
-        &prepared.operation_id,
-        ACCOUNT,
-        "secret",
-        &Transport::default(),
-    ))
-    .unwrap();
-    database.shutdown().unwrap();
-    let connection = Connection::open(&path).unwrap();
-    connection.execute_batch("BEGIN; ALTER TABLE capture_submissions RENAME TO current_submissions; CREATE TABLE capture_submissions(source_artifact_id TEXT PRIMARY KEY NOT NULL, operation_id TEXT NOT NULL UNIQUE, snapshot_digest TEXT NOT NULL REFERENCES pevcap_imports(artifact_digest), status_json TEXT NOT NULL CHECK(json_valid(status_json)) CHECK(json_extract(status_json, '$.metadata.sha256') = snapshot_digest)); INSERT INTO capture_submissions SELECT source_artifact_id,operation_id,snapshot_digest,status_json FROM current_submissions; DROP TABLE current_submissions; DROP TABLE capture_evidence; PRAGMA user_version=49; COMMIT;").unwrap();
-    drop(connection);
-    let reopened = RideDatabase::open(&path).unwrap();
-    let migrated = reopened.capture_submission(source).unwrap().unwrap();
-    assert_eq!(migrated.phase, sent.phase);
-    assert_eq!(migrated.metadata, sent.metadata);
-    assert_eq!(migrated.account_id, sent.account_id);
-    assert_eq!(migrated.receipt, sent.receipt);
-    assert_eq!(migrated.revision, sent.revision);
-    assert!(matches!(
-        migrated.local_payload_state,
-        CaptureSubmissionLocalPayloadState::RemovalPending
-            | CaptureSubmissionLocalPayloadState::Removed
-    ));
-    assert_eq!(
-        reopened.capture_evidence(source).unwrap(),
-        CaptureAttachments::default()
-    );
-    let raw = directory.path().join("original.jsonl");
-    assert!(
-        reopened
-            .export_pevcap_capture(&sent.metadata.sha256, &raw)
-            .is_err()
-    );
-    assert!(
-        !raw.exists(),
-        "a sent capture is unavailable for local export"
-    );
-}
-
-#[test]
 fn capture_submission_progress_starts_at_zero_for_the_admitted_snapshot() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, _path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let source = CaptureSubmissionSource::LiveCapture(id);
     database
         .save_capture_evidence(
@@ -3066,10 +2923,8 @@ fn capture_submission_progress_starts_at_zero_for_the_admitted_snapshot() {
 
 #[test]
 fn capture_submission_progress_waits_for_receipt_and_retry_restarts_at_zero() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, _path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let source = CaptureSubmissionSource::LiveCapture(id);
     let prepared = database.prepare_capture_submission(source).unwrap();
     let events = Arc::new(Mutex::new(Vec::new()));
@@ -3134,10 +2989,8 @@ fn capture_submission_progress_waits_for_receipt_and_retry_restarts_at_zero() {
 
 #[test]
 fn capture_submission_progress_ignores_cancelled_retired_and_dropped_attempts() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, _path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let source = CaptureSubmissionSource::LiveCapture(id);
     let prepared = database.prepare_capture_submission(source).unwrap();
     let sending = database
@@ -3222,11 +3075,8 @@ fn capture_submission_progress_ignores_cancelled_retired_and_dropped_attempts() 
 
 #[test]
 fn capture_submission_relaunch_retains_no_progress_and_receipt_recovery_needs_no_upload() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("ride.sqlite");
-    let database = RideDatabase::open(&path).unwrap();
-    let (id, receipt) = finished(recording(&database, directory.path()));
-    retain(&database, &receipt, CaptureOrigin::Manual);
+    let (directory, path, database) = temp_db();
+    let (id, _receipt) = retained_capture(&database, directory.path());
     let source = CaptureSubmissionSource::LiveCapture(id);
     let prepared = database.prepare_capture_submission(source).unwrap();
     let events = Arc::new(Mutex::new(Vec::new()));

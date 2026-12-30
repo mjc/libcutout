@@ -449,11 +449,8 @@ mod tests {
 
     #[test]
     fn display_edits_survive_reload_and_switch_without_crossing_device_or_demo_boundaries() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let dir = std::env::temp_dir().join(format!("display-{}.sqlite", uuid::Uuid::new_v4()));
-        let db = crate::open_ride_database(dir.to_string_lossy().into_owned()).unwrap();
+        let temp_db = crate::test_support::TempRideDb::new("display");
+        let db = temp_db.handle();
         let owner = MobileRideDisplayStore::new();
         let kind = MobileVehicleKindDto::Onewheel;
         let a = "board-a".to_owned();
@@ -496,7 +493,6 @@ mod tests {
         owner.flush(Some(Arc::clone(&db)));
         assert_eq!(db.ride_display_preferences(a, kind).unwrap(), prefs);
         drop(db);
-        let _ = std::fs::remove_file(dir);
     }
     #[test]
     fn editor_follows_the_dashboard_and_rejects_late_saves_even_after_returning() {
@@ -543,11 +539,8 @@ mod tests {
     #[test]
     fn failed_editor_save_rolls_back_and_retry_commits_both_parts_once() {
         use MobileRideDisplayEditStatus as Status;
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let dir = std::env::temp_dir().join(format!("editor-{}.sqlite", uuid::Uuid::new_v4()));
-        let db = crate::open_ride_database(dir.to_string_lossy().into_owned()).unwrap();
+        let temp_db = crate::test_support::TempRideDb::new("editor");
+        let db = temp_db.handle();
         let kind = MobileVehicleKindDto::Onewheel;
         let owner = MobileRideDisplayStore::new();
         owner.select("board".into(), kind, true);
@@ -579,7 +572,5 @@ mod tests {
             db.ride_display_preferences("board".into(), kind).unwrap(),
             change
         );
-        drop(db);
-        let _ = std::fs::remove_file(dir);
     }
 }

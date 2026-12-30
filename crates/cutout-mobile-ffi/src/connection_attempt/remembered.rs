@@ -49,27 +49,12 @@ impl RideDatabaseHandle {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::tests::RIDE_DATABASE_TEST_LOCK;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn database() -> (std::sync::Arc<RideDatabaseHandle>, std::path::PathBuf) {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock")
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!("cutout-remembered-{nonce}.sqlite"));
-        let handle = crate::open_ride_database(path.to_string_lossy().into_owned())
-            .expect("open isolated test database");
-        (handle, path)
-    }
+    use crate::test_support::TempRideDb;
 
     #[test]
     fn migrates_trimmed_legacy_identity_and_name_then_prefers_database() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (database, path) = database();
+        let temp_db = TempRideDb::new("cutout-remembered");
+        let database = temp_db.handle();
         let migrated = database
             .resolve_remembered_device(
                 None,
@@ -148,7 +133,5 @@ mod tests {
             .unwrap();
         assert_eq!(restored.display_name.as_deref(), Some("Second Board"));
         assert!(restored.migrated_name);
-        drop(database);
-        let _ = std::fs::remove_file(path);
     }
 }

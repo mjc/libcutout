@@ -11,6 +11,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::commands::{
+    battery_page_kind_name, battery_readback_availability_name, value_quality_name as quality_name,
+    verification_status_name as verification_name,
+};
 use anyhow::Result;
 use cutout_btle::{
     BridgeIdentityConfidence, ConnectionSummary, ConnectionTarget, NotificationCount,
@@ -18,14 +22,13 @@ use cutout_btle::{
     SubscribeCount,
 };
 use cutout_core::{
-    Angle, BatteryCurrent, BatteryLevel, BatteryPagePayload, BatteryReadbackAvailability,
-    CaptureDistribution, CaptureEvidence, CapturePrivacy, CaptureSessionLabel, Count, Current,
-    DiagnosticReadback, Distance, DutyCycle, FaultHistoryReadback, FirmwareInfo, Measured,
-    ModelCatalog, NotificationByteLen, NotificationIngestOutcome, ParserDiagnostics,
-    PercentQuantity, PevcapHeader, PhaseCurrent, Power, ProtocolFamily, Quantity,
-    QuantityDisplayValue, RawTelemetryReadback, ReadOnlyResponse, SettingsEntry, SettingsReadback,
-    SettingsReadbackAvailability, SignalStrength, Speed, TelemetryDelta, TelemetryFieldUpdate,
-    TelemetrySnapshot, Temperature, Unit, Voltage,
+    Angle, BatteryCurrent, BatteryLevel, BatteryPagePayload, CaptureDistribution, CaptureEvidence,
+    CapturePrivacy, CaptureSessionLabel, Count, Current, DiagnosticReadback, Distance, DutyCycle,
+    FaultHistoryReadback, FirmwareInfo, Measured, ModelCatalog, NotificationByteLen,
+    NotificationIngestOutcome, ParserDiagnostics, PercentQuantity, PevcapHeader, PhaseCurrent,
+    Power, ProtocolFamily, Quantity, QuantityDisplayValue, RawTelemetryReadback, ReadOnlyResponse,
+    SettingsEntry, SettingsReadback, SettingsReadbackAvailability, SignalStrength, Speed,
+    TelemetryDelta, TelemetryFieldUpdate, TelemetrySnapshot, Temperature, Unit, Voltage,
 };
 use cutout_protocols::{
     MODEL_CATALOG, NOSFET_AERO_SESSION_KEY, VETERAN_FIELD_CHARGE_MODE, VeteranModelId,
@@ -1790,15 +1793,6 @@ fn write_optional_measured_u16(
     }
 }
 
-const fn battery_page_kind_name(kind: cutout_core::BatteryPageKind) -> &'static str {
-    match kind {
-        cutout_core::BatteryPageKind::Metadata => "metadata",
-        cutout_core::BatteryPageKind::CellVoltage => "cell_voltage",
-        cutout_core::BatteryPageKind::Temperature => "temperature",
-        cutout_core::BatteryPageKind::Raw => "raw",
-    }
-}
-
 struct BmsTemperatureValues<'a>(&'a BatteryPagePayload);
 
 impl BmsTemperatureValues<'_> {
@@ -1908,25 +1902,6 @@ fn battery_page_side_suffix(kind: cutout_core::BatteryPageKind, selector: u8) ->
         3 => " side=left",
         7 => " side=right",
         _ => "",
-    }
-}
-
-const fn quality_name(quality: cutout_core::ValueQuality) -> &'static str {
-    match quality {
-        cutout_core::ValueQuality::Known => "known",
-        cutout_core::ValueQuality::Inferred => "inferred",
-    }
-}
-
-const fn verification_name(verification: cutout_core::VerificationStatus) -> &'static str {
-    match verification {
-        cutout_core::VerificationStatus::Unverified => "unverified",
-        cutout_core::VerificationStatus::Inferred => "inferred",
-        cutout_core::VerificationStatus::SourceVerified => "source_verified",
-        cutout_core::VerificationStatus::HardwareVerified => "hardware_verified",
-        cutout_core::VerificationStatus::SourceAndHardwareVerified => {
-            "source_and_hardware_verified"
-        }
     }
 }
 
@@ -2502,14 +2477,6 @@ fn settings_readback_availability_name(availability: SettingsReadbackAvailabilit
         SettingsReadbackAvailability::Available => "none observed",
         SettingsReadbackAvailability::Unavailable => "unavailable",
         SettingsReadbackAvailability::Unsupported => "unsupported",
-    }
-}
-
-fn battery_readback_availability_name(availability: BatteryReadbackAvailability) -> &'static str {
-    match availability {
-        BatteryReadbackAvailability::Available => "available",
-        BatteryReadbackAvailability::Unavailable => "unavailable",
-        BatteryReadbackAvailability::Unsupported => "unsupported",
     }
 }
 
@@ -4143,6 +4110,10 @@ fn index_to_f64(value: usize) -> f64 {
 mod tests {
 
     use super::*;
+    use crate::test_support::{
+        angle_mdeg, battery_current, battery_response, distance, duty_cycle_permille,
+        level_estimated, power, speed, temperature, voltage,
+    };
     use cutout_btle::{
         ConnectionTarget, DiagnosticEventCount, DisconnectCount, NotificationCount,
         NotificationPayloadTotal, PeripheralObservation, ProtocolWriteCount, ReadOnlyResponseCount,
@@ -4150,7 +4121,7 @@ mod tests {
     };
     use cutout_core::{
         BatteryCellVoltages, BatteryInfo, BatteryPageKind, BatteryPageMetadata, BatteryPagePayload,
-        BatteryReadback, CaptureDistribution, CaptureEvidence, CapturePrivacy, CaptureSessionLabel,
+        CaptureDistribution, CaptureEvidence, CapturePrivacy, CaptureSessionLabel,
         DiagnosticDetail, DiagnosticSeverity, FirmwareInfo, GattChannel, Measured,
         MonotonicTimestamp, NotificationByteLen, NotificationIngestOutcome, ParserDiagnosticCount,
         ParserError, ParserGapEvidence, PayloadBodyLen, PevcapHeader, ProtocolFamily,
@@ -4209,14 +4180,6 @@ mod tests {
         ProtocolSelector::new(value)
     }
 
-    fn battery_response(payload: BatteryPagePayload) -> ReadOnlyResponse {
-        ReadOnlyResponse::Battery(BatteryReadback::available(payload))
-    }
-
-    fn speed(value: i32) -> Measured<Speed> {
-        Measured::reported(Speed::from_millimetres_per_second(value))
-    }
-
     fn display_speed_mph(value: u64) -> DisplaySpeed {
         DisplaySpeed::from_speed(Speed::from_mph(value))
     }
@@ -4230,32 +4193,12 @@ mod tests {
         state.telemetry.latest_telemetry_at_ms = Some(at);
     }
 
-    fn voltage(value: i32) -> Measured<Voltage> {
-        Measured::reported(Voltage::from_millivolts(value))
-    }
-
     fn display_voltage_volts(value: u64) -> DisplayVoltage {
         DisplayVoltage::from_voltage(Voltage::from_volts(value))
     }
 
-    fn battery_current(value: i32) -> Measured<BatteryCurrent> {
-        Measured::reported(if value >= 0 {
-            BatteryCurrent::current_out(value.unsigned_abs())
-        } else {
-            BatteryCurrent::current_in(value.unsigned_abs())
-        })
-    }
-
     fn phase_current(value: i32) -> Measured<PhaseCurrent> {
         Measured::reported(PhaseCurrent::from_milliamps(value))
-    }
-
-    fn power(value: i64) -> Measured<Power> {
-        Measured::calculated(Power::from_milliwatts(value))
-    }
-
-    fn temperature(value: i32) -> Measured<Temperature> {
-        Measured::reported(Temperature::from_millicelsius(value))
     }
 
     fn display_temperature_celsius(value: i64) -> DisplayTemperature {
@@ -4351,24 +4294,8 @@ mod tests {
         }
     }
 
-    fn duty_cycle_permille(value: i16) -> Measured<DutyCycle> {
-        Measured::reported(DutyCycle::from_permille(value))
-    }
-
-    fn distance(value: u64) -> Measured<Distance> {
-        Measured::reported(Distance::from_millimetres(value))
-    }
-
-    fn angle_mdeg(value: i32) -> Measured<Angle> {
-        Measured::reported(Angle::from_millidegrees(value))
-    }
-
     fn level_reported(value: u8) -> Measured<BatteryLevel> {
         Measured::reported(BatteryLevel::from_percent(value))
-    }
-
-    fn level_estimated(value: u8) -> Measured<BatteryLevel> {
-        Measured::estimated(BatteryLevel::from_percent(value))
     }
 
     fn live_aero_telemetry_snapshot() -> TelemetrySnapshot {

@@ -63,16 +63,7 @@ pub enum MobileBatterySetupError {
     Storage,
 }
 
-impl From<BatterySetupError> for MobileBatterySetupError {
-    fn from(value: BatterySetupError) -> Self {
-        match value {
-            BatterySetupError::InvalidInput => Self::InvalidInput,
-            BatterySetupError::Conflict => Self::Conflict,
-            BatterySetupError::Moving => Self::Moving,
-            BatterySetupError::Stale => Self::Stale,
-        }
-    }
-}
+mirror_unit_enum!(BatterySetupError => MobileBatterySetupError { InvalidInput, Conflict, Moving, Stale });
 
 impl From<persistence::StorageError> for MobileBatterySetupError {
     fn from(value: persistence::StorageError) -> Self {

@@ -107,19 +107,14 @@ where
     drive_session_inner(
         peripheral,
         session,
-        DriveSessionConfig {
-            write_channel: channel,
-            subscribe_channel: channel,
-            admit_notifications: false,
+        DriveSessionConfig::new(
+            SessionChannelPair::shared(channel),
             summary,
             endpoints,
             notification_window,
-            commands: &[],
-            write_provenance: WriteProvenance::Stable,
-            monotonic_start: MonotonicMs::default(),
-            stream_end_is_link_down: false,
-            link_loss_idle_window: None,
-        },
+            &[],
+            WriteProvenance::Stable,
+        ),
         None,
         Some(identity_observer),
     )
@@ -183,19 +178,14 @@ where
     drive_session_inner(
         peripheral,
         session,
-        DriveSessionConfig {
-            write_channel: channels.write,
-            subscribe_channel: channels.subscribe,
-            admit_notifications: channels.admit_notifications,
+        DriveSessionConfig::new(
+            channels,
             summary,
             endpoints,
             notification_window,
             commands,
-            write_provenance: WriteProvenance::Stable,
-            monotonic_start: MonotonicMs::default(),
-            stream_end_is_link_down: false,
-            link_loss_idle_window: None,
-        },
+            WriteProvenance::Stable,
+        ),
         None,
         None,
     )
@@ -222,29 +212,17 @@ where
     P: SessionPeripheral + Sync + ?Sized,
     S: ProtocolSession + Send,
 {
-    let mut records = Vec::new();
-    let report = drive_session_inner(
+    capture_session_inner(
         peripheral,
         session,
-        DriveSessionConfig {
-            write_channel: channel,
-            subscribe_channel: channel,
-            admit_notifications: false,
-            summary,
-            endpoints,
-            notification_window,
-            commands: &[],
-            write_provenance,
-            monotonic_start: MonotonicMs::default(),
-            stream_end_is_link_down: false,
-            link_loss_idle_window: None,
-        },
-        Some(&mut records),
-        None,
+        SessionChannelPair::shared(channel),
+        summary,
+        endpoints,
+        notification_window,
+        &[],
+        write_provenance,
     )
-    .await?;
-
-    Ok(SessionCapture { records, report })
+    .await
 }
 
 /// Captures a protocol session while injecting explicit read-only commands.
@@ -297,23 +275,49 @@ where
     P: SessionPeripheral + Sync + ?Sized,
     S: ProtocolSession + Send,
 {
+    capture_session_inner(
+        peripheral,
+        session,
+        channels,
+        summary,
+        endpoints,
+        notification_window,
+        commands,
+        WriteProvenance::Stable,
+    )
+    .await
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "This internal capture helper mirrors the public capture API."
+)]
+async fn capture_session_inner<P, S>(
+    peripheral: &P,
+    session: &mut S,
+    channels: SessionChannelPair,
+    summary: &ConnectionSummary,
+    endpoints: SessionEndpoints<'_>,
+    notification_window: NotificationWindow,
+    commands: &[DeviceCommand],
+    write_provenance: WriteProvenance,
+) -> Result<SessionCapture, BtleError>
+where
+    P: SessionPeripheral + Sync + ?Sized,
+    S: ProtocolSession + Send,
+{
     let mut records = Vec::new();
     let report = drive_session_inner(
         peripheral,
         session,
-        DriveSessionConfig {
-            write_channel: channels.write,
-            subscribe_channel: channels.subscribe,
-            admit_notifications: channels.admit_notifications,
+        DriveSessionConfig::new(
+            channels,
             summary,
             endpoints,
             notification_window,
             commands,
-            write_provenance: WriteProvenance::Stable,
-            monotonic_start: MonotonicMs::default(),
-            stream_end_is_link_down: false,
-            link_loss_idle_window: None,
-        },
+            write_provenance,
+        ),
         Some(&mut records),
         None,
     )
@@ -352,19 +356,14 @@ where
     let (report, notifications) = drive_session_inner_with_stream(
         peripheral,
         session,
-        DriveSessionConfig {
-            write_channel: channels.write,
-            subscribe_channel: channels.subscribe,
-            admit_notifications: channels.admit_notifications,
+        DriveSessionConfig::new(
+            channels,
             summary,
             endpoints,
             notification_window,
             commands,
-            write_provenance: WriteProvenance::Stable,
-            monotonic_start: MonotonicMs::default(),
-            stream_end_is_link_down: false,
-            link_loss_idle_window: None,
-        },
+            WriteProvenance::Stable,
+        ),
         Some(&mut records),
         None,
         Some(notifications),
@@ -392,6 +391,31 @@ pub(crate) struct DriveSessionConfig<'a> {
     pub(crate) monotonic_start: MonotonicMs,
     pub(crate) stream_end_is_link_down: bool,
     pub(crate) link_loss_idle_window: Option<NotificationWindow>,
+}
+
+impl<'a> DriveSessionConfig<'a> {
+    const fn new(
+        channels: SessionChannelPair,
+        summary: &'a ConnectionSummary,
+        endpoints: SessionEndpoints<'a>,
+        notification_window: NotificationWindow,
+        commands: &'a [DeviceCommand],
+        write_provenance: WriteProvenance,
+    ) -> Self {
+        Self {
+            write_channel: channels.write,
+            subscribe_channel: channels.subscribe,
+            admit_notifications: channels.admit_notifications,
+            summary,
+            endpoints,
+            notification_window,
+            commands,
+            write_provenance,
+            monotonic_start: MonotonicMs::new(0),
+            stream_end_is_link_down: false,
+            link_loss_idle_window: None,
+        }
+    }
 }
 
 pub(crate) async fn drive_session_inner<P, S>(
@@ -425,7 +449,7 @@ async fn drive_session_inner_with_stream<P, S>(
     peripheral: &P,
     session: &mut S,
     config: DriveSessionConfig<'_>,
-    mut capture: Option<&mut Vec<SessionCaptureRecord>>,
+    capture: Option<&mut Vec<SessionCaptureRecord>>,
     mut identity_observer: Option<&mut dyn BridgeIdentityObserver>,
     mut notification_stream: Option<BtleNotificationStream>,
 ) -> Result<(SessionBridgeReport, Option<BtleNotificationStream>), BtleError>
@@ -452,22 +476,19 @@ where
     let mut outputs = Vec::new();
     let mut monotonic_ms = config.monotonic_start;
 
-    process_link_up_outputs(
-        LinkUpContext {
-            peripheral,
-            write_channel: config.write_channel,
-            subscribe_channel: config.subscribe_channel,
-            bindings: &bindings,
-            report: &mut report,
-            capture: capture.as_deref_mut(),
-            write_provenance: config.write_provenance,
-            clock,
-        },
-        session,
-        &mut outputs,
-        monotonic_ms,
-    )
-    .await?;
+    let mut output_ctx = SessionOutputContext {
+        peripheral,
+        write_channel: config.write_channel,
+        subscribe_channel: config.subscribe_channel,
+        write_characteristic: &bindings.write_characteristic,
+        notify_characteristic: bindings.notify_characteristic.as_ref(),
+        report: &mut report,
+        capture,
+        write_provenance: config.write_provenance,
+        clock,
+    };
+
+    process_link_up_outputs(&mut output_ctx, session, &mut outputs, monotonic_ms).await?;
 
     let mut notifications =
         if config.notification_window.is_zero() || bindings.notify_characteristic.is_none() {
@@ -482,23 +503,7 @@ where
         monotonic_ms = clock.sample(monotonic_ms);
         session.observe_host_time(monotonic_ms.into_core());
         session.handle(SessionInput::Command(*command), &mut outputs);
-        process_session_outputs(
-            SessionOutputContext {
-                peripheral,
-                write_channel: config.write_channel,
-                subscribe_channel: config.subscribe_channel,
-                write_characteristic: &bindings.write_characteristic,
-                notify_characteristic: bindings.notify_characteristic.as_ref(),
-                report: &mut report,
-                capture: capture.as_deref_mut(),
-                write_provenance: config.write_provenance,
-                clock,
-            },
-            session,
-            &mut outputs,
-            monotonic_ms,
-        )
-        .await?;
+        process_session_outputs(&mut output_ctx, session, &mut outputs, monotonic_ms).await?;
     }
 
     monotonic_ms = clock.sample(monotonic_ms);
@@ -508,23 +513,7 @@ where
         },
         &mut outputs,
     );
-    process_session_outputs(
-        SessionOutputContext {
-            peripheral,
-            write_channel: config.write_channel,
-            subscribe_channel: config.subscribe_channel,
-            write_characteristic: &bindings.write_characteristic,
-            notify_characteristic: bindings.notify_characteristic.as_ref(),
-            report: &mut report,
-            capture: capture.as_deref_mut(),
-            write_provenance: config.write_provenance,
-            clock,
-        },
-        session,
-        &mut outputs,
-        monotonic_ms,
-    )
-    .await?;
+    process_session_outputs(&mut output_ctx, session, &mut outputs, monotonic_ms).await?;
 
     let Some(notifications) = notifications.take() else {
         return Ok((report, None));
@@ -532,16 +521,9 @@ where
 
     let notifications = process_notification_window(
         NotificationLoopContext {
-            peripheral,
-            write_channel: config.write_channel,
-            subscribe_channel: config.subscribe_channel,
+            output: output_ctx,
             admit_notifications: config.admit_notifications,
-            bindings: &bindings,
             identity_observer,
-            report: &mut report,
-            capture,
-            write_provenance: config.write_provenance,
-            clock,
             stream_end_is_link_down: config.stream_end_is_link_down,
             link_loss_idle_window: config.link_loss_idle_window,
         },
@@ -585,19 +567,8 @@ struct BridgeBindings {
     notify_characteristic: Option<Characteristic>,
 }
 
-struct LinkUpContext<'a, P: ?Sized> {
-    peripheral: &'a P,
-    write_channel: GattChannel,
-    subscribe_channel: GattChannel,
-    bindings: &'a BridgeBindings,
-    report: &'a mut SessionBridgeReport,
-    capture: Option<&'a mut Vec<SessionCaptureRecord>>,
-    write_provenance: WriteProvenance,
-    clock: BridgeClock,
-}
-
 async fn process_link_up_outputs<P, S>(
-    mut context: LinkUpContext<'_, P>,
+    context: &mut SessionOutputContext<'_, P>,
     session: &mut S,
     outputs: &mut Vec<SessionOutput>,
     monotonic_ms: MonotonicMs,
@@ -630,41 +601,18 @@ where
         outputs = outputs.len(),
         "session bridge initial output processing starting"
     );
-    process_session_outputs(
-        SessionOutputContext {
-            peripheral: context.peripheral,
-            write_channel: context.write_channel,
-            subscribe_channel: context.subscribe_channel,
-            write_characteristic: &context.bindings.write_characteristic,
-            notify_characteristic: context.bindings.notify_characteristic.as_ref(),
-            report: context.report,
-            capture: context.capture.as_deref_mut(),
-            write_provenance: context.write_provenance,
-            clock: context.clock,
-        },
-        session,
-        outputs,
-        monotonic_ms,
-    )
-    .await?;
+    process_session_outputs(context, session, outputs, monotonic_ms).await?;
     info!("session bridge initial output processing completed");
 
     Ok(())
 }
 
 struct NotificationLoopContext<'a, 'observer, P: ?Sized> {
-    peripheral: &'a P,
-    write_channel: GattChannel,
-    subscribe_channel: GattChannel,
+    output: SessionOutputContext<'a, P>,
     admit_notifications: bool,
-    bindings: &'a BridgeBindings,
     identity_observer: Option<&'observer mut dyn BridgeIdentityObserver>,
-    report: &'a mut SessionBridgeReport,
-    capture: Option<&'a mut Vec<SessionCaptureRecord>>,
-    write_provenance: WriteProvenance,
     stream_end_is_link_down: bool,
     link_loss_idle_window: Option<NotificationWindow>,
-    clock: BridgeClock,
 }
 
 const SESSION_DEADLINE_TICK: Duration = Duration::from_millis(100);
@@ -711,7 +659,7 @@ where
             result = notifications.next() => match result {
                 Some(notification) => {
                 last_notification_at = Instant::now();
-                *monotonic_ms = context.clock.sample(*monotonic_ms);
+                *monotonic_ms = context.output.clock.sample(*monotonic_ms);
                 let decode_outcome = ingest_notification(
                     &mut context,
                     session,
@@ -719,43 +667,29 @@ where
                     &notification,
                     *monotonic_ms,
                 );
-                process_session_outputs(
-                    SessionOutputContext {
-                        peripheral: context.peripheral,
-                        write_channel: context.write_channel,
-                        subscribe_channel: context.subscribe_channel,
-                        write_characteristic: &context.bindings.write_characteristic,
-                        notify_characteristic: context.bindings.notify_characteristic.as_ref(),
-                        report: context.report,
-                        capture: context.capture.as_deref_mut(),
-                        write_provenance: context.write_provenance,
-            clock: context.clock,
-                    },
-                    session,
-                    outputs,
-                    *monotonic_ms,
-                )
-                .await?;
+                process_session_outputs(&mut context.output, session, outputs, *monotonic_ms)
+                    .await?;
                 log_notification_decode_outcome(
                     decode_outcome.as_ref(),
                     &notification,
-                    context.subscribe_channel,
+                    context.output.subscribe_channel,
                 );
-                context.report.notifications = context.report.notifications.increment();
+                context.output.report.notifications =
+                    context.output.report.notifications.increment();
                 let notification_len = notification.len();
-                context.report.notification_bytes =
-                    context.report.notification_bytes.saturating_add(
+                context.output.report.notification_bytes =
+                    context.output.report.notification_bytes.saturating_add(
                         crate::NotificationPayloadTotal::from_bytes(notification_len.as_bytes()),
                     );
-                context.report.latest_notification_len = Some(notification_len);
+                context.output.report.latest_notification_len = Some(notification_len);
             }
                 None => {
                 debug!("session notification stream ended");
                 if context.stream_end_is_link_down {
                     *monotonic_ms = monotonic_ms.next();
                     record_external_link_down(
-                        context.report,
-                        context.capture.as_deref_mut(),
+                        context.output.report,
+                        context.output.capture.as_deref_mut(),
                         session,
                         outputs,
                         *monotonic_ms,
@@ -766,30 +700,15 @@ where
                 }
             },
             () = tokio::time::sleep_until(tick_deadline), if tick_due => {
-                *monotonic_ms = context.clock.sample(*monotonic_ms);
+                *monotonic_ms = context.output.clock.sample(*monotonic_ms);
                 session.handle(
                     SessionInput::Tick {
                         monotonic_ms: monotonic_ms.into_core(),
                     },
                     outputs,
                 );
-                process_session_outputs(
-                    SessionOutputContext {
-                        peripheral: context.peripheral,
-                        write_channel: context.write_channel,
-                        subscribe_channel: context.subscribe_channel,
-                        write_characteristic: &context.bindings.write_characteristic,
-                        notify_characteristic: context.bindings.notify_characteristic.as_ref(),
-                        report: context.report,
-                        capture: context.capture.as_deref_mut(),
-                        write_provenance: context.write_provenance,
-            clock: context.clock,
-                    },
-                    session,
-                    outputs,
-                    *monotonic_ms,
-                )
-                .await?;
+                process_session_outputs(&mut context.output, session, outputs, *monotonic_ms)
+                    .await?;
                 // A tick can produce a write that waits for the transport to
                 // accept it (for example while a no-response BLE queue is
                 // full). Rebase the next response deadline after that write
@@ -802,8 +721,8 @@ where
                     debug!("session notification idle window elapsed; recording link down");
                     *monotonic_ms = monotonic_ms.next();
                     record_external_link_down(
-                        context.report,
-                        context.capture.as_deref_mut(),
+                        context.output.report,
+                        context.output.capture.as_deref_mut(),
                         session,
                         outputs,
                         *monotonic_ms,
@@ -822,17 +741,17 @@ where
     {
         *monotonic_ms = monotonic_ms.next();
         record_external_link_down(
-            context.report,
-            context.capture.as_deref_mut(),
+            context.output.report,
+            context.output.capture.as_deref_mut(),
             session,
             outputs,
             *monotonic_ms,
         )?;
     }
     debug!(
-        notifications = context.report.notifications.as_events(),
-        notification_bytes = context.report.notification_bytes.as_bytes(),
-        latest_notification_len = ?context.report.latest_notification_len,
+        notifications = context.output.report.notifications.as_events(),
+        notification_bytes = context.output.report.notification_bytes.as_bytes(),
+        latest_notification_len = ?context.output.report.latest_notification_len,
         "session notification window completed"
     );
 
@@ -850,7 +769,7 @@ where
     P: SessionPeripheral + Sync + ?Sized,
     S: ProtocolSession + Send,
 {
-    if let Some(records) = context.capture.as_deref_mut() {
+    if let Some(records) = context.output.capture.as_deref_mut() {
         records.push(SessionCaptureRecord::Notification {
             monotonic_ms,
             characteristic: notification.characteristic,
@@ -860,13 +779,12 @@ where
     }
     if let Some(observer) = context.identity_observer.as_deref_mut() {
         observer.observe_notification(notification);
-        context.report.identity = observer.resolution();
+        context.output.report.identity = observer.resolution();
     }
     let admitted = !context.admit_notifications
         || context
-            .bindings
+            .output
             .notify_characteristic
-            .as_ref()
             .is_some_and(|expected| {
                 notification.characteristic == expected.uuid
                     && notification.service == expected.service_uuid
@@ -875,7 +793,7 @@ where
         let outcome = NotificationIngestOutcome::Ignored {
             evidence: IgnoredNotificationEvidence::with_retained_payload(
                 None,
-                context.subscribe_channel,
+                context.output.subscribe_channel,
                 notification.as_raw_bytes(),
                 monotonic_ms.into_core(),
             ),
@@ -887,7 +805,7 @@ where
     session.handle(
         SessionInput::Notification {
             service: None,
-            channel: context.subscribe_channel,
+            channel: context.output.subscribe_channel,
             bytes: notification.as_raw_bytes(),
             monotonic_ms: monotonic_ms.into_core(),
         },
@@ -1092,7 +1010,7 @@ struct SessionOutputContext<'a, P: ?Sized> {
 }
 
 async fn process_session_outputs<P, S>(
-    mut context: SessionOutputContext<'_, P>,
+    context: &mut SessionOutputContext<'_, P>,
     session: &mut S,
     outputs: &mut Vec<SessionOutput>,
     mut monotonic_ms: MonotonicMs,
@@ -1151,15 +1069,8 @@ where
                     bytes,
                     mode,
                 }) => {
-                    process_transport_write(
-                        &mut context,
-                        session,
-                        observed,
-                        &bytes,
-                        mode,
-                        monotonic_ms,
-                    )
-                    .await?;
+                    process_transport_write(context, session, observed, &bytes, mode, monotonic_ms)
+                        .await?;
                 }
                 SessionOutput::Transport(TransportAction::Disconnect) => {
                     context.peripheral.disconnect().await?;

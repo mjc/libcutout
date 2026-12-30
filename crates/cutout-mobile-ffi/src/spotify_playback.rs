@@ -34,21 +34,13 @@ pub enum MobileSpotifyPlaybackError {
     Unavailable,
 }
 
-impl From<SpotifyPlaybackError> for MobileSpotifyPlaybackError {
-    fn from(error: SpotifyPlaybackError) -> Self {
-        match error {
-            SpotifyPlaybackError::InvalidPayload => Self::InvalidPayload,
-            SpotifyPlaybackError::Unauthorized => Self::Unauthorized,
-            SpotifyPlaybackError::Forbidden => Self::Forbidden,
-            SpotifyPlaybackError::RateLimited {
-                retry_after_milliseconds,
-            } => Self::RateLimited {
-                retry_after_milliseconds,
-            },
-            SpotifyPlaybackError::Unavailable => Self::Unavailable,
-        }
-    }
-}
+mirror_enum!(SpotifyPlaybackError => MobileSpotifyPlaybackError {
+    InvalidPayload,
+    Unauthorized,
+    Forbidden,
+    RateLimited { retry_after_milliseconds },
+    Unavailable,
+});
 
 /// Immutable, validated Spotify metadata shared by both native consumers.
 #[derive(Debug, uniffi::Object)]
@@ -130,14 +122,9 @@ pub struct MobileSpotifyHttpRequest {
     pub method: String,
 }
 
-impl From<application::SpotifyRequest> for MobileSpotifyHttpRequest {
-    fn from(request: application::SpotifyRequest) -> Self {
-        Self {
-            url: request.url,
-            method: request.method,
-        }
-    }
-}
+mirror_struct_from!(application::SpotifyRequest => MobileSpotifyHttpRequest {
+    url, method,
+});
 
 /// Rust-owned request and retry policy for one native Web API client.
 #[derive(Debug, Default, uniffi::Object)]

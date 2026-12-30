@@ -81,17 +81,7 @@ pub enum MobileCaptureSubmissionLocalPayloadStateDto {
     Removed,
 }
 
-impl From<persistence::CaptureSubmissionLocalPayloadState>
-    for MobileCaptureSubmissionLocalPayloadStateDto
-{
-    fn from(state: persistence::CaptureSubmissionLocalPayloadState) -> Self {
-        match state {
-            persistence::CaptureSubmissionLocalPayloadState::Retained => Self::Retained,
-            persistence::CaptureSubmissionLocalPayloadState::RemovalPending => Self::RemovalPending,
-            persistence::CaptureSubmissionLocalPayloadState::Removed => Self::Removed,
-        }
-    }
-}
+mirror_unit_enum!(persistence::CaptureSubmissionLocalPayloadState => MobileCaptureSubmissionLocalPayloadStateDto { Retained, RemovalPending, Removed });
 
 impl From<persistence::CaptureSubmissionPhase> for MobileCaptureSubmissionPhaseDto {
     fn from(phase: persistence::CaptureSubmissionPhase) -> Self {
@@ -129,17 +119,9 @@ pub struct MobileCaptureSubmissionCategoriesDto {
     pub settings_observations: bool,
 }
 
-impl From<cutout_core::CaptureSubmissionCategories> for MobileCaptureSubmissionCategoriesDto {
-    fn from(categories: cutout_core::CaptureSubmissionCategories) -> Self {
-        Self {
-            device_identifiers: categories.device_identifiers,
-            location: categories.location,
-            notes: categories.notes,
-            annotations: categories.annotations,
-            settings_observations: categories.settings_observations,
-        }
-    }
-}
+mirror_struct_from!(cutout_core::CaptureSubmissionCategories => MobileCaptureSubmissionCategoriesDto {
+    device_identifiers, location, notes, annotations, settings_observations,
+});
 
 /// Saved user context for one recording, separate from raw Bluetooth bytes.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
@@ -183,16 +165,9 @@ pub struct MobileCaptureSubmissionReceiptDto {
     pub received_at_milliseconds: u64,
 }
 
-impl From<CaptureSubmissionReceipt> for MobileCaptureSubmissionReceiptDto {
-    fn from(receipt: CaptureSubmissionReceipt) -> Self {
-        Self {
-            operation_id: receipt.operation_id,
-            sha256: receipt.sha256,
-            bytes: receipt.bytes,
-            received_at_milliseconds: receipt.received_at_milliseconds,
-        }
-    }
-}
+mirror_struct_from!(CaptureSubmissionReceipt => MobileCaptureSubmissionReceiptDto {
+    operation_id, sha256, bytes, received_at_milliseconds,
+});
 
 /// Bounded failure classification, without service body, payload or credentials.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -223,25 +198,7 @@ pub enum MobileCaptureSubmissionFailureDto {
     Cancelled,
 }
 
-impl From<persistence::CaptureSubmissionTransferError> for MobileCaptureSubmissionFailureDto {
-    fn from(failure: persistence::CaptureSubmissionTransferError) -> Self {
-        use persistence::CaptureSubmissionTransferError as Failure;
-        match failure {
-            Failure::Network => Self::Network,
-            Failure::Unauthorized => Self::Unauthorized,
-            Failure::Forbidden => Self::Forbidden,
-            Failure::Conflict => Self::Conflict,
-            Failure::Rejected => Self::Rejected,
-            Failure::Throttled => Self::Throttled,
-            Failure::Unavailable => Self::Unavailable,
-            Failure::TooLarge => Self::TooLarge,
-            Failure::InvalidCapture => Self::InvalidCapture,
-            Failure::MusicPresent => Self::MusicPresent,
-            Failure::QuotaExceeded => Self::QuotaExceeded,
-            Failure::Cancelled => Self::Cancelled,
-        }
-    }
-}
+mirror_unit_enum!(persistence::CaptureSubmissionTransferError => MobileCaptureSubmissionFailureDto { Network, Unauthorized, Forbidden, Conflict, Rejected, Throttled, Unavailable, TooLarge, InvalidCapture, MusicPresent, QuotaExceeded, Cancelled });
 
 /// Provenance origin retained by a private Send snapshot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -254,15 +211,7 @@ pub enum MobileCaptureSubmissionOriginDto {
     Unknown,
 }
 
-impl From<cutout_core::CaptureSubmissionOrigin> for MobileCaptureSubmissionOriginDto {
-    fn from(origin: cutout_core::CaptureSubmissionOrigin) -> Self {
-        match origin {
-            cutout_core::CaptureSubmissionOrigin::Automatic => Self::Automatic,
-            cutout_core::CaptureSubmissionOrigin::Manual => Self::Manual,
-            cutout_core::CaptureSubmissionOrigin::Unknown => Self::Unknown,
-        }
-    }
-}
+mirror_unit_enum!(cutout_core::CaptureSubmissionOrigin => MobileCaptureSubmissionOriginDto { Automatic, Manual, Unknown });
 
 /// Current Rust-owned operation, safe to display after relaunch without sending.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]

@@ -24,32 +24,14 @@ pub enum MobileRideRestorationEffectDto {
     Finished,
 }
 
-impl From<RideRestorationEffect> for MobileRideRestorationEffectDto {
-    fn from(effect: RideRestorationEffect) -> Self {
-        match effect {
-            RideRestorationEffect::Ignore => Self::Ignore,
-            RideRestorationEffect::AwaitMarker => Self::AwaitMarker,
-            RideRestorationEffect::RestoreDevice {
-                platform_identifier,
-            } => Self::RestoreDevice {
-                platform_identifier,
-            },
-            RideRestorationEffect::AwaitSnapshot {
-                platform_identifier,
-            } => Self::AwaitSnapshot {
-                platform_identifier,
-            },
-            RideRestorationEffect::RecoverRide {
-                restored_platform_identifier,
-                persisted_marker,
-            } => Self::RecoverRide {
-                restored_platform_identifier,
-                persisted_marker,
-            },
-            RideRestorationEffect::Finished => Self::Finished,
-        }
-    }
-}
+mirror_enum!(RideRestorationEffect => MobileRideRestorationEffectDto {
+    Ignore,
+    AwaitMarker,
+    RestoreDevice { platform_identifier },
+    AwaitSnapshot { platform_identifier },
+    RecoverRide { restored_platform_identifier, persisted_marker },
+    Finished,
+});
 
 #[uniffi::export]
 impl CutoutSessionStateHandle {

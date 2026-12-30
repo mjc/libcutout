@@ -485,16 +485,7 @@ impl CutoutSessionStateHandle {
     }
 }
 
-impl From<cutout_core::PevcapWriteDisposition> for MobilePevcapWriteDispositionDto {
-    fn from(disposition: cutout_core::PevcapWriteDisposition) -> Self {
-        match disposition {
-            cutout_core::PevcapWriteDisposition::Queued => Self::Queued,
-            cutout_core::PevcapWriteDisposition::Submitted => Self::Submitted,
-            cutout_core::PevcapWriteDisposition::Rejected => Self::Rejected,
-            cutout_core::PevcapWriteDisposition::Cancelled => Self::Cancelled,
-        }
-    }
-}
+mirror_unit_enum!(cutout_core::PevcapWriteDisposition => MobilePevcapWriteDispositionDto { Queued, Submitted, Rejected, Cancelled });
 
 /// Folds native chunk receipts with the shared transport disposition order.
 #[uniffi::export]
@@ -991,9 +982,7 @@ mod tests {
 
     #[test]
     fn verified_telemetry_observation_persists_measurements_and_rejects_disconnect() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = crate::test_support::lock_ride_database();
         let db_path = std::env::temp_dir().join(format!(
             "cutout-ffi-verified-telemetry-{}-{}.sqlite3",
             std::process::id(),

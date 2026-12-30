@@ -6,6 +6,69 @@ const fn write_len(value: u16) -> cutout_core::TransportWriteLimit {
     cutout_core::TransportWriteLimit::from_bytes(value)
 }
 
+fn link_up<S: ProtocolSession>(
+    session: &mut S,
+    at_ms: u64,
+    max_write_len: Option<u16>,
+    output: &mut Vec<SessionOutput>,
+) {
+    session.handle(
+        SessionInput::LinkUp(LinkInfo {
+            monotonic_ms: ms(at_ms),
+            max_write_len: max_write_len.map(write_len),
+        }),
+        output,
+    );
+}
+
+fn tick<S: ProtocolSession>(session: &mut S, at_ms: u64, output: &mut Vec<SessionOutput>) {
+    session.handle(
+        SessionInput::Tick {
+            monotonic_ms: ms(at_ms),
+        },
+        output,
+    );
+}
+
+fn notify<S: ProtocolSession>(
+    session: &mut S,
+    channel: GattChannel,
+    bytes: &[u8],
+    at_ms: u64,
+    output: &mut Vec<SessionOutput>,
+) {
+    session.handle(
+        SessionInput::Notification {
+            service: None,
+            channel,
+            bytes,
+            monotonic_ms: ms(at_ms),
+        },
+        output,
+    );
+}
+
+fn send_cmd<S: ProtocolSession>(
+    session: &mut S,
+    command: DeviceCommand,
+    output: &mut Vec<SessionOutput>,
+) {
+    session.handle(SessionInput::Command(command), output);
+}
+
+fn arm_parked(
+    model: &'static str,
+    duration_ms: u64,
+    at_ms: u64,
+) -> cutout_core::StationarySettingsArm {
+    StationarySettingsPolicy {
+        model,
+        arm_duration: Duration::from_milliseconds(duration_ms),
+    }
+    .arm(RideOperatingState::Parked, ms(at_ms))
+    .expect("parked state arms settings writes")
+}
+
 use super::*;
 use crate::{
     GearRatioDenominator, MotorPolePairs, REFLOAT_COMMAND_REALTIME_DATA,
@@ -218,22 +281,8 @@ fn learned_vesc_pack_facts_reject_impossible_voltage_but_explicit_profile_remain
 
     let mut learned = ReadOnlySession::<VescGenericModel>::default();
     let mut output = Vec::new();
-    learned.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(0),
-            max_write_len: None,
-        }),
-        &mut output,
-    );
-    learned.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VESC_NOTIFY_CHANNEL,
-            bytes: &config,
-            monotonic_ms: ms(1),
-        },
-        &mut output,
-    );
+    link_up(&mut learned, 0, None, &mut output);
+    notify(&mut learned, VESC_NOTIFY_CHANNEL, &config, 1, &mut output);
     let facts = learned
         .motor_configuration()
         .expect("controller config is exposed");
@@ -247,15 +296,7 @@ fn learned_vesc_pack_facts_reject_impossible_voltage_but_explicit_profile_remain
         facts.rated_pack_energy,
         Some(cutout_core::Energy::from_watt_hours(67))
     );
-    learned.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VESC_NOTIFY_CHANNEL,
-            bytes: &voltage,
-            monotonic_ms: ms(2),
-        },
-        &mut output,
-    );
+    notify(&mut learned, VESC_NOTIFY_CHANNEL, &voltage, 2, &mut output);
     assert_eq!(
         telemetry_events(&output)
             .last()
@@ -269,20 +310,12 @@ fn learned_vesc_pack_facts_reject_impossible_voltage_but_explicit_profile_remain
         VescNotificationDecoder::with_board_profile(explicit),
     );
     let mut output = Vec::new();
-    configured.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(0),
-            max_write_len: None,
-        }),
-        &mut output,
-    );
-    configured.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VESC_NOTIFY_CHANNEL,
-            bytes: &voltage,
-            monotonic_ms: ms(1),
-        },
+    link_up(&mut configured, 0, None, &mut output);
+    notify(
+        &mut configured,
+        VESC_NOTIFY_CHANNEL,
+        &voltage,
+        1,
         &mut output,
     );
     assert_eq!(
@@ -876,13 +909,7 @@ fn aero_output_for_notification(bytes: &[u8]) -> Vec<SessionOutput> {
     let mut session = ReadOnlySession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
+    link_up(&mut session, 1, Some(185), &mut output);
     output.clear();
 
     session.handle(
@@ -902,13 +929,7 @@ fn aero_output_for_notification_chunks(chunks: &[&[u8]]) -> Vec<SessionOutput> {
     let mut session = ReadOnlySession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
+    link_up(&mut session, 1, Some(185), &mut output);
     output.clear();
 
     for (index, bytes) in chunks.iter().enumerate() {
@@ -930,13 +951,7 @@ fn falcon_output_for_notification_chunks(chunks: &[&[u8]]) -> Vec<SessionOutput>
     let mut session = ReadOnlySession::<BegodeFalconModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
+    link_up(&mut session, 1, Some(185), &mut output);
     for (index, bytes) in chunks.iter().enumerate() {
         session.handle(
             SessionInput::Notification {
@@ -956,13 +971,7 @@ fn vesc_output_for_notification_chunks(chunks: &[&[u8]]) -> Vec<SessionOutput> {
     let mut session = ReadOnlySession::<VescGenericModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
+    link_up(&mut session, 1, Some(185), &mut output);
 
     for (index, bytes) in chunks.iter().enumerate() {
         session.handle(
@@ -1027,13 +1036,7 @@ fn read_only_responses_for_notification(bytes: &[u8]) -> Vec<ReadOnlyResponse> {
     let mut session = ReadOnlySession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
+    link_up(&mut session, 1, Some(185), &mut output);
     session.handle(
         SessionInput::Notification {
             service: None,
@@ -1051,20 +1054,12 @@ fn live_aero_telemetry() -> TelemetryDelta {
     let mut session = ReadOnlySession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VETERAN_DATA_CHANNEL,
-            bytes: &live_aero_frame(),
-            monotonic_ms: ms(42),
-        },
+    link_up(&mut session, 1, Some(185), &mut output);
+    notify(
+        &mut session,
+        VETERAN_DATA_CHANNEL,
+        &live_aero_frame(),
+        42,
         &mut output,
     );
 
@@ -1101,23 +1096,15 @@ fn shared_read_only_session_link_up_subscribes_profile_channel() {
 fn begode_malformed_frame_emits_detailed_and_aggregate_diagnostics() {
     let mut session = ReadOnlySession::<BegodeFalconModel>::default();
     let mut output = Vec::new();
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
+    link_up(&mut session, 1, Some(185), &mut output);
 
     let mut malformed = live_begode_a_frame();
     malformed[20] = 0;
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: BEGODE_DATA_CHANNEL,
-            bytes: &malformed,
-            monotonic_ms: ms(42),
-        },
+    notify(
+        &mut session,
+        BEGODE_DATA_CHANNEL,
+        &malformed,
+        42,
         &mut output,
     );
 
@@ -1413,22 +1400,8 @@ fn begode_falcon_session_can_use_explicit_100v_pack_profile() {
     );
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: BEGODE_DATA_CHANNEL,
-            bytes: &live_a,
-            monotonic_ms: ms(42),
-        },
-        &mut output,
-    );
+    link_up(&mut session, 1, Some(185), &mut output);
+    notify(&mut session, BEGODE_DATA_CHANNEL, &live_a, 42, &mut output);
 
     let telemetry = telemetry_events(&output);
     assert_eq!(telemetry.len(), 1);
@@ -1483,13 +1456,7 @@ fn generic_vesc_model_session_requests_subscription_on_link_up() {
     let mut session = ReadOnlySession::<VescGenericModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
+    link_up(&mut session, 1, Some(185), &mut output);
 
     assert_eq!(
         output,
@@ -1946,18 +1913,9 @@ fn acknowledge_application_query(
 fn generic_vesc_bounds_refloat_discovery_and_then_polls_only_standard_values() {
     let mut session = ReadOnlySession::<VescGenericModel>::default();
     let mut output = Vec::new();
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(0),
-            max_write_len: None,
-        }),
-        &mut output,
-    );
+    link_up(&mut session, 0, None, &mut output);
     output.clear();
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestTelemetry),
-        &mut output,
-    );
+    send_cmd(&mut session, DeviceCommand::RequestTelemetry, &mut output);
     assert_eq!(
         output.len(),
         2,
@@ -1966,12 +1924,7 @@ fn generic_vesc_bounds_refloat_discovery_and_then_polls_only_standard_values() {
     acknowledge_application_query(&mut session, &output, 0);
     for at in [100, 1_000, 2_000, 2_100] {
         output.clear();
-        session.handle(
-            SessionInput::Tick {
-                monotonic_ms: ms(at),
-            },
-            &mut output,
-        );
+        tick(&mut session, at, &mut output);
         let mut expected = Vec::new();
         if at == 2_100 {
             expected.push(SessionOutput::Transport(TransportAction::Write {
@@ -2007,19 +1960,10 @@ fn generic_vesc_bounds_refloat_discovery_and_then_polls_only_standard_values() {
 fn generic_vesc_session_starts_bounded_application_discovery_with_standard_values() {
     let mut session = ReadOnlySession::<VescGenericModel>::default();
     let mut output = Vec::new();
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(0),
-            max_write_len: None,
-        }),
-        &mut output,
-    );
+    link_up(&mut session, 0, None, &mut output);
     output.clear();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestTelemetry),
-        &mut output,
-    );
+    send_cmd(&mut session, DeviceCommand::RequestTelemetry, &mut output);
 
     let mut expected_query = WritePayload::try_from_slice(&[2, 5, 36, 101, 0, 2, 0, 2, 71, 3])
         .expect("Refloat info request fits");
@@ -2049,19 +1993,10 @@ fn generic_vesc_session_starts_bounded_application_discovery_with_standard_value
 fn generic_vesc_session_writes_stats_request_for_diagnostics() {
     let mut session = ReadOnlySession::<VescGenericModel>::default();
     let mut output = Vec::new();
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(0),
-            max_write_len: None,
-        }),
-        &mut output,
-    );
+    link_up(&mut session, 0, None, &mut output);
     output.clear();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestDiagnostics),
-        &mut output,
-    );
+    send_cmd(&mut session, DeviceCommand::RequestDiagnostics, &mut output);
 
     assert_eq!(
         output,
@@ -2079,10 +2014,11 @@ fn generic_vesc_session_rejects_actuation_without_writes() {
     let mut session = ReadOnlySession::<VescGenericModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::SetRawMotorCurrent {
+    send_cmd(
+        &mut session,
+        DeviceCommand::SetRawMotorCurrent {
             current: cutout_core::PhaseCurrent::from_milliamps(1),
-        }),
+        },
         &mut output,
     );
 
@@ -2484,13 +2420,7 @@ fn generic_vesc_session_invalidates_refloat_descriptors_on_package_replacement()
         refloat_realtime_data_frame_with_fields_and_fault_code(&[0x3c00, 0xc000, 0x4000], 0x35);
     let mut session = ReadOnlySession::<VescGenericModel>::default();
     let mut output = Vec::new();
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
+    link_up(&mut session, 1, Some(185), &mut output);
     ingest_vesc_notification_chunks(
         &mut session,
         &mut output,
@@ -2690,13 +2620,7 @@ fn generic_vesc_session_preserves_info_identity_across_oversized_reset() {
         refloat_realtime_data_frame_with_fields_and_fault_code(&[0x3c00, 0xc000, 0x4000], 0x35);
     let mut session = ReadOnlySession::<VescGenericModel>::default();
     let mut output = Vec::new();
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
+    link_up(&mut session, 1, Some(185), &mut output);
     ingest_vesc_notification_chunks(
         &mut session,
         &mut output,
@@ -3005,70 +2929,39 @@ fn generic_vesc_session_keeps_trailing_generic_frame_after_split_refloat_frame()
 fn qualified_refloat_polling_recovers_missing_descriptors_and_paces_overlap() {
     let mut session = ReadOnlySession::<VescGenericModel>::default();
     let mut output = Vec::new();
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(0),
-            max_write_len: None,
-        }),
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestTelemetry),
-        &mut output,
-    );
+    link_up(&mut session, 0, None, &mut output);
+    send_cmd(&mut session, DeviceCommand::RequestTelemetry, &mut output);
     assert_eq!(vesc_request_count(&output), 2);
     output.clear();
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VESC_NOTIFY_CHANNEL,
-            bytes: refloat_info_frame().as_slice(),
-            monotonic_ms: ms(25),
-        },
+    notify(
+        &mut session,
+        VESC_NOTIFY_CHANNEL,
+        refloat_info_frame().as_slice(),
+        25,
         &mut output,
     );
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VESC_NOTIFY_CHANNEL,
-            bytes: &vesc_selective_values_frame(),
-            monotonic_ms: ms(50),
-        },
+    notify(
+        &mut session,
+        VESC_NOTIFY_CHANNEL,
+        &vesc_selective_values_frame(),
+        50,
         &mut output,
     );
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(100),
-        },
-        &mut output,
-    );
+    tick(&mut session, 100, &mut output);
     assert_eq!(
         vesc_request_count(&output),
         3,
         "validated Refloat polls its missing descriptors and config alongside standard values"
     );
     output.clear();
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestTelemetry),
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(199),
-        },
-        &mut output,
-    );
+    send_cmd(&mut session, DeviceCommand::RequestTelemetry, &mut output);
+    tick(&mut session, 199, &mut output);
     assert_eq!(
         vesc_request_count(&output),
         0,
         "manual overlap cannot bypass cadence"
     );
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(200),
-        },
-        &mut output,
-    );
+    tick(&mut session, 200, &mut output);
     assert_eq!(
         vesc_request_count(&output),
         2,
@@ -3115,25 +3008,14 @@ fn refloat_v1_3_polls_masked_realtime_falls_back_to_alldata_and_throttles_motor_
     // switching to MotorSetupConfig after two attempts.
     let mut session = ReadOnlySession::<VescGenericModel>::default();
     let mut output = Vec::new();
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(0),
-            max_write_len: None,
-        }),
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestTelemetry),
-        &mut output,
-    );
+    link_up(&mut session, 0, None, &mut output);
+    send_cmd(&mut session, DeviceCommand::RequestTelemetry, &mut output);
     output.clear();
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VESC_NOTIFY_CHANNEL,
-            bytes: refloat_info_frame().as_slice(),
-            monotonic_ms: ms(10),
-        },
+    notify(
+        &mut session,
+        VESC_NOTIFY_CHANNEL,
+        refloat_info_frame().as_slice(),
+        10,
         &mut output,
     );
     output.clear();
@@ -3141,44 +3023,24 @@ fn refloat_v1_3_polls_masked_realtime_falls_back_to_alldata_and_throttles_motor_
     // First 5 polls use RealtimeDataMasked; only the first poll sends MotorConfig.
     for (index, at) in [100_u64, 200, 300, 400, 500].into_iter().enumerate() {
         output.clear();
-        session.handle(
-            SessionInput::Tick {
-                monotonic_ms: ms(at),
-            },
-            &mut output,
-        );
+        tick(&mut session, at, &mut output);
         assert!(has_write(&output, masked_expected.as_slice()));
         assert_eq!(has_write(&output, mcconf_expected.as_slice()), index == 0);
     }
 
     // 6th poll falls back to AllData (cmd 10, mode 3).
     output.clear();
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(600),
-        },
-        &mut output,
-    );
+    tick(&mut session, 600, &mut output);
     assert!(has_write(&output, alldata_expected.as_slice()));
     assert!(!has_write(&output, mcconf_expected.as_slice()));
 
     // At 2_100ms, second MotorConfig retry fires; at 4_100ms, it falls back to MotorSetupConfig.
     output.clear();
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(2_100),
-        },
-        &mut output,
-    );
+    tick(&mut session, 2_100, &mut output);
     assert!(has_write(&output, mcconf_expected.as_slice()));
 
     output.clear();
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(4_100),
-        },
-        &mut output,
-    );
+    tick(&mut session, 4_100, &mut output);
     assert!(has_write(&output, mcconf_temp_expected.as_slice()));
 }
 
@@ -3200,33 +3062,21 @@ fn refloat_v1_2_polls_alldata_immediately() {
 
     let mut legacy_session = ReadOnlySession::<VescGenericModel>::default();
     let mut legacy_output = Vec::new();
-    legacy_session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(0),
-            max_write_len: None,
-        }),
+    link_up(&mut legacy_session, 0, None, &mut legacy_output);
+    send_cmd(
+        &mut legacy_session,
+        DeviceCommand::RequestTelemetry,
         &mut legacy_output,
     );
-    legacy_session.handle(
-        SessionInput::Command(DeviceCommand::RequestTelemetry),
-        &mut legacy_output,
-    );
-    legacy_session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VESC_NOTIFY_CHANNEL,
-            bytes: info_1_2_frame.as_slice(),
-            monotonic_ms: ms(10),
-        },
+    notify(
+        &mut legacy_session,
+        VESC_NOTIFY_CHANNEL,
+        info_1_2_frame.as_slice(),
+        10,
         &mut legacy_output,
     );
     legacy_output.clear();
-    legacy_session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(100),
-        },
-        &mut legacy_output,
-    );
+    tick(&mut legacy_session, 100, &mut legacy_output);
     assert!(legacy_output.iter().any(|item| {
         matches!(
             item,
@@ -3240,35 +3090,22 @@ fn refloat_v1_2_polls_alldata_immediately() {
 fn generic_vesc_delayed_replies_do_not_multiply_polling_and_reconnect_rediscovers() {
     let mut session = ReadOnlySession::<VescGenericModel>::default();
     let mut output = Vec::new();
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(0),
-            max_write_len: None,
-        }),
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestTelemetry),
-        &mut output,
-    );
+    link_up(&mut session, 0, None, &mut output);
+    send_cmd(&mut session, DeviceCommand::RequestTelemetry, &mut output);
     output.clear();
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VESC_NOTIFY_CHANNEL,
-            bytes: refloat_info_frame().as_slice(),
-            monotonic_ms: ms(25),
-        },
+    notify(
+        &mut session,
+        VESC_NOTIFY_CHANNEL,
+        refloat_info_frame().as_slice(),
+        25,
         &mut output,
     );
     for at in [50, 75] {
-        session.handle(
-            SessionInput::Notification {
-                service: None,
-                channel: VESC_NOTIFY_CHANNEL,
-                bytes: refloat_realtime_ids_frame().as_slice(),
-                monotonic_ms: ms(at),
-            },
+        notify(
+            &mut session,
+            VESC_NOTIFY_CHANNEL,
+            refloat_realtime_ids_frame().as_slice(),
+            at,
             &mut output,
         );
     }
@@ -3277,22 +3114,15 @@ fn generic_vesc_delayed_replies_do_not_multiply_polling_and_reconnect_rediscover
         0,
         "late/duplicate descriptors must not spawn request loops"
     );
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(100),
-        },
-        &mut output,
-    );
+    tick(&mut session, 100, &mut output);
     assert_eq!(vesc_request_count(&output), 3);
     output.clear();
     for at in [110, 120] {
-        session.handle(
-            SessionInput::Notification {
-                service: None,
-                channel: VESC_NOTIFY_CHANNEL,
-                bytes: refloat_realtime_data_frame().as_slice(),
-                monotonic_ms: ms(at),
-            },
+        notify(
+            &mut session,
+            VESC_NOTIFY_CHANNEL,
+            refloat_realtime_data_frame().as_slice(),
+            at,
             &mut output,
         );
     }
@@ -3304,32 +3134,15 @@ fn generic_vesc_delayed_replies_do_not_multiply_polling_and_reconnect_rediscover
     );
     session.handle(SessionInput::LinkDown, &mut output);
     output.clear();
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(500),
-        },
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestTelemetry),
-        &mut output,
-    );
+    tick(&mut session, 500, &mut output);
+    send_cmd(&mut session, DeviceCommand::RequestTelemetry, &mut output);
     assert_eq!(
         vesc_request_count(&output),
         0,
         "disconnected generations must issue no writes"
     );
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1_000),
-            max_write_len: None,
-        }),
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestTelemetry),
-        &mut output,
-    );
+    link_up(&mut session, 1_000, None, &mut output);
+    send_cmd(&mut session, DeviceCommand::RequestTelemetry, &mut output);
     let mut expected = ArrayVec::new();
     VescReadOnlyCodec::encode_request(
         VescReadOnlyRequest::Refloat(RefloatReadOnlyRequest::Info),
@@ -3355,43 +3168,25 @@ fn vesc_request_count(output: &[SessionOutput]) -> usize {
 fn generic_vesc_session_repolls_refloat_after_a_missed_reply() {
     let mut session = ReadOnlySession::<VescGenericModel>::default();
     let mut output = Vec::new();
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(0),
-            max_write_len: Some(write_len(20)),
-        }),
+    link_up(&mut session, 0, Some(20), &mut output);
+    send_cmd(&mut session, DeviceCommand::RequestTelemetry, &mut output);
+    output.clear();
+    notify(
+        &mut session,
+        VESC_NOTIFY_CHANNEL,
+        refloat_info_frame().as_slice(),
+        1,
         &mut output,
     );
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestTelemetry),
+    notify(
+        &mut session,
+        VESC_NOTIFY_CHANNEL,
+        refloat_realtime_ids_frame().as_slice(),
+        1,
         &mut output,
     );
     output.clear();
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VESC_NOTIFY_CHANNEL,
-            bytes: refloat_info_frame().as_slice(),
-            monotonic_ms: ms(1),
-        },
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VESC_NOTIFY_CHANNEL,
-            bytes: refloat_realtime_ids_frame().as_slice(),
-            monotonic_ms: ms(1),
-        },
-        &mut output,
-    );
-    output.clear();
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(101),
-        },
-        &mut output,
-    );
+    tick(&mut session, 101, &mut output);
     let mut expected = ArrayVec::new();
     VescReadOnlyCodec::encode_request(
         VescReadOnlyRequest::Refloat(RefloatReadOnlyRequest::RealtimeData),
@@ -3412,34 +3207,21 @@ fn generic_vesc_session_repolls_refloat_after_a_missed_reply() {
 fn generic_vesc_values_after_reconnect_preserve_bounded_application_discovery() {
     let mut session = ReadOnlySession::<VescGenericModel>::default();
     let mut output = Vec::new();
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(0),
-            max_write_len: Some(write_len(20)),
-        }),
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestTelemetry),
-        &mut output,
-    );
+    link_up(&mut session, 0, Some(20), &mut output);
+    send_cmd(&mut session, DeviceCommand::RequestTelemetry, &mut output);
     output.clear();
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VESC_NOTIFY_CHANNEL,
-            bytes: refloat_realtime_ids_frame().as_slice(),
-            monotonic_ms: ms(1),
-        },
+    notify(
+        &mut session,
+        VESC_NOTIFY_CHANNEL,
+        refloat_realtime_ids_frame().as_slice(),
+        1,
         &mut output,
     );
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VESC_NOTIFY_CHANNEL,
-            bytes: refloat_realtime_data_frame().as_slice(),
-            monotonic_ms: ms(2),
-        },
+    notify(
+        &mut session,
+        VESC_NOTIFY_CHANNEL,
+        refloat_realtime_data_frame().as_slice(),
+        2,
         &mut output,
     );
     assert!(
@@ -3450,26 +3232,15 @@ fn generic_vesc_values_after_reconnect_preserve_bounded_application_discovery() 
 
     session.handle(SessionInput::LinkDown, &mut output);
     output.clear();
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1_000),
-            max_write_len: Some(write_len(20)),
-        }),
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestTelemetry),
-        &mut output,
-    );
+    link_up(&mut session, 1_000, Some(20), &mut output);
+    send_cmd(&mut session, DeviceCommand::RequestTelemetry, &mut output);
     acknowledge_application_query(&mut session, &output, 1_000);
     output.clear();
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VESC_NOTIFY_CHANNEL,
-            bytes: &vesc_selective_values_frame(),
-            monotonic_ms: ms(1_001),
-        },
+    notify(
+        &mut session,
+        VESC_NOTIFY_CHANNEL,
+        &vesc_selective_values_frame(),
+        1_001,
         &mut output,
     );
     assert!(
@@ -3479,12 +3250,7 @@ fn generic_vesc_values_after_reconnect_preserve_bounded_application_discovery() 
         "generic VESC values may refresh retained voltage but not Refloat fields"
     );
     output.clear();
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(1_100),
-        },
-        &mut output,
-    );
+    tick(&mut session, 1_100, &mut output);
     assert_eq!(
         vesc_request_count(&output),
         1,
@@ -3494,12 +3260,7 @@ fn generic_vesc_values_after_reconnect_preserve_bounded_application_discovery() 
         session.application_discovery(),
         VescApplicationDiscovery::Pending
     );
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(3_000),
-        },
-        &mut output,
-    );
+    tick(&mut session, 3_000, &mut output);
     assert_eq!(
         session.application_discovery(),
         VescApplicationDiscovery::Absent
@@ -3789,20 +3550,12 @@ fn generic_vesc_session_emits_calculated_speed_when_board_profile_is_explicit() 
     let mut session = ReadOnlySession::<VescGenericModel>::with_decoder(decoder);
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VESC_NOTIFY_CHANNEL,
-            bytes: &vesc_selective_values_frame(),
-            monotonic_ms: ms(42),
-        },
+    link_up(&mut session, 1, Some(185), &mut output);
+    notify(
+        &mut session,
+        VESC_NOTIFY_CHANNEL,
+        &vesc_selective_values_frame(),
+        42,
         &mut output,
     );
 
@@ -3838,20 +3591,12 @@ fn generic_vesc_session_emits_estimated_battery_level_when_profile_has_voltage_c
     let mut session = ReadOnlySession::<VescGenericModel>::with_decoder(decoder);
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VESC_NOTIFY_CHANNEL,
-            bytes: &vesc_selective_values_frame(),
-            monotonic_ms: ms(42),
-        },
+    link_up(&mut session, 1, Some(185), &mut output);
+    notify(
+        &mut session,
+        VESC_NOTIFY_CHANNEL,
+        &vesc_selective_values_frame(),
+        42,
         &mut output,
     );
 
@@ -4140,39 +3885,11 @@ fn begode_falcon_session_resets_imperial_unit_state_on_reconnect() {
     let mut session = ReadOnlySession::<BegodeFalconModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: BEGODE_DATA_CHANNEL,
-            bytes: &live_b,
-            monotonic_ms: ms(2),
-        },
-        &mut output,
-    );
+    link_up(&mut session, 1, Some(185), &mut output);
+    notify(&mut session, BEGODE_DATA_CHANNEL, &live_b, 2, &mut output);
     session.handle(SessionInput::LinkDown, &mut output);
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(3),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: BEGODE_DATA_CHANNEL,
-            bytes: &live_a,
-            monotonic_ms: ms(4),
-        },
-        &mut output,
-    );
+    link_up(&mut session, 3, Some(185), &mut output);
+    notify(&mut session, BEGODE_DATA_CHANNEL, &live_a, 4, &mut output);
 
     let telemetry = telemetry_events(&output);
     assert_eq!(
@@ -4249,20 +3966,12 @@ fn nosfet_aero_session_emits_fixed_header_read_only_responses_from_live_fixture_
     let mut session = ReadOnlySession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VETERAN_DATA_CHANNEL,
-            bytes: &live_aero_frame(),
-            monotonic_ms: ms(42),
-        },
+    link_up(&mut session, 1, Some(185), &mut output);
+    notify(
+        &mut session,
+        VETERAN_DATA_CHANNEL,
+        &live_aero_frame(),
+        42,
         &mut output,
     );
 
@@ -4455,21 +4164,13 @@ fn nosfet_aero_smart_bms_metadata_currents_sum_with_positive_is_out_and_cell_pag
 
     let mut session = ReadOnlySession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut output,
-    );
+    link_up(&mut session, 1, Some(185), &mut output);
     output.clear();
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VETERAN_DATA_CHANNEL,
-            bytes: &charging_page_0,
-            monotonic_ms: ms(10),
-        },
+    notify(
+        &mut session,
+        VETERAN_DATA_CHANNEL,
+        &charging_page_0,
+        10,
         &mut output,
     );
     let mut snapshot = cutout_core::TelemetrySnapshot::default();
@@ -4478,13 +4179,11 @@ fn nosfet_aero_smart_bms_metadata_currents_sum_with_positive_is_out_and_cell_pag
     }
     output.clear();
 
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VETERAN_DATA_CHANNEL,
-            bytes: &cell_page_1,
-            monotonic_ms: ms(20),
-        },
+    notify(
+        &mut session,
+        VETERAN_DATA_CHANNEL,
+        &cell_page_1,
+        20,
         &mut output,
     );
     let cell_telemetry = telemetry_events(&output);
@@ -4988,8 +4687,9 @@ fn aero_benign_control_session_refuses_unverified_generic_lights() {
     let mut session = BenignControlSession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::SetLights(cutout_core::LightState::On)),
+    send_cmd(
+        &mut session,
+        DeviceCommand::SetLights(cutout_core::LightState::On),
         &mut output,
     );
 
@@ -5003,21 +4703,13 @@ fn aero_benign_control_session_refuses_unverified_generic_lights() {
 fn aero_session_latches_ascii_from_complete_packets_and_resets_on_reconnect() {
     let mut session = BenignControlSession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: None,
-        }),
-        &mut output,
-    );
+    link_up(&mut session, 1, None, &mut output);
     for at in [2, 3] {
-        session.handle(
-            SessionInput::Notification {
-                service: None,
-                channel: VETERAN_DATA_CHANNEL,
-                bytes: &short_aero_frame(),
-                monotonic_ms: ms(at),
-            },
+        notify(
+            &mut session,
+            VETERAN_DATA_CHANNEL,
+            &short_aero_frame(),
+            at,
             &mut output,
         );
     }
@@ -5030,13 +4722,7 @@ fn aero_session_latches_ascii_from_complete_packets_and_resets_on_reconnect() {
     )));
 
     session.handle(SessionInput::LinkDown, &mut output);
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(4),
-            max_write_len: None,
-        }),
-        &mut output,
-    );
+    link_up(&mut session, 4, None, &mut output);
     output.clear();
     session.handle(SessionInput::Command(DeviceCommand::SoundHorn), &mut output);
     assert!(output.iter().any(|item| matches!(
@@ -5050,21 +4736,13 @@ fn aero_session_latches_ascii_from_complete_packets_and_resets_on_reconnect() {
 fn aero_session_ignores_tiny_complete_frames_when_selecting_command_mode() {
     let mut session = BenignControlSession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: None,
-        }),
-        &mut output,
-    );
+    link_up(&mut session, 1, None, &mut output);
     for at in [2, 3] {
-        session.handle(
-            SessionInput::Notification {
-                service: None,
-                channel: VETERAN_DATA_CHANNEL,
-                bytes: b"\xdc\x5a\x5c\x01\xaa",
-                monotonic_ms: ms(at),
-            },
+        notify(
+            &mut session,
+            VETERAN_DATA_CHANNEL,
+            b"\xdc\x5a\x5c\x01\xaa",
+            at,
             &mut output,
         );
     }
@@ -5093,11 +4771,12 @@ fn aero_benign_setting_writes_without_a_stationary_arm() {
         SessionOutput::Transport(TransportAction::Write { .. })
     )));
     output.clear();
-    session.handle(
-        SessionInput::Command(DeviceCommand::SetSetting {
+    send_cmd(
+        &mut session,
+        DeviceCommand::SetSetting {
             id: cutout_core::SettingId::HighSpeedMode,
             value: cutout_core::DeviceSettingValue::Boolean(true),
-        }),
+        },
         &mut output,
     );
     assert!(output.iter().any(|item| matches!(
@@ -5113,25 +4792,14 @@ fn aero_benign_setting_writes_without_a_stationary_arm() {
 fn aero_stationary_settings_session_writes_documented_pedal_mode() {
     let mut session = StationarySettingsWriteSession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
-    session.arm(
-        StationarySettingsPolicy {
-            model: NosfetAeroModel::MODEL,
-            arm_duration: Duration::from_milliseconds(100),
-        }
-        .arm(RideOperatingState::Parked, ms(10))
-        .expect("parked state arms settings writes"),
-    );
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(10),
-        },
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Command(DeviceCommand::SetSetting {
+    session.arm(arm_parked(NosfetAeroModel::MODEL, 100, 10));
+    tick(&mut session, 10, &mut output);
+    send_cmd(
+        &mut session,
+        DeviceCommand::SetSetting {
             id: cutout_core::SettingId::RidingPreset,
             value: cutout_core::DeviceSettingValue::Choice(0),
-        }),
+        },
         &mut output,
     );
 
@@ -5146,27 +4814,14 @@ fn aero_stationary_settings_session_writes_documented_pedal_mode() {
 fn aero_stationary_settings_session_writes_documented_trip_reset() {
     let mut session = StationarySettingsWriteSession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
-    session.arm(
-        StationarySettingsPolicy {
-            model: NosfetAeroModel::MODEL,
-            arm_duration: Duration::from_milliseconds(100),
-        }
-        .arm(RideOperatingState::Parked, ms(10))
-        .expect("parked state arms settings writes"),
-    );
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(10),
-        },
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Command(DeviceCommand::InvokeAction(
-            cutout_core::DeviceActionRequest {
-                id: cutout_core::DeviceActionId::ResetTripMeter,
-                step: cutout_core::DeviceActionStep::Invoke,
-            },
-        )),
+    session.arm(arm_parked(NosfetAeroModel::MODEL, 100, 10));
+    tick(&mut session, 10, &mut output);
+    send_cmd(
+        &mut session,
+        DeviceCommand::InvokeAction(cutout_core::DeviceActionRequest {
+            id: cutout_core::DeviceActionId::ResetTripMeter,
+            step: cutout_core::DeviceActionStep::Invoke,
+        }),
         &mut output,
     );
 
@@ -5230,14 +4885,7 @@ fn aero_stationary_settings_session_schedules_tlt_pwt_alm_and_ang() {
     for (command, magic, value_index, expected_value) in cases {
         let mut session = StationarySettingsWriteSession::<NosfetAeroModel>::default();
         let mut output = Vec::new();
-        session.arm(
-            StationarySettingsPolicy {
-                model: NosfetAeroModel::MODEL,
-                arm_duration: Duration::from_milliseconds(100),
-            }
-            .arm(RideOperatingState::Parked, ms(10))
-            .expect("parked state arms settings writes"),
-        );
+        session.arm(arm_parked(NosfetAeroModel::MODEL, 100, 10));
         session.handle(SessionInput::Command(command), &mut output);
 
         let bytes = output.iter().find_map(|item| match item {
@@ -5256,14 +4904,7 @@ fn aero_stationary_settings_session_schedules_tlt_pwt_alm_and_ang() {
 fn aero_lateral_tilt_session_sends_one_source_backed_frame() {
     let mut session = StationarySettingsWriteSession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
-    session.arm(
-        StationarySettingsPolicy {
-            model: NosfetAeroModel::MODEL,
-            arm_duration: Duration::from_milliseconds(100),
-        }
-        .arm(RideOperatingState::Parked, ms(10))
-        .expect("parked state arms settings writes"),
-    );
+    session.arm(arm_parked(NosfetAeroModel::MODEL, 100, 10));
     session.handle(
         SessionInput::Command(DeviceCommand::SetSetting {
             id: cutout_core::SettingId::LateralTiltLimit,
@@ -5284,12 +4925,7 @@ fn aero_lateral_tilt_session_sends_one_source_backed_frame() {
     ));
 
     output.clear();
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(10),
-        },
-        &mut output,
-    );
+    tick(&mut session, 10, &mut output);
     assert!(output.iter().all(|item| !matches!(
         item,
         SessionOutput::Transport(TransportAction::Write { .. })
@@ -5300,27 +4936,16 @@ fn aero_lateral_tilt_session_sends_one_source_backed_frame() {
 fn aero_stationary_settings_session_schedules_single_high_beam_write() {
     let mut session = StationarySettingsWriteSession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
-    session.arm(
-        StationarySettingsPolicy {
-            model: NosfetAeroModel::MODEL,
-            arm_duration: Duration::from_milliseconds(100),
-        }
-        .arm(RideOperatingState::Parked, ms(10))
-        .expect("parked state arms settings writes"),
-    );
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(10),
-        },
-        &mut output,
-    );
+    session.arm(arm_parked(NosfetAeroModel::MODEL, 100, 10));
+    tick(&mut session, 10, &mut output);
     output.clear();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::SetSetting {
+    send_cmd(
+        &mut session,
+        DeviceCommand::SetSetting {
             id: cutout_core::SettingId::HighBeam,
             value: cutout_core::DeviceSettingValue::Boolean(true),
-        }),
+        },
         &mut output,
     );
     assert!(matches!(
@@ -5330,12 +4955,7 @@ fn aero_stationary_settings_session_schedules_single_high_beam_write() {
     ));
 
     output.clear();
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(10),
-        },
-        &mut output,
-    );
+    tick(&mut session, 10, &mut output);
     assert!(output.iter().all(|item| !matches!(
         item,
         SessionOutput::Transport(TransportAction::Write { .. })
@@ -5346,25 +4966,14 @@ fn aero_stationary_settings_session_schedules_single_high_beam_write() {
 fn falcon_stationary_settings_session_writes_documented_pedal_mode() {
     let mut session = StationarySettingsWriteSession::<BegodeFalconModel>::default();
     let mut output = Vec::new();
-    session.arm(
-        StationarySettingsPolicy {
-            model: BegodeFalconModel::MODEL,
-            arm_duration: Duration::from_milliseconds(100),
-        }
-        .arm(RideOperatingState::Parked, ms(10))
-        .expect("parked state arms settings writes"),
-    );
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(10),
-        },
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Command(DeviceCommand::SetSetting {
+    session.arm(arm_parked(BegodeFalconModel::MODEL, 100, 10));
+    tick(&mut session, 10, &mut output);
+    send_cmd(
+        &mut session,
+        DeviceCommand::SetSetting {
             id: cutout_core::SettingId::PedalMode,
             value: cutout_core::DeviceSettingValue::Choice(0),
-        }),
+        },
         &mut output,
     );
 
@@ -5379,25 +4988,14 @@ fn falcon_stationary_settings_session_writes_documented_pedal_mode() {
 fn falcon_stationary_settings_session_writes_documented_roll_angle() {
     let mut session = StationarySettingsWriteSession::<BegodeFalconModel>::default();
     let mut output = Vec::new();
-    session.arm(
-        StationarySettingsPolicy {
-            model: BegodeFalconModel::MODEL,
-            arm_duration: Duration::from_milliseconds(100),
-        }
-        .arm(RideOperatingState::Parked, ms(10))
-        .expect("parked state arms settings writes"),
-    );
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(10),
-        },
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Command(DeviceCommand::SetSetting {
+    session.arm(arm_parked(BegodeFalconModel::MODEL, 100, 10));
+    tick(&mut session, 10, &mut output);
+    send_cmd(
+        &mut session,
+        DeviceCommand::SetSetting {
             id: cutout_core::SettingId::RollAngleMode,
             value: cutout_core::DeviceSettingValue::Choice(2),
-        }),
+        },
         &mut output,
     );
 
@@ -5412,25 +5010,14 @@ fn falcon_stationary_settings_session_writes_documented_roll_angle() {
 fn falcon_stationary_settings_session_writes_documented_speed_alarm_mode() {
     let mut session = StationarySettingsWriteSession::<BegodeFalconModel>::default();
     let mut output = Vec::new();
-    session.arm(
-        StationarySettingsPolicy {
-            model: BegodeFalconModel::MODEL,
-            arm_duration: Duration::from_milliseconds(100),
-        }
-        .arm(RideOperatingState::Parked, ms(10))
-        .expect("parked state arms settings writes"),
-    );
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(10),
-        },
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Command(DeviceCommand::SetSetting {
+    session.arm(arm_parked(BegodeFalconModel::MODEL, 100, 10));
+    tick(&mut session, 10, &mut output);
+    send_cmd(
+        &mut session,
+        DeviceCommand::SetSetting {
             id: cutout_core::SettingId::SpeedAlarmMode,
             value: cutout_core::DeviceSettingValue::Choice(1),
-        }),
+        },
         &mut output,
     );
 
@@ -5445,27 +5032,16 @@ fn falcon_stationary_settings_session_writes_documented_speed_alarm_mode() {
 fn falcon_stationary_settings_session_schedules_w_sequence_on_ticks() {
     let mut session = StationarySettingsWriteSession::<BegodeFalconModel>::default();
     let mut output = Vec::new();
-    session.arm(
-        StationarySettingsPolicy {
-            model: BegodeFalconModel::MODEL,
-            arm_duration: Duration::from_milliseconds(1_000),
-        }
-        .arm(RideOperatingState::Parked, ms(10))
-        .expect("parked state arms settings writes"),
-    );
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(10),
-        },
-        &mut output,
-    );
+    session.arm(arm_parked(BegodeFalconModel::MODEL, 1_000, 10));
+    tick(&mut session, 10, &mut output);
     output.clear();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::SetSetting {
+    send_cmd(
+        &mut session,
+        DeviceCommand::SetSetting {
             id: cutout_core::SettingId::MaximumSpeed,
             value: cutout_core::DeviceSettingValue::Number(300),
-        }),
+        },
         &mut output,
     );
     assert!(matches!(
@@ -5475,12 +5051,7 @@ fn falcon_stationary_settings_session_schedules_w_sequence_on_ticks() {
     ));
 
     output.clear();
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(109),
-        },
-        &mut output,
-    );
+    tick(&mut session, 109, &mut output);
     assert!(output.iter().all(|item| !matches!(
         item,
         SessionOutput::Transport(TransportAction::Write { .. })
@@ -5488,12 +5059,7 @@ fn falcon_stationary_settings_session_schedules_w_sequence_on_ticks() {
 
     for (at, expected) in [(110, b"Y"), (310, b"3"), (510, b"0"), (710, b"b")] {
         output.clear();
-        session.handle(
-            SessionInput::Tick {
-                monotonic_ms: ms(at),
-            },
-            &mut output,
-        );
+        tick(&mut session, at, &mut output);
         assert!(output.iter().any(|item| matches!(
             item,
             SessionOutput::Transport(TransportAction::Write { bytes, .. })
@@ -5506,49 +5072,28 @@ fn falcon_stationary_settings_session_schedules_w_sequence_on_ticks() {
 fn expired_stationary_arm_cancels_pending_sequence_without_writing() {
     let mut session = StationarySettingsWriteSession::<BegodeFalconModel>::default();
     let mut output = Vec::new();
-    session.arm(
-        StationarySettingsPolicy {
-            model: BegodeFalconModel::MODEL,
-            arm_duration: Duration::from_milliseconds(100),
-        }
-        .arm(RideOperatingState::Parked, ms(10))
-        .expect("parked state arms settings writes"),
-    );
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(10),
-        },
-        &mut output,
-    );
+    session.arm(arm_parked(BegodeFalconModel::MODEL, 100, 10));
+    tick(&mut session, 10, &mut output);
     output.clear();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::SetSetting {
+    send_cmd(
+        &mut session,
+        DeviceCommand::SetSetting {
             id: cutout_core::SettingId::MaximumSpeed,
             value: cutout_core::DeviceSettingValue::Number(300),
-        }),
+        },
         &mut output,
     );
     output.clear();
 
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(111),
-        },
-        &mut output,
-    );
+    tick(&mut session, 111, &mut output);
     assert!(output.iter().all(|item| !matches!(
         item,
         SessionOutput::Transport(TransportAction::Write { .. })
     )));
 
     output.clear();
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(1_000),
-        },
-        &mut output,
-    );
+    tick(&mut session, 1_000, &mut output);
     assert!(output.iter().all(|item| !matches!(
         item,
         SessionOutput::Transport(TransportAction::Write { .. })
@@ -5576,12 +5121,7 @@ fn renewing_an_arm_does_not_extend_a_pending_sequence_deadline() {
     );
     control.handle(SessionInput::Command(delayed_command), &mut control_outputs);
     control_outputs.clear();
-    control.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(112),
-        },
-        &mut control_outputs,
-    );
+    tick(&mut control, 112, &mut control_outputs);
     assert!(control_outputs.iter().any(|output| matches!(
         output,
         SessionOutput::Transport(TransportAction::Write { .. })
@@ -5602,12 +5142,7 @@ fn renewing_an_arm_does_not_extend_a_pending_sequence_deadline() {
             .expect("stationary"),
     );
     outputs.clear();
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(116),
-        },
-        &mut outputs,
-    );
+    tick(&mut session, 116, &mut outputs);
     assert!(outputs.iter().all(|output| !matches!(
         output,
         SessionOutput::Transport(TransportAction::Write { .. })
@@ -5618,13 +5153,7 @@ fn renewing_an_arm_does_not_extend_a_pending_sequence_deadline() {
 fn moving_telemetry_cancels_pending_settings_frames() {
     let mut session = StationarySettingsWriteSession::<NosfetAeroModel>::default();
     let mut outputs = Vec::new();
-    session.handle(
-        SessionInput::LinkUp(LinkInfo {
-            monotonic_ms: ms(1),
-            max_write_len: Some(write_len(185)),
-        }),
-        &mut outputs,
-    );
+    link_up(&mut session, 1, Some(185), &mut outputs);
     session.arm(
         NosfetAeroModel::arm_settings_write(RideOperatingState::Parked, None, ms(10))
             .expect("stationary"),
@@ -5641,34 +5170,20 @@ fn moving_telemetry_cancels_pending_settings_frames() {
     let length = usize::from(frame[3]);
     let crc = crc32fast::hash(&frame[..length]);
     frame[length..].copy_from_slice(&crc.to_be_bytes());
-    session.handle(
-        SessionInput::Notification {
-            service: None,
-            channel: VETERAN_DATA_CHANNEL,
-            bytes: &frame,
-            monotonic_ms: ms(11),
-        },
-        &mut outputs,
-    );
+    notify(&mut session, VETERAN_DATA_CHANNEL, &frame, 11, &mut outputs);
     outputs.clear();
-    session.handle(
-        SessionInput::Tick {
-            monotonic_ms: ms(12),
-        },
-        &mut outputs,
-    );
+    tick(&mut session, 12, &mut outputs);
     assert!(outputs.iter().all(|output| !matches!(
         output,
         SessionOutput::Transport(TransportAction::Write { .. })
     )));
     outputs.clear();
-    session.handle(
-        SessionInput::Command(DeviceCommand::InvokeAction(
-            cutout_core::DeviceActionRequest {
-                id: cutout_core::DeviceActionId::GyroCalibration,
-                step: cutout_core::DeviceActionStep::PrepareGyroCalibration,
-            },
-        )),
+    send_cmd(
+        &mut session,
+        DeviceCommand::InvokeAction(cutout_core::DeviceActionRequest {
+            id: cutout_core::DeviceActionId::GyroCalibration,
+            step: cutout_core::DeviceActionStep::PrepareGyroCalibration,
+        }),
         &mut outputs,
     );
     assert!(
@@ -5814,8 +5329,9 @@ fn unverified_taillight_control_is_refused_without_writes() {
     let mut session = BenignControlSession::<BegodeFalconModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::SetTaillight(cutout_core::LightState::On)),
+    send_cmd(
+        &mut session,
+        DeviceCommand::SetTaillight(cutout_core::LightState::On),
         &mut output,
     );
 
@@ -5836,11 +5352,12 @@ fn unverified_acceleration_assist_is_refused_without_writes() {
     let mut session = BenignControlSession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::SetSetting {
+    send_cmd(
+        &mut session,
+        DeviceCommand::SetSetting {
             id: cutout_core::SettingId::AccelerationAssist,
             value: cutout_core::DeviceSettingValue::Boolean(true),
-        }),
+        },
         &mut output,
     );
 
@@ -5861,10 +5378,7 @@ fn benign_control_session_preserves_read_requests_and_refuses_unsupported_contro
     let mut session = BenignControlSession::<BegodeFalconModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestIdentity),
-        &mut output,
-    );
+    send_cmd(&mut session, DeviceCommand::RequestIdentity, &mut output);
     session.handle(SessionInput::Command(DeviceCommand::SoundHorn), &mut output);
 
     assert!(output.iter().any(|item| matches!(
@@ -5904,8 +5418,9 @@ fn falcon_read_only_session_writes_firmware_request_bytes() {
     let mut session = ReadOnlySession::<BegodeFalconModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestFirmwareInfo),
+    send_cmd(
+        &mut session,
+        DeviceCommand::RequestFirmwareInfo,
         &mut output,
     );
 
@@ -5924,14 +5439,8 @@ fn falcon_read_only_session_keeps_passive_requests_write_free() {
     let mut session = ReadOnlySession::<BegodeFalconModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestTelemetry),
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestBatteryInfo),
-        &mut output,
-    );
+    send_cmd(&mut session, DeviceCommand::RequestTelemetry, &mut output);
+    send_cmd(&mut session, DeviceCommand::RequestBatteryInfo, &mut output);
 
     assert!(
         output
@@ -5951,10 +5460,7 @@ fn generic_vesc_session_reports_unsupported_battery_readback_without_writes() {
     let mut session = ReadOnlySession::<VescGenericModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestBatteryInfo),
-        &mut output,
-    );
+    send_cmd(&mut session, DeviceCommand::RequestBatteryInfo, &mut output);
 
     assert!(
         output
@@ -5974,8 +5480,9 @@ fn falcon_read_only_session_reports_unsupported_fault_history_without_writes() {
     let mut session = ReadOnlySession::<BegodeFalconModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestFaultHistory),
+    send_cmd(
+        &mut session,
+        DeviceCommand::RequestFaultHistory,
         &mut output,
     );
 
@@ -5997,8 +5504,9 @@ fn aero_passive_fault_history_reports_unsupported_fault_history_without_writes()
     let mut session = ReadOnlySession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestFaultHistory),
+    send_cmd(
+        &mut session,
+        DeviceCommand::RequestFaultHistory,
         &mut output,
     );
 
@@ -6020,18 +5528,13 @@ fn read_only_session_reports_unavailable_semantic_readbacks_when_encoder_has_no_
     let mut session = ReadOnlySession::<SilentSemanticReadbackModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestBatteryInfo),
+    send_cmd(&mut session, DeviceCommand::RequestBatteryInfo, &mut output);
+    send_cmd(
+        &mut session,
+        DeviceCommand::RequestFaultHistory,
         &mut output,
     );
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestFaultHistory),
-        &mut output,
-    );
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestSettings),
-        &mut output,
-    );
+    send_cmd(&mut session, DeviceCommand::RequestSettings, &mut output);
 
     assert!(
         output
@@ -6059,10 +5562,7 @@ fn aero_passive_settings_reports_unavailable_settings_without_writes() {
     let mut session = ReadOnlySession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestSettings),
-        &mut output,
-    );
+    send_cmd(&mut session, DeviceCommand::RequestSettings, &mut output);
 
     assert!(
         output
@@ -6082,10 +5582,7 @@ fn aero_passive_battery_reports_unavailable_battery_without_writes() {
     let mut session = ReadOnlySession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::RequestBatteryInfo),
-        &mut output,
-    );
+    send_cmd(&mut session, DeviceCommand::RequestBatteryInfo, &mut output);
 
     assert!(
         output
@@ -6105,10 +5602,11 @@ fn read_only_session_never_emits_transport_for_unsupported_commands() {
     let mut session = ReadOnlySession::<NosfetAeroModel>::default();
     let mut output = Vec::new();
 
-    session.handle(
-        SessionInput::Command(DeviceCommand::SetRawMotorCurrent {
+    send_cmd(
+        &mut session,
+        DeviceCommand::SetRawMotorCurrent {
             current: cutout_core::PhaseCurrent::from_milliamps(1),
-        }),
+        },
         &mut output,
     );
 

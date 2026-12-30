@@ -8,22 +8,10 @@ pub enum MobileChargingCostDto {
     /// `Paid` value.
     Paid,
 }
-impl From<ride_maps::ChargingCost> for MobileChargingCostDto {
-    fn from(value: ride_maps::ChargingCost) -> Self {
-        match value {
-            ride_maps::ChargingCost::Free => Self::Free,
-            ride_maps::ChargingCost::Paid => Self::Paid,
-        }
-    }
-}
-impl From<MobileChargingCostDto> for ride_maps::ChargingCost {
-    fn from(value: MobileChargingCostDto) -> Self {
-        match value {
-            MobileChargingCostDto::Free => Self::Free,
-            MobileChargingCostDto::Paid => Self::Paid,
-        }
-    }
-}
+mirror_unit_enum_bi!(
+    ride_maps::ChargingCost,
+    MobileChargingCostDto { Free, Paid }
+);
 /// Typed venue value at the charging boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileChargingVenueDto {
@@ -38,28 +26,16 @@ pub enum MobileChargingVenueDto {
     /// `Other` value.
     Other,
 }
-impl From<ride_maps::ChargingVenue> for MobileChargingVenueDto {
-    fn from(value: ride_maps::ChargingVenue) -> Self {
-        match value {
-            ride_maps::ChargingVenue::Restaurant => Self::Restaurant,
-            ride_maps::ChargingVenue::Cafe => Self::Cafe,
-            ride_maps::ChargingVenue::Bar => Self::Bar,
-            ride_maps::ChargingVenue::EvChargingStation => Self::EvChargingStation,
-            ride_maps::ChargingVenue::Other => Self::Other,
-        }
+mirror_unit_enum_bi!(
+    ride_maps::ChargingVenue,
+    MobileChargingVenueDto {
+        Restaurant,
+        Cafe,
+        Bar,
+        EvChargingStation,
+        Other
     }
-}
-impl From<MobileChargingVenueDto> for ride_maps::ChargingVenue {
-    fn from(value: MobileChargingVenueDto) -> Self {
-        match value {
-            MobileChargingVenueDto::Restaurant => Self::Restaurant,
-            MobileChargingVenueDto::Cafe => Self::Cafe,
-            MobileChargingVenueDto::Bar => Self::Bar,
-            MobileChargingVenueDto::EvChargingStation => Self::EvChargingStation,
-            MobileChargingVenueDto::Other => Self::Other,
-        }
-    }
-}
+);
 /// Typed terms value at the charging boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileChargingTermsDto {
@@ -70,24 +46,14 @@ pub enum MobileChargingTermsDto {
     /// `Both` value.
     Both,
 }
-impl From<ride_maps::ChargingPaidTerms> for MobileChargingTermsDto {
-    fn from(value: ride_maps::ChargingPaidTerms) -> Self {
-        match value {
-            ride_maps::ChargingPaidTerms::DirectFee => Self::DirectFee,
-            ride_maps::ChargingPaidTerms::PurchaseRequired => Self::PurchaseRequired,
-            ride_maps::ChargingPaidTerms::Both => Self::Both,
-        }
+mirror_unit_enum_bi!(
+    ride_maps::ChargingPaidTerms,
+    MobileChargingTermsDto {
+        DirectFee,
+        PurchaseRequired,
+        Both
     }
-}
-impl From<MobileChargingTermsDto> for ride_maps::ChargingPaidTerms {
-    fn from(value: MobileChargingTermsDto) -> Self {
-        match value {
-            MobileChargingTermsDto::DirectFee => Self::DirectFee,
-            MobileChargingTermsDto::PurchaseRequired => Self::PurchaseRequired,
-            MobileChargingTermsDto::Both => Self::Both,
-        }
-    }
-}
+);
 /// Typed pricebasis value at the charging boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileChargingPriceBasisDto {
@@ -100,26 +66,15 @@ pub enum MobileChargingPriceBasisDto {
     /// `Purchase` value.
     Purchase,
 }
-impl From<ride_maps::ChargingPriceBasis> for MobileChargingPriceBasisDto {
-    fn from(value: ride_maps::ChargingPriceBasis) -> Self {
-        match value {
-            ride_maps::ChargingPriceBasis::PerCharge => Self::PerCharge,
-            ride_maps::ChargingPriceBasis::PerHour => Self::PerHour,
-            ride_maps::ChargingPriceBasis::PerKwh => Self::PerKwh,
-            ride_maps::ChargingPriceBasis::Purchase => Self::Purchase,
-        }
+mirror_unit_enum_bi!(
+    ride_maps::ChargingPriceBasis,
+    MobileChargingPriceBasisDto {
+        PerCharge,
+        PerHour,
+        PerKwh,
+        Purchase
     }
-}
-impl From<MobileChargingPriceBasisDto> for ride_maps::ChargingPriceBasis {
-    fn from(value: MobileChargingPriceBasisDto) -> Self {
-        match value {
-            MobileChargingPriceBasisDto::PerCharge => Self::PerCharge,
-            MobileChargingPriceBasisDto::PerHour => Self::PerHour,
-            MobileChargingPriceBasisDto::PerKwh => Self::PerKwh,
-            MobileChargingPriceBasisDto::Purchase => Self::Purchase,
-        }
-    }
-}
+);
 /// Typed vote value at the charging boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileChargingVoteDto {
@@ -128,22 +83,7 @@ pub enum MobileChargingVoteDto {
     /// `Down` value.
     Down,
 }
-impl From<ride_maps::ChargingVote> for MobileChargingVoteDto {
-    fn from(value: ride_maps::ChargingVote) -> Self {
-        match value {
-            ride_maps::ChargingVote::Up => Self::Up,
-            ride_maps::ChargingVote::Down => Self::Down,
-        }
-    }
-}
-impl From<MobileChargingVoteDto> for ride_maps::ChargingVote {
-    fn from(value: MobileChargingVoteDto) -> Self {
-        match value {
-            MobileChargingVoteDto::Up => Self::Up,
-            MobileChargingVoteDto::Down => Self::Down,
-        }
-    }
-}
+mirror_unit_enum_bi!(ride_maps::ChargingVote, MobileChargingVoteDto { Up, Down });
 /// Typed status value at the charging boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileChargingStatusDto {
@@ -158,28 +98,16 @@ pub enum MobileChargingStatusDto {
     /// `Removed` value.
     Removed,
 }
-impl From<persistence::ChargingStatus> for MobileChargingStatusDto {
-    fn from(value: persistence::ChargingStatus) -> Self {
-        match value {
-            persistence::ChargingStatus::Queued => Self::Queued,
-            persistence::ChargingStatus::Published => Self::Published,
-            persistence::ChargingStatus::Hidden => Self::Hidden,
-            persistence::ChargingStatus::Withdrawn => Self::Withdrawn,
-            persistence::ChargingStatus::Removed => Self::Removed,
-        }
+mirror_unit_enum_bi!(
+    persistence::ChargingStatus,
+    MobileChargingStatusDto {
+        Queued,
+        Published,
+        Hidden,
+        Withdrawn,
+        Removed
     }
-}
-impl From<MobileChargingStatusDto> for persistence::ChargingStatus {
-    fn from(value: MobileChargingStatusDto) -> Self {
-        match value {
-            MobileChargingStatusDto::Queued => Self::Queued,
-            MobileChargingStatusDto::Published => Self::Published,
-            MobileChargingStatusDto::Hidden => Self::Hidden,
-            MobileChargingStatusDto::Withdrawn => Self::Withdrawn,
-            MobileChargingStatusDto::Removed => Self::Removed,
-        }
-    }
-}
+);
 /// Confirmed connector selection, including a bounded custom label.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileChargingConnectorDto {

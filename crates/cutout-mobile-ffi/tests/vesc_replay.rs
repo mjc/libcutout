@@ -1,47 +1,62 @@
 #![cfg_attr(test, allow(clippy::disallowed_macros))]
 
-use cutout_mobile_ffi::{
-    MobileMonotonicMillisDto, MobileNotificationEvidenceDto, MobileNotificationIngestOutcomeDto,
-    MobileSessionInputDto, MobileSessionInputKindDto, MobileTransportWriteLimitDto,
-    VescReadOnlySession,
+use cutout_core::{
+    MonotonicMillisDto, NotificationEvidenceDto, NotificationIngestOutcomeDto, SessionEventDto,
+    SessionInputDto, SessionOutputDto, TransportWriteLimitDto,
 };
+use cutout_protocols::VescReadOnlySession;
 use serde_json::Value;
 
 fn classify_ingest(
-    ingest: &MobileNotificationIngestOutcomeDto,
-) -> (&'static str, Option<&MobileNotificationEvidenceDto>) {
+    ingest: &NotificationIngestOutcomeDto,
+) -> (&'static str, Option<&NotificationEvidenceDto>) {
     match ingest {
-        MobileNotificationIngestOutcomeDto::SemanticEvents { notification, .. } => {
+        NotificationIngestOutcomeDto::SemanticEvents { notification, .. } => {
             ("SemanticEvents", Some(notification))
         }
-        MobileNotificationIngestOutcomeDto::BufferedFragment { notification } => {
+        NotificationIngestOutcomeDto::BufferedFragment(notification) => {
             ("BufferedFragment", Some(notification))
         }
-        MobileNotificationIngestOutcomeDto::ParserDiagnostic { notification, .. } => {
+        NotificationIngestOutcomeDto::ParserDiagnostic { notification, .. } => {
             ("ParserDiagnostic", Some(notification))
         }
-        MobileNotificationIngestOutcomeDto::KnownReserved { notification, .. } => {
+        NotificationIngestOutcomeDto::KnownReserved { notification, .. } => {
             ("KnownReserved", Some(notification))
         }
-        MobileNotificationIngestOutcomeDto::ParserGap { notification, .. } => {
+        NotificationIngestOutcomeDto::ParserGap { notification, .. } => {
             ("ParserGap", Some(notification))
         }
-        MobileNotificationIngestOutcomeDto::Ignored { .. } => ("Ignored", None),
+        NotificationIngestOutcomeDto::Ignored { .. } => ("Ignored", None),
     }
 }
 
+fn channel_array(bytes: &[u8]) -> [u8; 16] {
+    bytes.try_into().expect("16-byte GATT channel UUID")
+}
+
+fn fresh_refloat_event_count(outputs: &[SessionOutputDto]) -> usize {
+    outputs
+        .iter()
+        .filter(|output| {
+            matches!(
+                output,
+                SessionOutputDto::Event(SessionEventDto::Telemetry(delta))
+                    if delta.operating_state.is_some()
+                        && delta.operating_mode.is_some()
+                        && delta.footpad.is_some()
+            )
+        })
+        .count()
+}
+
 #[test]
-fn shared_vesc_fixture_replays_through_mobile_ffi() {
+fn shared_vesc_fixture_replays_through_protocols_session() {
     let fixture = load_fixture();
     assert_eq!(fixture["version"], 1);
-    let session = VescReadOnlySession::new();
-    let link = session.ingest_checked(MobileSessionInputDto {
-        service: Vec::new(),
-        kind: MobileSessionInputKindDto::LinkUp,
-        monotonic_ms: MobileMonotonicMillisDto { milliseconds: 0 },
-        max_write_len: Some(MobileTransportWriteLimitDto { bytes: 20 }),
-        channel: Vec::new(),
-        bytes: Vec::new(),
+    let mut session = VescReadOnlySession::new();
+    let link = session.ingest_checked(&SessionInputDto::LinkUp {
+        monotonic_ms: MonotonicMillisDto { milliseconds: 0 },
+        max_write_len: Some(TransportWriteLimitDto { bytes: 20 }),
     });
     assert_eq!(link.error, None);
     let mut previous_time = 0;
@@ -54,29 +69,30 @@ fn shared_vesc_fixture_replays_through_mobile_ffi() {
         previous_time = at;
         let bytes = byte_array(&notification["bytes"]);
         assert!(bytes.len() <= 1024);
-        let channel = byte_array(&notification["channel"]);
-        let step = session.ingest_checked(MobileSessionInputDto {
-            service: Vec::new(),
-            kind: MobileSessionInputKindDto::Notification,
-            monotonic_ms: MobileMonotonicMillisDto { milliseconds: at },
-            max_write_len: None,
-            channel: channel.clone(),
+        let channel = channel_array(&byte_array(&notification["channel"]));
+        let step = session.ingest_checked(&SessionInputDto::Notification {
+            channel,
+            service: None,
             bytes: bytes.clone(),
+            monotonic_ms: MonotonicMillisDto { milliseconds: at },
         });
         assert_eq!(step.error, None, "{}", notification["name"]);
         assert_eq!(
             step.outputs
                 .iter()
-                .filter(|output| output.ingest.is_some())
+                .filter(|output| matches!(output, SessionOutputDto::NotificationIngest(_)))
                 .count() as u64,
             notification["ingest_count"].as_u64().expect("ingest count"),
-            "{}: every coalesced reply crosses the FFI boundary",
+            "{}: every coalesced reply crosses the session boundary",
             notification["name"]
         );
         let ingest = step
             .outputs
             .iter()
-            .find_map(|output| output.ingest.as_ref())
+            .find_map(|output| match output {
+                SessionOutputDto::NotificationIngest(outcome) => Some(outcome),
+                _ => None,
+            })
             .unwrap_or_else(|| {
                 panic!(
                     "{}: missing parser outcome: {:?}",
@@ -90,11 +106,7 @@ fn shared_vesc_fixture_replays_through_mobile_ffi() {
             "{}",
             notification["name"]
         );
-        let fresh_refloat_events = step
-            .outputs
-            .iter()
-            .filter(|output| output.vesc_realtime_telemetry)
-            .count();
+        let fresh_refloat_events = fresh_refloat_event_count(&step.outputs);
         if notification["name"] == "ordinary values complete" {
             assert_eq!(
                 fresh_refloat_events, 0,
@@ -110,22 +122,20 @@ fn shared_vesc_fixture_replays_through_mobile_ffi() {
         if let Some(evidence) = notification_evidence {
             assert_eq!(evidence.channel, channel);
             assert!(
-                evidence.len.bytes <= bytes.len() as u64,
+                evidence.len.bytes <= bytes.len(),
                 "frame-level ingest evidence cannot exceed its source notification"
             );
             assert_eq!(evidence.monotonic_ms.milliseconds, at);
         }
         let snapshot = session.current_snapshot();
         assert_eq!(
-            snapshot
-                .voltage
-                .map(|reading| i64::from(reading.value.value)),
+            snapshot.voltage.map(|reading| i64::from(reading.value)),
             notification["voltage_mv"].as_i64(),
             "{}",
             notification["name"]
         );
         assert_eq!(
-            snapshot.speed.map(|reading| i64::from(reading.value.value)),
+            snapshot.speed.map(|reading| i64::from(reading.value)),
             notification["speed_mmps"].as_i64(),
             "{}",
             notification["name"]
@@ -150,16 +160,13 @@ fn complete_refloat_descriptor_survives_every_notification_split() {
     let descriptor_bytes = byte_array(&descriptor["bytes"]);
     let realtime_bytes = byte_array(&realtime["bytes"]);
     assert_eq!(descriptor_bytes.len(), 393);
+    let channel = channel_array(&byte_array(&descriptor["channel"]));
 
     for split in 1..descriptor_bytes.len() {
-        let session = VescReadOnlySession::new();
-        let link = session.ingest_checked(MobileSessionInputDto {
-            service: Vec::new(),
-            kind: MobileSessionInputKindDto::LinkUp,
-            monotonic_ms: MobileMonotonicMillisDto { milliseconds: 0 },
-            max_write_len: Some(MobileTransportWriteLimitDto { bytes: 20 }),
-            channel: Vec::new(),
-            bytes: Vec::new(),
+        let mut session = VescReadOnlySession::new();
+        let link = session.ingest_checked(&SessionInputDto::LinkUp {
+            monotonic_ms: MonotonicMillisDto { milliseconds: 0 },
+            max_write_len: Some(TransportWriteLimitDto { bytes: 20 }),
         });
         assert_eq!(link.error, None);
         for (index, bytes) in [
@@ -170,27 +177,19 @@ fn complete_refloat_descriptor_survives_every_notification_split() {
         .into_iter()
         .enumerate()
         {
-            let step = session.ingest_checked(MobileSessionInputDto {
-                service: Vec::new(),
-                kind: MobileSessionInputKindDto::Notification,
-                monotonic_ms: MobileMonotonicMillisDto {
+            let step = session.ingest_checked(&SessionInputDto::Notification {
+                channel,
+                service: None,
+                bytes,
+                monotonic_ms: MonotonicMillisDto {
                     milliseconds: u64::try_from(index + 1).expect("small split index"),
                 },
-                max_write_len: None,
-                channel: byte_array(&descriptor["channel"]),
-                bytes,
             });
             assert_eq!(step.error, None, "split {split}, part {index}");
         }
         let snapshot = session.current_snapshot();
-        assert_eq!(
-            snapshot.speed.map(|reading| reading.value.value),
-            Some(10_000)
-        );
-        assert_eq!(
-            snapshot.voltage.map(|reading| reading.value.value),
-            Some(75_500)
-        );
+        assert_eq!(snapshot.speed.map(|reading| reading.value), Some(10_000));
+        assert_eq!(snapshot.voltage.map(|reading| reading.value), Some(75_500));
     }
 }
 

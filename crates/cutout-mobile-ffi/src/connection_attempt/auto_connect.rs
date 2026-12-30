@@ -166,24 +166,8 @@ impl CutoutSessionStateHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::RIDE_DATABASE_TEST_LOCK;
+    use crate::test_support::TempRideDb;
     use crate::{MobileConnectionRetryDecisionDto, MobileLinkEventDto, MobileLinkStageDto};
-    use std::path::PathBuf;
-    use std::sync::Arc;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn temp_database_path(label: &str) -> PathBuf {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock")
-            .as_nanos();
-        std::env::temp_dir().join(format!("cutout-auto-connect-{label}-{nonce}.sqlite"))
-    }
-
-    fn open_temp_database(path: &std::path::Path) -> Arc<RideDatabaseHandle> {
-        crate::open_ride_database(path.to_string_lossy().into_owned())
-            .expect("open isolated test database")
-    }
 
     fn establish_verified_live_link(session: &CutoutSessionStateHandle, identifier: &str) {
         let snapshot = session.begin_connection_attempt(identifier.to_owned(), 1);
@@ -195,14 +179,11 @@ mod tests {
 
     #[test]
     fn default_is_true_and_save_persists_across_reopen() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         assert!(mobile_default_auto_connect_enabled());
 
-        let path = temp_database_path("persist");
+        let mut temp_db = TempRideDb::new("cutout-auto-connect-persist");
         {
-            let database = open_temp_database(&path);
+            let database = temp_db.handle();
             assert!(database.auto_connect_enabled().expect("read default"));
             assert_eq!(
                 database
@@ -220,7 +201,7 @@ mod tests {
             );
         }
         {
-            let reopened = open_temp_database(&path);
+            let reopened = temp_db.reopen();
             assert!(!reopened.auto_connect_enabled().expect("reopen false"));
             assert!(
                 reopened
@@ -229,20 +210,16 @@ mod tests {
             );
         }
         {
-            let reopened = open_temp_database(&path);
+            let reopened = temp_db.reopen();
             assert!(reopened.auto_connect_enabled().expect("reopen true"));
         }
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn legacy_import_writes_when_unset_and_never_overwrites_existing_false() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let path = temp_database_path("legacy");
+        let mut temp_db = TempRideDb::new("cutout-auto-connect-legacy");
         {
-            let database = open_temp_database(&path);
+            let database = temp_db.handle();
             assert_eq!(
                 database
                     .resolve_auto_connect_enabled(Some(false))
@@ -254,7 +231,7 @@ mod tests {
             );
         }
         {
-            let reopened = open_temp_database(&path);
+            let reopened = temp_db.reopen();
             assert!(!reopened.auto_connect_enabled().expect("persisted false"));
             assert_eq!(
                 reopened
@@ -271,7 +248,6 @@ mod tests {
                     .expect("still false after ignored legacy true")
             );
         }
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]

@@ -398,18 +398,9 @@ impl From<VoltageSagModel> for MobileVoltageSagModelDto {
     }
 }
 
-impl From<MobileChargeProfileDto> for ChargeProfile {
-    fn from(profile: MobileChargeProfileDto) -> Self {
-        Self {
-            session_id: profile.session_id,
-            profile_id: profile.profile_id,
-            capacity_milliamp_hours: profile.capacity_milliamp_hours,
-            capacity_source: profile.capacity_source.into(),
-            verification: profile.verification.into(),
-            charge_flow_verification: profile.charge_flow_verification.into(),
-        }
-    }
-}
+mirror_struct_from!(MobileChargeProfileDto => ChargeProfile {
+    session_id, profile_id, capacity_milliamp_hours, capacity_source: into, verification: into, charge_flow_verification: into,
+});
 
 #[uniffi::export]
 impl MobileChargeEstimator {
@@ -768,36 +759,11 @@ impl From<VoltageSagEstimate> for MobileVoltageSagEstimateDto {
     }
 }
 
-impl From<MobileChargeCapacitySourceDto> for CapacitySource {
-    fn from(source: MobileChargeCapacitySourceDto) -> Self {
-        match source {
-            MobileChargeCapacitySourceDto::ProtocolProfile => Self::ProtocolProfile,
-            MobileChargeCapacitySourceDto::HardwareMeasured => Self::HardwareMeasured,
-            MobileChargeCapacitySourceDto::Estimated => Self::Estimated,
-        }
-    }
-}
+mirror_unit_enum!(MobileChargeCapacitySourceDto => CapacitySource { ProtocolProfile, HardwareMeasured, Estimated });
 
-impl From<MobileEstimateConfidenceDto> for EstimateConfidence {
-    fn from(confidence: MobileEstimateConfidenceDto) -> Self {
-        match confidence {
-            MobileEstimateConfidenceDto::Low => Self::Low,
-            MobileEstimateConfidenceDto::Medium => Self::Medium,
-            MobileEstimateConfidenceDto::High => Self::High,
-        }
-    }
-}
+mirror_unit_enum!(MobileEstimateConfidenceDto => EstimateConfidence { Low, Medium, High });
 
-impl From<MobileEstimateKindDto> for EstimateKind {
-    fn from(kind: MobileEstimateKindDto) -> Self {
-        match kind {
-            MobileEstimateKindDto::AtPresentCurrent => Self::AtPresentCurrent,
-            MobileEstimateKindDto::ProfileBackedTimeToFull => Self::ProfileBackedTimeToFull,
-            MobileEstimateKindDto::ObservedTaperTimeToFull => Self::ObservedTaperTimeToFull,
-            MobileEstimateKindDto::ObservedProgressTimeToFull => Self::ObservedProgressTimeToFull,
-        }
-    }
-}
+mirror_unit_enum!(MobileEstimateKindDto => EstimateKind { AtPresentCurrent, ProfileBackedTimeToFull, ObservedTaperTimeToFull, ObservedProgressTimeToFull });
 
 impl From<CapacitySource> for MobileChargeCapacitySourceDto {
     fn from(source: CapacitySource) -> Self {

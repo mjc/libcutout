@@ -49,7 +49,7 @@ fn sample_state(pack_fingerprint: u64, updated_at_ms: u64) -> PersistedBatteryEs
 }
 
 #[test]
-fn fresh_schema_v70_and_v69_upgrade_create_verified_tables_and_preserve_data() {
+fn fresh_schema_creates_verified_battery_estimator_tables() {
     let _guard = crate::tests::test_guard();
     let dir = tempdir().unwrap();
     let fresh_path = dir.path().join("fresh.sqlite");
@@ -66,52 +66,6 @@ fn fresh_schema_v70_and_v69_upgrade_create_verified_tables_and_preserve_data() {
         .unwrap();
     assert_eq!(fresh_version, CURRENT_SCHEMA_VERSION);
     battery_estimator::verify_schema(&fresh_conn).unwrap();
-
-    // Model an existing schema v69 database with ride_display_preferences rows and no v70 tables.
-    let upgrade_path = dir.path().join("v69.sqlite");
-    {
-        let db = RideDatabase::open(&upgrade_path).unwrap();
-        let saved_display = cutout_core::RideDisplayPreferences {
-            use_metric_units: true,
-            ..cutout_core::RideDisplayPreferences::default_for_vehicle(
-                cutout_core::VehicleKind::ElectricUnicycle,
-            )
-        };
-        db.save_ride_display_preferences("wheel-kept", saved_display)
-            .unwrap();
-        db.shutdown().unwrap();
-    }
-    {
-        let conn = Connection::open(&upgrade_path).unwrap();
-        conn.execute_batch(
-            "DROP TABLE battery_estimator_preferences;
-             DROP TABLE battery_estimator_state;
-             PRAGMA user_version = 69;",
-        )
-        .unwrap();
-    }
-
-    let reopened = RideDatabase::open(&upgrade_path).unwrap();
-    assert!(
-        !reopened
-            .battery_estimator_preferences("wheel-kept")
-            .unwrap()
-            .enabled
-    );
-    assert!(
-        reopened
-            .ride_display_preferences("wheel-kept", cutout_core::VehicleKind::ElectricUnicycle)
-            .unwrap()
-            .use_metric_units
-    );
-    reopened.shutdown().unwrap();
-
-    let migrated_conn = Connection::open(&upgrade_path).unwrap();
-    let migrated_version: i64 = migrated_conn
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(migrated_version, CURRENT_SCHEMA_VERSION);
-    battery_estimator::verify_schema(&migrated_conn).unwrap();
 }
 
 #[test]

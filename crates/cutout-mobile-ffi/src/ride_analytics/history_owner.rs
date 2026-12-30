@@ -1270,20 +1270,6 @@ impl MobileRideHistoryOwner {
         true
     }
 
-    /// Records a synchronous selection-start error (for example, invalid ID string).
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "UniFFI passes String arguments by value"
-    )]
-    pub fn record_selection_start_error(&self, error: String) {
-        let mut state = self.lock_state();
-        state.selection_epoch = state.selection_epoch.wrapping_add(1);
-        state.invalidate_projection_work();
-        state.route_loading = false;
-        state.detail_route_loading = false;
-        state.error = Some(error);
-    }
-
     /// Closes the active detail screen while retaining the closed ride as the list preview.
     pub fn close_detail(&self) {
         let mut state = self.lock_state();

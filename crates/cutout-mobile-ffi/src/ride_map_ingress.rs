@@ -709,12 +709,8 @@ mod tests {
 
     #[test]
     fn callbacks_without_a_token_survive_the_first_queued_verified_autostart() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path =
-            std::env::temp_dir().join(format!("cutout-gps-autostart-{}.sqlite3", Uuid::new_v4()));
-        let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-gps-autostart");
+        let database = temp_db.handle();
         database
             .remember_selected_device("wheel".into(), None, 1_000)
             .unwrap();
@@ -760,7 +756,6 @@ mod tests {
         assert_eq!(core.current_snapshot(2_000).unwrap().summary.point_count, 2);
         assert_eq!(core.points_after(None, 256).unwrap().points.len(), 2);
         database.shutdown().unwrap();
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]
@@ -814,9 +809,7 @@ mod tests {
         reason = "one real SQLite stall must preserve capacity ownership and all ordered receipts"
     )]
     fn stalled_sqlite_preserves_bounded_native_ownership_and_every_material_point() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = crate::test_support::lock_ride_database();
         let path =
             std::env::temp_dir().join(format!("cutout-gps-stalled-{}.sqlite3", Uuid::new_v4()));
         let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
@@ -929,12 +922,8 @@ mod tests {
 
     #[test]
     fn bms_receipt_wait_returns_correlated_results_once_without_polling() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path =
-            std::env::temp_dir().join(format!("cutout-bms-receipt-{}.sqlite3", Uuid::new_v4()));
-        let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-bms-receipt");
+        let database = temp_db.handle();
         let request_id = database
             .queue_bms_voltage_samples(
                 "wheel".into(),
@@ -961,7 +950,6 @@ mod tests {
         assert_eq!(database.finish_bms_voltage_writes(), []);
         assert_eq!(database.poll_bms_voltage_writes(), []);
         database.shutdown().unwrap();
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]

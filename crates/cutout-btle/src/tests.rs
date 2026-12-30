@@ -31,6 +31,59 @@ const fn ms(value: u64) -> cutout_core::MonotonicTimestamp {
 const fn rssi(value: i16) -> SignalStrength {
     SignalStrength::from_dbm(value)
 }
+
+fn obs(
+    identifier: &str,
+    address: Option<&str>,
+    name: Option<&str>,
+    dbm: Option<i16>,
+) -> crate::PeripheralObservation {
+    crate::PeripheralObservation {
+        identifier: identifier.to_owned(),
+        address: address.map(str::to_owned),
+        name: name.map(str::to_owned),
+        rssi: dbm.map(rssi),
+        advertised_services: crate::AdvertisedServices::new(),
+        manufacturer_data: crate::ManufacturerDataSummaries::new(),
+    }
+}
+
+fn service_summary(uuid: Uuid, chars: Vec<(Uuid, CharPropFlags)>) -> crate::ServiceSummary {
+    crate::ServiceSummary {
+        uuid,
+        primary: true,
+        characteristics: chars
+            .into_iter()
+            .map(|(char_uuid, properties)| crate::CharacteristicSummary {
+                uuid: char_uuid,
+                service_uuid: uuid,
+                properties,
+            })
+            .collect::<Vec<_>>()
+            .into(),
+    }
+}
+
+fn conn_summary(
+    observation: crate::PeripheralObservation,
+    services: Vec<crate::ServiceSummary>,
+) -> crate::ConnectionSummary {
+    crate::ConnectionSummary {
+        observation,
+        services: services.into(),
+    }
+}
+
+const fn vesc_channels() -> crate::SessionChannelPair {
+    crate::SessionChannelPair::new(
+        cutout_protocols::VESC_WRITE_CHANNEL,
+        cutout_protocols::VESC_NOTIFY_CHANNEL,
+    )
+}
+
+const FFE0: Uuid = Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb);
+const FFE1: Uuid = Uuid::from_u128(0x0000_ffe1_0000_1000_8000_0080_5f9b_34fb);
+const FFE2: Uuid = Uuid::from_u128(0x0000_ffe2_0000_1000_8000_0080_5f9b_34fb);
 type WriteLog = Arc<Mutex<Vec<WriteRecord>>>;
 type NotificationLog = Arc<Mutex<Vec<crate::BtleNotification>>>;
 
@@ -189,14 +242,7 @@ fn known_uuid_fields_classify_to_zst_markers() {
 
 #[test]
 fn peripheral_observation_exposes_typed_identity_views() {
-    let observation = crate::PeripheralObservation {
-        identifier: "backend-42".to_owned(),
-        address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
-        name: None,
-        rssi: None,
-        advertised_services: crate::AdvertisedServices::new(),
-        manufacturer_data: crate::ManufacturerDataSummaries::new(),
-    };
+    let observation = obs("backend-42", Some("AA:BB:CC:DD:EE:FF"), None, None);
 
     let identifier = observation.platform_identifier();
     assert_eq!(identifier.as_str(), "backend-42");
@@ -218,17 +264,11 @@ fn peripheral_observation_exposes_typed_identity_views() {
 #[test]
 fn peripheral_observation_classifies_advertised_services() {
     let unknown = Uuid::from_u128(0x6e40_0003_b5a3_f393_e0a9_e50e_24dc_ca9e);
-    let observation = crate::PeripheralObservation {
-        identifier: "backend-42".to_owned(),
-        address: None,
-        name: None,
-        rssi: None,
-        advertised_services: smallvec![
-            <crate::SharedFfe0Service as crate::KnownGattUuid>::UUID,
-            unknown,
-        ],
-        manufacturer_data: crate::ManufacturerDataSummaries::new(),
-    };
+    let mut observation = obs("backend-42", None, None, None);
+    observation.advertised_services = smallvec![
+        <crate::SharedFfe0Service as crate::KnownGattUuid>::UUID,
+        unknown,
+    ];
 
     let services = observation.advertised_service_uuids().collect::<Vec<_>>();
 
@@ -250,14 +290,12 @@ fn connection_target_matches_on_address_and_name() {
         identifier: None,
         name_contains: Some("Aero".to_owned()),
     };
-    let observation = crate::PeripheralObservation {
-        identifier: "peripheral-id".to_owned(),
-        address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
-        name: Some("NOSFET Aero".to_owned()),
-        rssi: Some(rssi(-42)),
-        advertised_services: smallvec![],
-        manufacturer_data: crate::ManufacturerDataSummaries::new(),
-    };
+    let observation = obs(
+        "peripheral-id",
+        Some("AA:BB:CC:DD:EE:FF"),
+        Some("NOSFET Aero"),
+        Some(-42),
+    );
 
     assert!(target.matches(&observation));
 }
@@ -400,37 +438,24 @@ fn connection_target_matches_on_platform_identifier() {
         identifier: Some("cb-uuid-1234".to_owned()),
         name_contains: None,
     };
-    let observation = crate::PeripheralObservation {
-        identifier: "cb-uuid-1234".to_owned(),
-        address: None,
-        name: Some("NF2557".to_owned()),
-        rssi: Some(rssi(-42)),
-        advertised_services: smallvec![],
-        manufacturer_data: crate::ManufacturerDataSummaries::new(),
-    };
+    let observation = obs("cb-uuid-1234", None, Some("NF2557"), Some(-42));
 
     assert!(target.matches(&observation));
 }
 
 #[test]
 fn peripheral_observation_renders_manufacturer_data_without_payload_bytes() {
-    let observation = crate::PeripheralObservation {
-        identifier: "peripheral-id".to_owned(),
-        address: None,
-        name: Some("Generic".to_owned()),
-        rssi: Some(rssi(-60)),
-        advertised_services: smallvec![],
-        manufacturer_data: smallvec![
-            crate::ManufacturerDataSummary {
-                company_id: 0x004c,
-                len: crate::ManufacturerDataSize::from_bytes(6),
-            },
-            crate::ManufacturerDataSummary {
-                company_id: 0x000f,
-                len: crate::ManufacturerDataSize::from_bytes(2),
-            },
-        ],
-    };
+    let mut observation = obs("peripheral-id", None, Some("Generic"), Some(-60));
+    observation.manufacturer_data = smallvec![
+        crate::ManufacturerDataSummary {
+            company_id: 0x004c,
+            len: crate::ManufacturerDataSize::from_bytes(6),
+        },
+        crate::ManufacturerDataSummary {
+            company_id: 0x000f,
+            len: crate::ManufacturerDataSize::from_bytes(2),
+        },
+    ];
 
     assert_eq!(
         observation.to_string(),
@@ -484,27 +509,18 @@ fn btle_errors_expose_actionable_desktop_diagnostic_hints() {
 
 #[test]
 fn connection_summary_renders_services_and_characteristics() {
-    let summary = crate::ConnectionSummary {
-        observation: crate::PeripheralObservation {
-            identifier: "peripheral-id".to_owned(),
-            address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
-            name: Some("NOSFET Aero".to_owned()),
-            rssi: Some(rssi(-42)),
-            advertised_services: smallvec![],
-            manufacturer_data: crate::ManufacturerDataSummaries::new(),
-        },
-        services: vec![crate::ServiceSummary {
-            uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-            primary: true,
-            characteristics: vec![crate::CharacteristicSummary {
-                uuid: Uuid::from_u128(0x0000_ffe1_0000_1000_8000_0080_5f9b_34fb),
-                service_uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-                properties: CharPropFlags::WRITE | CharPropFlags::NOTIFY,
-            }]
-            .into(),
-        }]
-        .into(),
-    };
+    let summary = conn_summary(
+        obs(
+            "peripheral-id",
+            Some("AA:BB:CC:DD:EE:FF"),
+            Some("NOSFET Aero"),
+            Some(-42),
+        ),
+        vec![service_summary(
+            FFE0,
+            vec![(FFE1, CharPropFlags::WRITE | CharPropFlags::NOTIFY)],
+        )],
+    );
 
     assert!(summary.to_string().contains("AA:BB:CC:DD:EE:FF"));
     assert!(summary.to_string().contains("NOSFET Aero"));
@@ -514,35 +530,17 @@ fn connection_summary_renders_services_and_characteristics() {
 
 #[test]
 fn connection_summary_selects_explicit_notify_characteristic() {
-    let requested = Uuid::from_u128(0x0000_ffe2_0000_1000_8000_0080_5f9b_34fb);
-    let summary = crate::ConnectionSummary {
-        observation: crate::PeripheralObservation {
-            identifier: "peripheral-id".to_owned(),
-            address: None,
-            name: Some("Raw device".to_owned()),
-            rssi: None,
-            advertised_services: smallvec![],
-            manufacturer_data: crate::ManufacturerDataSummaries::new(),
-        },
-        services: vec![crate::ServiceSummary {
-            uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-            primary: true,
-            characteristics: vec![
-                crate::CharacteristicSummary {
-                    uuid: Uuid::from_u128(0x0000_ffe1_0000_1000_8000_0080_5f9b_34fb),
-                    service_uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-                    properties: CharPropFlags::WRITE_WITHOUT_RESPONSE,
-                },
-                crate::CharacteristicSummary {
-                    uuid: requested,
-                    service_uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-                    properties: CharPropFlags::NOTIFY,
-                },
-            ]
-            .into(),
-        }]
-        .into(),
-    };
+    let requested = FFE2;
+    let summary = conn_summary(
+        obs("peripheral-id", None, Some("Raw device"), None),
+        vec![service_summary(
+            FFE0,
+            vec![
+                (FFE1, CharPropFlags::WRITE_WITHOUT_RESPONSE),
+                (requested, CharPropFlags::NOTIFY),
+            ],
+        )],
+    );
 
     assert_eq!(
         summary
@@ -554,35 +552,17 @@ fn connection_summary_selects_explicit_notify_characteristic() {
 
 #[test]
 fn connection_summary_rejects_explicit_non_notify_characteristic() {
-    let requested = Uuid::from_u128(0x0000_ffe1_0000_1000_8000_0080_5f9b_34fb);
-    let summary = crate::ConnectionSummary {
-        observation: crate::PeripheralObservation {
-            identifier: "peripheral-id".to_owned(),
-            address: None,
-            name: Some("Raw device".to_owned()),
-            rssi: None,
-            advertised_services: smallvec![],
-            manufacturer_data: crate::ManufacturerDataSummaries::new(),
-        },
-        services: vec![crate::ServiceSummary {
-            uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-            primary: true,
-            characteristics: vec![
-                crate::CharacteristicSummary {
-                    uuid: requested,
-                    service_uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-                    properties: CharPropFlags::WRITE_WITHOUT_RESPONSE,
-                },
-                crate::CharacteristicSummary {
-                    uuid: Uuid::from_u128(0x0000_ffe2_0000_1000_8000_0080_5f9b_34fb),
-                    service_uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-                    properties: CharPropFlags::NOTIFY,
-                },
-            ]
-            .into(),
-        }]
-        .into(),
-    };
+    let requested = FFE1;
+    let summary = conn_summary(
+        obs("peripheral-id", None, Some("Raw device"), None),
+        vec![service_summary(
+            FFE0,
+            vec![
+                (requested, CharPropFlags::WRITE_WITHOUT_RESPONSE),
+                (FFE2, CharPropFlags::NOTIFY),
+            ],
+        )],
+    );
 
     assert!(
         summary
@@ -634,27 +614,21 @@ async fn raw_notification_capture_subscribes_and_filters_selected_characteristic
 
 #[test]
 fn connection_summary_selects_standard_battery_level_characteristic() {
-    let summary = crate::ConnectionSummary {
-        observation: crate::PeripheralObservation {
-            identifier: "peripheral-id".to_owned(),
-            address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
-            name: Some("NOSFET Aero".to_owned()),
-            rssi: Some(rssi(-42)),
-            advertised_services: smallvec![],
-            manufacturer_data: crate::ManufacturerDataSummaries::new(),
-        },
-        services: vec![crate::ServiceSummary {
-            uuid: Uuid::from_u128(0x0000_180f_0000_1000_8000_0080_5f9b_34fb),
-            primary: true,
-            characteristics: vec![crate::CharacteristicSummary {
-                uuid: Uuid::from_u128(0x0000_2a19_0000_1000_8000_0080_5f9b_34fb),
-                service_uuid: Uuid::from_u128(0x0000_180f_0000_1000_8000_0080_5f9b_34fb),
-                properties: CharPropFlags::READ,
-            }]
-            .into(),
-        }]
-        .into(),
-    };
+    let summary = conn_summary(
+        obs(
+            "peripheral-id",
+            Some("AA:BB:CC:DD:EE:FF"),
+            Some("NOSFET Aero"),
+            Some(-42),
+        ),
+        vec![service_summary(
+            Uuid::from_u128(0x0000_180f_0000_1000_8000_0080_5f9b_34fb),
+            vec![(
+                Uuid::from_u128(0x0000_2a19_0000_1000_8000_0080_5f9b_34fb),
+                CharPropFlags::READ,
+            )],
+        )],
+    );
 
     assert_eq!(
         summary
@@ -679,17 +653,10 @@ fn battery_level_rejects_malformed_backend_values() {
 
 #[test]
 fn connection_summary_uses_identifier_when_address_is_unavailable() {
-    let summary = crate::ConnectionSummary {
-        observation: crate::PeripheralObservation {
-            identifier: "cb-uuid-1234".to_owned(),
-            address: None,
-            name: Some("NOSFET Aero".to_owned()),
-            rssi: Some(rssi(-42)),
-            advertised_services: smallvec![],
-            manufacturer_data: crate::ManufacturerDataSummaries::new(),
-        },
-        services: vec![].into(),
-    };
+    let summary = conn_summary(
+        obs("cb-uuid-1234", None, Some("NOSFET Aero"), Some(-42)),
+        Vec::new(),
+    );
 
     assert!(summary.to_string().contains("id=cb-uuid-1234"));
     assert!(summary.to_string().contains("name=NOSFET Aero"));
@@ -767,29 +734,18 @@ fn malformed_capture_records_render_the_btle_violation_tag() {
 
 #[test]
 fn session_capture_converts_to_pevcap_with_summary_metadata() {
-    let summary = crate::ConnectionSummary {
-        observation: crate::PeripheralObservation {
-            identifier: "cb-uuid".to_owned(),
-            address: None,
-            name: Some("NF2557".to_owned()),
-            rssi: Some(rssi(-67)),
-            advertised_services: smallvec![Uuid::from_u128(
-                0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb,
+    let mut observation = obs("cb-uuid", None, Some("NF2557"), Some(-67));
+    observation.advertised_services = smallvec![FFE0];
+    let summary = conn_summary(
+        observation,
+        vec![service_summary(
+            FFE0,
+            vec![(
+                FFE1,
+                CharPropFlags::WRITE_WITHOUT_RESPONSE | CharPropFlags::NOTIFY,
             )],
-            manufacturer_data: crate::ManufacturerDataSummaries::new(),
-        },
-        services: vec![crate::ServiceSummary {
-            uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-            primary: true,
-            characteristics: vec![crate::CharacteristicSummary {
-                uuid: Uuid::from_u128(0x0000_ffe1_0000_1000_8000_0080_5f9b_34fb),
-                service_uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-                properties: CharPropFlags::WRITE_WITHOUT_RESPONSE | CharPropFlags::NOTIFY,
-            }]
-            .into(),
-        }]
-        .into(),
-    };
+        )],
+    );
     let capture = crate::SessionCapture {
         records: pevcap_conversion_capture_records(),
         report: crate::SessionBridgeReport::default(),
@@ -894,17 +850,15 @@ fn pevcap_conversion_capture_records() -> Vec<crate::SessionCaptureRecord> {
 
 #[test]
 fn session_capture_pevcap_conversion_preserves_write_response_mode() {
-    let summary = crate::ConnectionSummary {
-        observation: crate::PeripheralObservation {
-            identifier: "peripheral-id".to_owned(),
-            address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
-            name: Some("Begode_Falcon".to_owned()),
-            rssi: None,
-            advertised_services: smallvec![],
-            manufacturer_data: crate::ManufacturerDataSummaries::new(),
-        },
-        services: vec![].into(),
-    };
+    let summary = conn_summary(
+        obs(
+            "peripheral-id",
+            Some("AA:BB:CC:DD:EE:FF"),
+            Some("Begode_Falcon"),
+            None,
+        ),
+        Vec::new(),
+    );
     let capture = crate::SessionCapture {
         records: vec![
             crate::SessionCaptureRecord::Link {
@@ -952,34 +906,21 @@ fn session_capture_pevcap_conversion_preserves_write_response_mode() {
 
 #[test]
 fn connection_summary_finds_write_and_notify_candidates() {
-    let summary = crate::ConnectionSummary {
-        observation: crate::PeripheralObservation {
-            identifier: "peripheral-id".to_owned(),
-            address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
-            name: Some("NOSFET Aero".to_owned()),
-            rssi: Some(rssi(-42)),
-            advertised_services: smallvec![],
-            manufacturer_data: crate::ManufacturerDataSummaries::new(),
-        },
-        services: vec![crate::ServiceSummary {
-            uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-            primary: true,
-            characteristics: vec![
-                crate::CharacteristicSummary {
-                    uuid: Uuid::from_u128(0x0000_ffe1_0000_1000_8000_0080_5f9b_34fb),
-                    service_uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-                    properties: CharPropFlags::WRITE | CharPropFlags::NOTIFY,
-                },
-                crate::CharacteristicSummary {
-                    uuid: Uuid::from_u128(0x0000_ffe2_0000_1000_8000_0080_5f9b_34fb),
-                    service_uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-                    properties: CharPropFlags::READ,
-                },
-            ]
-            .into(),
-        }]
-        .into(),
-    };
+    let summary = conn_summary(
+        obs(
+            "peripheral-id",
+            Some("AA:BB:CC:DD:EE:FF"),
+            Some("NOSFET Aero"),
+            Some(-42),
+        ),
+        vec![service_summary(
+            FFE0,
+            vec![
+                (FFE1, CharPropFlags::WRITE | CharPropFlags::NOTIFY),
+                (FFE2, CharPropFlags::READ),
+            ],
+        )],
+    );
 
     assert_eq!(summary.write_candidates().count(), 1);
     assert_eq!(summary.notify_candidates().count(), 1);
@@ -987,34 +928,21 @@ fn connection_summary_finds_write_and_notify_candidates() {
 
 #[test]
 fn connection_summary_selects_session_endpoints() {
-    let summary = crate::ConnectionSummary {
-        observation: crate::PeripheralObservation {
-            identifier: "peripheral-id".to_owned(),
-            address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
-            name: Some("NOSFET Aero".to_owned()),
-            rssi: Some(rssi(-42)),
-            advertised_services: smallvec![],
-            manufacturer_data: crate::ManufacturerDataSummaries::new(),
-        },
-        services: vec![crate::ServiceSummary {
-            uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-            primary: true,
-            characteristics: vec![
-                crate::CharacteristicSummary {
-                    uuid: Uuid::from_u128(0x0000_ffe1_0000_1000_8000_0080_5f9b_34fb),
-                    service_uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-                    properties: CharPropFlags::WRITE | CharPropFlags::NOTIFY,
-                },
-                crate::CharacteristicSummary {
-                    uuid: Uuid::from_u128(0x0000_ffe2_0000_1000_8000_0080_5f9b_34fb),
-                    service_uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-                    properties: CharPropFlags::INDICATE,
-                },
-            ]
-            .into(),
-        }]
-        .into(),
-    };
+    let summary = conn_summary(
+        obs(
+            "peripheral-id",
+            Some("AA:BB:CC:DD:EE:FF"),
+            Some("NOSFET Aero"),
+            Some(-42),
+        ),
+        vec![service_summary(
+            FFE0,
+            vec![
+                (FFE1, CharPropFlags::WRITE | CharPropFlags::NOTIFY),
+                (FFE2, CharPropFlags::INDICATE),
+            ],
+        )],
+    );
 
     let endpoints = summary
         .select_session_endpoints()
@@ -1035,34 +963,22 @@ fn connection_summary_selects_session_endpoints() {
 #[test]
 fn connection_summary_strict_vesc_selector_rejects_decoy_endpoints() {
     let service = Uuid::from_u128(0x6e400001_b5a3_f393_e0a9_e50e24dcca9e);
-    let summary = crate::ConnectionSummary {
-        observation: crate::PeripheralObservation {
-            identifier: "vesc".to_owned(),
-            address: None,
-            name: Some("VESC".to_owned()),
-            rssi: Some(rssi(-40)),
-            advertised_services: smallvec![],
-            manufacturer_data: crate::ManufacturerDataSummaries::new(),
-        },
-        services: vec![crate::ServiceSummary {
-            uuid: service,
-            primary: true,
-            characteristics: vec![
-                crate::CharacteristicSummary {
-                    uuid: Uuid::from_u128(0x6e400002_b5a3_f393_e0a9_e50e24dcca9e),
-                    service_uuid: service,
-                    properties: CharPropFlags::WRITE,
-                },
-                crate::CharacteristicSummary {
-                    uuid: Uuid::from_u128(0x6e400003_b5a3_f393_e0a9_e50e24dcca9e),
-                    service_uuid: service,
-                    properties: CharPropFlags::NOTIFY,
-                },
-            ]
-            .into(),
-        }]
-        .into(),
-    };
+    let summary = conn_summary(
+        obs("vesc", None, Some("VESC"), Some(-40)),
+        vec![service_summary(
+            service,
+            vec![
+                (
+                    Uuid::from_u128(0x6e400002_b5a3_f393_e0a9_e50e24dcca9e),
+                    CharPropFlags::WRITE,
+                ),
+                (
+                    Uuid::from_u128(0x6e400003_b5a3_f393_e0a9_e50e24dcca9e),
+                    CharPropFlags::NOTIFY,
+                ),
+            ],
+        )],
+    );
     assert!(summary.select_vesc_nordic_endpoints().is_none());
 }
 
@@ -1149,34 +1065,18 @@ async fn drive_session_updates_identity_from_host_observer_notifications() {
 async fn drive_session_subscribes_and_writes_matching_transport_channels() {
     let peripheral = RecordingPeripheral::default();
     let mut session = BridgeSession::default();
-    let summary = crate::ConnectionSummary {
-        observation: crate::PeripheralObservation {
-            identifier: "peripheral-id".to_owned(),
-            address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
-            name: Some("NOSFET Aero".to_owned()),
-            rssi: Some(rssi(-42)),
-            advertised_services: smallvec![],
-            manufacturer_data: crate::ManufacturerDataSummaries::new(),
-        },
-        services: vec![crate::ServiceSummary {
-            uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-            primary: true,
-            characteristics: vec![
-                crate::CharacteristicSummary {
-                    uuid: Uuid::from_u128(0x0000_ffe1_0000_1000_8000_0080_5f9b_34fb),
-                    service_uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-                    properties: CharPropFlags::WRITE,
-                },
-                crate::CharacteristicSummary {
-                    uuid: Uuid::from_u128(0x0000_ffe2_0000_1000_8000_0080_5f9b_34fb),
-                    service_uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-                    properties: CharPropFlags::NOTIFY,
-                },
-            ]
-            .into(),
-        }]
-        .into(),
-    };
+    let summary = conn_summary(
+        obs(
+            "peripheral-id",
+            Some("AA:BB:CC:DD:EE:FF"),
+            Some("NOSFET Aero"),
+            Some(-42),
+        ),
+        vec![service_summary(
+            FFE0,
+            vec![(FFE1, CharPropFlags::WRITE), (FFE2, CharPropFlags::NOTIFY)],
+        )],
+    );
 
     let report = crate::drive_session(
         &peripheral,
@@ -1384,10 +1284,7 @@ async fn application_query_bridge_reports_submission_to_the_protocol_owner() {
     crate::drive_session_with_channel_pair(
         &peripheral,
         &mut session,
-        crate::SessionChannelPair::new(
-            cutout_protocols::VESC_WRITE_CHANNEL,
-            cutout_protocols::VESC_NOTIFY_CHANNEL,
-        ),
+        vesc_channels(),
         &summary,
         summary.select_session_endpoints().unwrap(),
         crate::NotificationWindow::from_millis(0),
@@ -1432,10 +1329,7 @@ async fn application_query_bridge_rejects_a_backend_with_a_retained_write_queue(
     let result = crate::drive_session_with_channel_pair(
         &peripheral,
         &mut session,
-        crate::SessionChannelPair::new(
-            cutout_protocols::VESC_WRITE_CHANNEL,
-            cutout_protocols::VESC_NOTIFY_CHANNEL,
-        ),
+        vesc_channels(),
         &summary,
         summary.select_session_endpoints().unwrap(),
         crate::NotificationWindow::from_millis(0),
@@ -1478,10 +1372,7 @@ async fn application_query_bridge_starts_the_response_window_after_delayed_submi
     crate::drive_session_with_channel_pair(
         &peripheral,
         &mut session,
-        crate::SessionChannelPair::new(
-            cutout_protocols::VESC_WRITE_CHANNEL,
-            cutout_protocols::VESC_NOTIFY_CHANNEL,
-        ),
+        vesc_channels(),
         &summary,
         summary.select_session_endpoints().unwrap(),
         crate::NotificationWindow::from_millis(0),
@@ -1516,10 +1407,7 @@ async fn application_query_bridge_never_invokes_at_the_exclusive_deadline() {
     let result = crate::drive_session_with_channel_pair(
         &peripheral,
         &mut session,
-        crate::SessionChannelPair::new(
-            cutout_protocols::VESC_WRITE_CHANNEL,
-            cutout_protocols::VESC_NOTIFY_CHANNEL,
-        ),
+        vesc_channels(),
         &summary,
         summary.select_session_endpoints().unwrap(),
         crate::NotificationWindow::from_millis(0),
@@ -1544,10 +1432,7 @@ async fn application_query_bridge_does_not_call_a_backend_error_known_unsent() {
     let result = crate::drive_session_with_channel_pair(
         &peripheral,
         &mut session,
-        crate::SessionChannelPair::new(
-            cutout_protocols::VESC_WRITE_CHANNEL,
-            cutout_protocols::VESC_NOTIFY_CHANNEL,
-        ),
+        vesc_channels(),
         &summary,
         summary.select_session_endpoints().unwrap(),
         crate::NotificationWindow::from_millis(0),
@@ -1584,10 +1469,7 @@ async fn application_query_bridge_fragmented_submission_uses_final_completion() 
     crate::drive_session_with_channel_pair(
         &peripheral,
         &mut session,
-        crate::SessionChannelPair::new(
-            cutout_protocols::VESC_WRITE_CHANNEL,
-            cutout_protocols::VESC_NOTIFY_CHANNEL,
-        ),
+        vesc_channels(),
         &summary,
         summary.select_session_endpoints().unwrap(),
         crate::NotificationWindow::from_millis(0),
@@ -1624,10 +1506,7 @@ async fn application_query_bridge_bounds_an_inflight_fragment_and_retires_the_ta
     let result = crate::drive_session_with_channel_pair(
         &peripheral,
         &mut session,
-        crate::SessionChannelPair::new(
-            cutout_protocols::VESC_WRITE_CHANNEL,
-            cutout_protocols::VESC_NOTIFY_CHANNEL,
-        ),
+        vesc_channels(),
         &summary,
         summary.select_session_endpoints().unwrap(),
         crate::NotificationWindow::from_millis(0),
@@ -1759,10 +1638,7 @@ async fn application_query_bridge_dropped_driver_retains_inflight_uncertainty() 
     let mut driver = Box::pin(crate::drive_session_with_channel_pair(
         &peripheral,
         &mut session,
-        crate::SessionChannelPair::new(
-            cutout_protocols::VESC_WRITE_CHANNEL,
-            cutout_protocols::VESC_NOTIFY_CHANNEL,
-        ),
+        vesc_channels(),
         &summary,
         summary.select_session_endpoints().unwrap(),
         crate::NotificationWindow::from_millis(0),
@@ -1797,10 +1673,7 @@ async fn application_query_bridge_slow_setup_does_not_expire_an_unissued_query()
     crate::drive_session_with_channel_pair(
         &peripheral,
         &mut session,
-        crate::SessionChannelPair::new(
-            cutout_protocols::VESC_WRITE_CHANNEL,
-            cutout_protocols::VESC_NOTIFY_CHANNEL,
-        ),
+        vesc_channels(),
         &summary,
         summary.select_session_endpoints().unwrap(),
         crate::NotificationWindow::from_millis(0),
@@ -3338,60 +3211,41 @@ impl crate::SessionPeripheral for RetainedQueuePeripheral {
 }
 
 fn begode_falcon_summary(name: &str) -> crate::ConnectionSummary {
-    crate::ConnectionSummary {
-        observation: crate::PeripheralObservation {
-            identifier: "peripheral-id".to_owned(),
-            address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
-            name: Some(name.to_owned()),
-            rssi: Some(rssi(-42)),
-            advertised_services: smallvec![Uuid::from_u128(
-                0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb,
+    let mut observation = obs(
+        "peripheral-id",
+        Some("AA:BB:CC:DD:EE:FF"),
+        Some(name),
+        Some(-42),
+    );
+    observation.advertised_services = smallvec![FFE0];
+    conn_summary(
+        observation,
+        vec![service_summary(
+            FFE0,
+            vec![(
+                FFE1,
+                CharPropFlags::WRITE_WITHOUT_RESPONSE | CharPropFlags::NOTIFY,
             )],
-            manufacturer_data: crate::ManufacturerDataSummaries::new(),
-        },
-        services: vec![crate::ServiceSummary {
-            uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-            primary: true,
-            characteristics: vec![crate::CharacteristicSummary {
-                uuid: Uuid::from_u128(0x0000_ffe1_0000_1000_8000_0080_5f9b_34fb),
-                service_uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-                properties: CharPropFlags::WRITE_WITHOUT_RESPONSE | CharPropFlags::NOTIFY,
-            }]
-            .into(),
-        }]
-        .into(),
-    }
+        )],
+    )
 }
 
 fn shared_write_notify_summary(name: &str) -> crate::ConnectionSummary {
-    crate::ConnectionSummary {
-        observation: crate::PeripheralObservation {
-            identifier: "peripheral-id".to_owned(),
-            address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
-            name: Some(name.to_owned()),
-            rssi: Some(rssi(-42)),
-            advertised_services: crate::AdvertisedServices::new(),
-            manufacturer_data: crate::ManufacturerDataSummaries::new(),
-        },
-        services: vec![crate::ServiceSummary {
-            uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-            primary: true,
-            characteristics: vec![
-                crate::CharacteristicSummary {
-                    uuid: Uuid::from_u128(0x0000_ffe1_0000_1000_8000_0080_5f9b_34fb),
-                    service_uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-                    properties: CharPropFlags::WRITE | CharPropFlags::NOTIFY,
-                },
-                crate::CharacteristicSummary {
-                    uuid: Uuid::from_u128(0x0000_ffe2_0000_1000_8000_0080_5f9b_34fb),
-                    service_uuid: Uuid::from_u128(0x0000_ffe0_0000_1000_8000_0080_5f9b_34fb),
-                    properties: CharPropFlags::NOTIFY,
-                },
-            ]
-            .into(),
-        }]
-        .into(),
-    }
+    conn_summary(
+        obs(
+            "peripheral-id",
+            Some("AA:BB:CC:DD:EE:FF"),
+            Some(name),
+            Some(-42),
+        ),
+        vec![service_summary(
+            FFE0,
+            vec![
+                (FFE1, CharPropFlags::WRITE | CharPropFlags::NOTIFY),
+                (FFE2, CharPropFlags::NOTIFY),
+            ],
+        )],
+    )
 }
 
 #[async_trait::async_trait]

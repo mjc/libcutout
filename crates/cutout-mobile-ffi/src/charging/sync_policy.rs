@@ -18,18 +18,7 @@ pub enum MobileChargingSyncCredentialState {
     Deleted,
 }
 
-impl From<MobileChargingSyncCredentialState> for application::CredentialState {
-    fn from(state: MobileChargingSyncCredentialState) -> Self {
-        match state {
-            MobileChargingSyncCredentialState::Missing => Self::Missing,
-            MobileChargingSyncCredentialState::RegistrationStarted => Self::RegistrationStarted,
-            MobileChargingSyncCredentialState::Ready => Self::Ready,
-            MobileChargingSyncCredentialState::Unreadable => Self::Unreadable,
-            MobileChargingSyncCredentialState::DeletionPending => Self::DeletionPending,
-            MobileChargingSyncCredentialState::Deleted => Self::Deleted,
-        }
-    }
-}
+mirror_unit_enum!(MobileChargingSyncCredentialState => application::CredentialState { Missing, RegistrationStarted, Ready, Unreadable, DeletionPending, Deleted });
 
 /// Native work selected for the observed credential state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -478,17 +467,7 @@ impl MobileChargingCommunityOwner {
     }
 }
 
-impl From<application::RegistrationAdmission> for MobileChargingRegistrationAdmission {
-    fn from(admission: application::RegistrationAdmission) -> Self {
-        match admission {
-            application::RegistrationAdmission::BeginRegistration => Self::BeginRegistration,
-            application::RegistrationAdmission::RegisterIdentity => Self::RegisterIdentity,
-            application::RegistrationAdmission::Synchronize => Self::Synchronize,
-            application::RegistrationAdmission::PublicRefresh => Self::PublicRefresh,
-            application::RegistrationAdmission::RequireExplicitRetry => Self::RequireExplicitRetry,
-        }
-    }
-}
+mirror_unit_enum!(application::RegistrationAdmission => MobileChargingRegistrationAdmission { BeginRegistration, RegisterIdentity, Synchronize, PublicRefresh, RequireExplicitRetry });
 
 /// Action a native adapter executes for one typed sync decision.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -498,17 +477,11 @@ pub enum MobileChargingSyncAction {
     Finished { result: MobileChargingSyncResult },
 }
 
-impl From<application::SyncAction> for MobileChargingSyncAction {
-    fn from(action: application::SyncAction) -> Self {
-        match action {
-            application::SyncAction::NextRound => Self::NextRound,
-            application::SyncAction::Retry { after_seconds } => Self::Retry { after_seconds },
-            application::SyncAction::Finished { result } => Self::Finished {
-                result: result.into(),
-            },
-        }
-    }
-}
+mirror_enum!(application::SyncAction => MobileChargingSyncAction {
+    NextRound,
+    Retry { after_seconds },
+    Finished { result: into },
+});
 
 /// Progress retained across the bounded run, including request retries.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Record)]
@@ -546,29 +519,16 @@ impl Default for MobileChargingSyncSnapshotDto {
     }
 }
 
-impl From<MobileChargingSyncRunState> for application::SyncRunState {
-    fn from(state: MobileChargingSyncRunState) -> Self {
-        Self {
-            round: state.round,
-            attempt: state.attempt,
-            pending_count: state.pending_count,
-            downloaded: state.downloaded,
-            uploaded: state.uploaded,
-        }
+mirror_struct_bi!(
+    MobileChargingSyncRunState,
+    application::SyncRunState {
+        round,
+        attempt,
+        pending_count,
+        downloaded,
+        uploaded,
     }
-}
-
-impl From<application::SyncRunState> for MobileChargingSyncRunState {
-    fn from(state: application::SyncRunState) -> Self {
-        Self {
-            round: state.round,
-            attempt: state.attempt,
-            pending_count: state.pending_count,
-            downloaded: state.downloaded,
-            uploaded: state.uploaded,
-        }
-    }
-}
+);
 
 /// One policy result and the complete progress snapshot to publish.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
@@ -577,66 +537,32 @@ pub struct MobileChargingSyncStep {
     pub action: MobileChargingSyncAction,
 }
 
-impl From<application::SyncStep> for MobileChargingSyncStep {
-    fn from(step: application::SyncStep) -> Self {
-        Self {
-            state: step.state.into(),
-            action: step.action.into(),
-        }
-    }
-}
+mirror_struct_from!(application::SyncStep => MobileChargingSyncStep {
+    state: into, action: into,
+});
 
-impl From<MobileChargingSyncResult> for application::SyncResult {
-    fn from(result: MobileChargingSyncResult) -> Self {
-        match result {
-            MobileChargingSyncResult::Synced => Self::Synced,
-            MobileChargingSyncResult::Pending => Self::Pending,
-            MobileChargingSyncResult::Conflict => Self::Conflict,
-            MobileChargingSyncResult::Rejected => Self::Rejected,
-            MobileChargingSyncResult::AuthenticationRequired => Self::AuthenticationRequired,
-            MobileChargingSyncResult::Throttled => Self::Throttled,
-            MobileChargingSyncResult::Offline => Self::Offline,
-            MobileChargingSyncResult::StorageUnavailable => Self::StorageUnavailable,
-        }
+mirror_unit_enum_bi!(
+    MobileChargingSyncResult,
+    application::SyncResult {
+        Synced,
+        Pending,
+        Conflict,
+        Rejected,
+        AuthenticationRequired,
+        Throttled,
+        Offline,
+        StorageUnavailable
     }
-}
+);
 
-impl From<application::SyncResult> for MobileChargingSyncResult {
-    fn from(result: application::SyncResult) -> Self {
-        match result {
-            application::SyncResult::Synced => Self::Synced,
-            application::SyncResult::Pending => Self::Pending,
-            application::SyncResult::Conflict => Self::Conflict,
-            application::SyncResult::Rejected => Self::Rejected,
-            application::SyncResult::AuthenticationRequired => Self::AuthenticationRequired,
-            application::SyncResult::Throttled => Self::Throttled,
-            application::SyncResult::Offline => Self::Offline,
-            application::SyncResult::StorageUnavailable => Self::StorageUnavailable,
-        }
-    }
-}
+mirror_enum!(MobileChargingSyncOutcome => application::SyncOutcome {
+    MoreWork,
+    Finished { result: into },
+});
 
-impl From<MobileChargingSyncOutcome> for application::SyncOutcome {
-    fn from(outcome: MobileChargingSyncOutcome) -> Self {
-        match outcome {
-            MobileChargingSyncOutcome::MoreWork => Self::MoreWork,
-            MobileChargingSyncOutcome::Finished { result } => Self::Finished {
-                result: result.into(),
-            },
-        }
-    }
-}
-
-impl From<MobileChargingSyncSummaryDto> for application::SyncSummary {
-    fn from(summary: MobileChargingSyncSummaryDto) -> Self {
-        Self {
-            pending_count: summary.pending_count,
-            downloaded: summary.downloaded,
-            uploaded: summary.uploaded,
-            outcome: summary.outcome.into(),
-        }
-    }
-}
+mirror_struct_from!(MobileChargingSyncSummaryDto => application::SyncSummary {
+    pending_count, downloaded, uploaded, outcome: into,
+});
 
 impl From<MobileChargingError> for application::SyncError {
     fn from(error: MobileChargingError) -> Self {
@@ -663,9 +589,8 @@ impl From<MobileChargingError> for application::SyncError {
 }
 
 /// Selects whether native code may register, sync, or refresh public data.
-#[uniffi::export]
 #[must_use]
-pub fn mobile_charging_registration_admission(
+fn mobile_charging_registration_admission(
     state: MobileChargingSyncCredentialState,
     explicit_retry: bool,
 ) -> MobileChargingRegistrationAdmission {
@@ -756,13 +681,6 @@ fn mobile_charging_sync_observe_error(
     error: MobileChargingError,
 ) -> MobileChargingSyncStep {
     application::observe_error(state.into(), error.into()).into()
-}
-
-/// Maps a protocol error to its stable sync result.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_charging_sync_result(error: MobileChargingError) -> MobileChargingSyncResult {
-    result_for_error(error)
 }
 
 pub(super) fn result_for_error(error: MobileChargingError) -> MobileChargingSyncResult {
@@ -1151,7 +1069,7 @@ mod tests {
         ];
 
         for (error, expected) in cases {
-            assert_eq!(mobile_charging_sync_result(error), expected, "{error:?}");
+            assert_eq!(result_for_error(error), expected, "{error:?}");
         }
     }
 

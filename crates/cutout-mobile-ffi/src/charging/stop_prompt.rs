@@ -435,9 +435,7 @@ mod tests {
 
     #[test]
     fn acknowledged_stop_survives_a_new_policy_and_reopened_database() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = crate::test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!("cutout-stop-{}.sqlite3", Uuid::new_v4()));
         tokio::runtime::Builder::new_current_thread()
             .build()

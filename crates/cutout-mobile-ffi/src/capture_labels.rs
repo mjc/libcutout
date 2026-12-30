@@ -154,9 +154,12 @@ impl MobileCaptureLabels {
             .map(Into::into)
             .collect()
     }
+}
 
+#[cfg(test)]
+impl MobileCaptureLabels {
     /// Closes active intervals and returns their ordered stop annotations.
-    pub fn close_intervals(&self) -> Vec<String> {
+    fn close_intervals(&self) -> Vec<String> {
         self.inner
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

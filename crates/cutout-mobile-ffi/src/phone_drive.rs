@@ -24,24 +24,14 @@ pub enum MobilePhoneControlModeDto {
     Area,
 }
 
-impl From<MobilePhoneControlModeDto> for core::PhoneControlMode {
-    fn from(value: MobilePhoneControlModeDto) -> Self {
-        match value {
-            MobilePhoneControlModeDto::Disabled => Self::Disabled,
-            MobilePhoneControlModeDto::Buttons => Self::Buttons,
-            MobilePhoneControlModeDto::Area => Self::Area,
-        }
+mirror_unit_enum_bi!(
+    MobilePhoneControlModeDto,
+    core::PhoneControlMode {
+        Disabled,
+        Buttons,
+        Area
     }
-}
-impl From<core::PhoneControlMode> for MobilePhoneControlModeDto {
-    fn from(value: core::PhoneControlMode) -> Self {
-        match value {
-            core::PhoneControlMode::Disabled => Self::Disabled,
-            core::PhoneControlMode::Buttons => Self::Buttons,
-            core::PhoneControlMode::Area => Self::Area,
-        }
-    }
-}
+);
 
 /// Semantic region intent, never a motor command or a current sign.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -51,22 +41,10 @@ pub enum MobilePhoneDriveActionDto {
     /// Throttle region.
     Throttle,
 }
-impl From<MobilePhoneDriveActionDto> for core::PhoneDriveAction {
-    fn from(value: MobilePhoneDriveActionDto) -> Self {
-        match value {
-            MobilePhoneDriveActionDto::Brake => Self::Brake,
-            MobilePhoneDriveActionDto::Throttle => Self::Throttle,
-        }
-    }
-}
-impl From<core::PhoneDriveAction> for MobilePhoneDriveActionDto {
-    fn from(value: core::PhoneDriveAction) -> Self {
-        match value {
-            core::PhoneDriveAction::Brake => Self::Brake,
-            core::PhoneDriveAction::Throttle => Self::Throttle,
-        }
-    }
-}
+mirror_unit_enum_bi!(
+    MobilePhoneDriveActionDto,
+    core::PhoneDriveAction { Brake, Throttle }
+);
 
 /// Input cancellation reason, independent of any controller response.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -104,50 +82,27 @@ pub enum MobilePhoneDriveCancelReasonDto {
     /// No further input generation can be allocated.
     GenerationExhausted,
 }
-impl From<MobilePhoneDriveCancelReasonDto> for core::PhoneDriveCancelReason {
-    fn from(value: MobilePhoneDriveCancelReasonDto) -> Self {
-        match value {
-            MobilePhoneDriveCancelReasonDto::ConfigurationChanged => Self::ConfigurationChanged,
-            MobilePhoneDriveCancelReasonDto::ActivationChanged => Self::ActivationChanged,
-            MobilePhoneDriveCancelReasonDto::InputExpired => Self::InputExpired,
-            MobilePhoneDriveCancelReasonDto::TransportUnavailable => Self::TransportUnavailable,
-            MobilePhoneDriveCancelReasonDto::ControllerFault => Self::ControllerFault,
-            MobilePhoneDriveCancelReasonDto::TouchCancelled => Self::TouchCancelled,
-            MobilePhoneDriveCancelReasonDto::InvalidContact => Self::InvalidContact,
-            MobilePhoneDriveCancelReasonDto::ModeChanged => Self::ModeChanged,
-            MobilePhoneDriveCancelReasonDto::LayoutChanged => Self::LayoutChanged,
-            MobilePhoneDriveCancelReasonDto::Navigation => Self::Navigation,
-            MobilePhoneDriveCancelReasonDto::SceneInactive => Self::SceneInactive,
-            MobilePhoneDriveCancelReasonDto::ConnectionChanged => Self::ConnectionChanged,
-            MobilePhoneDriveCancelReasonDto::RegionLeft => Self::RegionLeft,
-            MobilePhoneDriveCancelReasonDto::MultipleContacts => Self::MultipleContacts,
-            MobilePhoneDriveCancelReasonDto::ContactReplaced => Self::ContactReplaced,
-            MobilePhoneDriveCancelReasonDto::GenerationExhausted => Self::GenerationExhausted,
-        }
+mirror_unit_enum_bi!(
+    MobilePhoneDriveCancelReasonDto,
+    core::PhoneDriveCancelReason {
+        ConfigurationChanged,
+        ActivationChanged,
+        InputExpired,
+        TransportUnavailable,
+        ControllerFault,
+        TouchCancelled,
+        InvalidContact,
+        ModeChanged,
+        LayoutChanged,
+        Navigation,
+        SceneInactive,
+        ConnectionChanged,
+        RegionLeft,
+        MultipleContacts,
+        ContactReplaced,
+        GenerationExhausted
     }
-}
-impl From<core::PhoneDriveCancelReason> for MobilePhoneDriveCancelReasonDto {
-    fn from(value: core::PhoneDriveCancelReason) -> Self {
-        match value {
-            core::PhoneDriveCancelReason::ConfigurationChanged => Self::ConfigurationChanged,
-            core::PhoneDriveCancelReason::ActivationChanged => Self::ActivationChanged,
-            core::PhoneDriveCancelReason::InputExpired => Self::InputExpired,
-            core::PhoneDriveCancelReason::TransportUnavailable => Self::TransportUnavailable,
-            core::PhoneDriveCancelReason::ControllerFault => Self::ControllerFault,
-            core::PhoneDriveCancelReason::TouchCancelled => Self::TouchCancelled,
-            core::PhoneDriveCancelReason::InvalidContact => Self::InvalidContact,
-            core::PhoneDriveCancelReason::ModeChanged => Self::ModeChanged,
-            core::PhoneDriveCancelReason::LayoutChanged => Self::LayoutChanged,
-            core::PhoneDriveCancelReason::Navigation => Self::Navigation,
-            core::PhoneDriveCancelReason::SceneInactive => Self::SceneInactive,
-            core::PhoneDriveCancelReason::ConnectionChanged => Self::ConnectionChanged,
-            core::PhoneDriveCancelReason::RegionLeft => Self::RegionLeft,
-            core::PhoneDriveCancelReason::MultipleContacts => Self::MultipleContacts,
-            core::PhoneDriveCancelReason::ContactReplaced => Self::ContactReplaced,
-            core::PhoneDriveCancelReason::GenerationExhausted => Self::GenerationExhausted,
-        }
-    }
-}
+);
 
 /// Complete native contact observation in the caller's retained input generation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -308,17 +263,7 @@ pub enum MobilePhoneDriveTransportStatusDto {
     /// Submission outcome cannot be established.
     SubmissionUnknown,
 }
-impl From<MobilePhoneDriveTransportStatusDto> for core::ApplicationQueryTransportStatus {
-    fn from(value: MobilePhoneDriveTransportStatusDto) -> Self {
-        match value {
-            MobilePhoneDriveTransportStatusDto::Queued => Self::Queued,
-            MobilePhoneDriveTransportStatusDto::Submitted => Self::Submitted,
-            MobilePhoneDriveTransportStatusDto::Rejected => Self::Rejected,
-            MobilePhoneDriveTransportStatusDto::Cancelled => Self::Cancelled,
-            MobilePhoneDriveTransportStatusDto::SubmissionUnknown => Self::SubmissionUnknown,
-        }
-    }
-}
+mirror_unit_enum!(MobilePhoneDriveTransportStatusDto => core::ApplicationQueryTransportStatus { Queued, Submitted, Rejected, Cancelled, SubmissionUnknown });
 
 /// One canonical input and eligibility projection from the existing Rust owner.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
@@ -438,23 +383,7 @@ pub enum MobilePhoneDriveActivationRefusalDto {
     /// Activation identity exhausted.
     IdentifierExhausted,
 }
-impl From<cutout_protocols::PhoneDriveActivationError> for MobilePhoneDriveActivationRefusalDto {
-    fn from(value: cutout_protocols::PhoneDriveActivationError) -> Self {
-        use cutout_protocols::PhoneDriveActivationError as E;
-        match value {
-            E::ControllerFault => Self::ControllerFault,
-            E::ConnectionUnavailable => Self::ConnectionUnavailable,
-            E::VehicleUnsupported => Self::VehicleUnsupported,
-            E::ModeDisabled => Self::ModeDisabled,
-            E::InputHeld => Self::InputHeld,
-            E::Busy => Self::Busy,
-            E::SettingsNotLoaded => Self::SettingsNotLoaded,
-            E::ClockRegression => Self::ClockRegression,
-            E::InputGenerationChanged => Self::InputGenerationChanged,
-            E::IdentifierExhausted => Self::IdentifierExhausted,
-        }
-    }
-}
+mirror_unit_enum!(cutout_protocols::PhoneDriveActivationError => MobilePhoneDriveActivationRefusalDto { ControllerFault, ConnectionUnavailable, VehicleUnsupported, ModeDisabled, InputHeld, Busy, SettingsNotLoaded, ClockRegression, InputGenerationChanged, IdentifierExhausted });
 
 fn validate_phone_drive_target(
     owner: &cutout_application::session::ApplicationDeviceSession,

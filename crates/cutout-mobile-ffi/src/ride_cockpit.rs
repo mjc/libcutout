@@ -221,21 +221,7 @@ pub enum MobileRideFaceStyleDto {
     Horizon,
 }
 
-impl From<RideFaceStyle> for MobileRideFaceStyleDto {
-    fn from(value: RideFaceStyle) -> Self {
-        match value {
-            RideFaceStyle::Horizon => Self::Horizon,
-        }
-    }
-}
-
-impl From<MobileRideFaceStyleDto> for RideFaceStyle {
-    fn from(value: MobileRideFaceStyleDto) -> Self {
-        match value {
-            MobileRideFaceStyleDto::Horizon => Self::Horizon,
-        }
-    }
-}
+mirror_unit_enum_bi!(RideFaceStyle, MobileRideFaceStyleDto { Horizon });
 
 /// Configurable visual palette for the Ride cockpit.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, uniffi::Enum)]
@@ -248,25 +234,14 @@ pub enum MobileRidePaletteDto {
     SystemAdaptive,
 }
 
-impl From<RidePalette> for MobileRidePaletteDto {
-    fn from(value: RidePalette) -> Self {
-        match value {
-            RidePalette::TrailPine => Self::TrailPine,
-            RidePalette::GraphiteSignal => Self::GraphiteSignal,
-            RidePalette::SystemAdaptive => Self::SystemAdaptive,
-        }
+mirror_unit_enum_bi!(
+    RidePalette,
+    MobileRidePaletteDto {
+        TrailPine,
+        GraphiteSignal,
+        SystemAdaptive
     }
-}
-
-impl From<MobileRidePaletteDto> for RidePalette {
-    fn from(value: MobileRidePaletteDto) -> Self {
-        match value {
-            MobileRidePaletteDto::TrailPine => Self::TrailPine,
-            MobileRidePaletteDto::GraphiteSignal => Self::GraphiteSignal,
-            MobileRidePaletteDto::SystemAdaptive => Self::SystemAdaptive,
-        }
-    }
-}
+);
 
 /// Configurable secondary telemetry tile displayed on the Ride instrument deck.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, uniffi::Enum)]
@@ -299,45 +274,24 @@ pub enum MobileRideTelemetryTileKindDto {
     CellSpread,
 }
 
-impl From<RideTelemetryTileKind> for MobileRideTelemetryTileKindDto {
-    fn from(value: RideTelemetryTileKind) -> Self {
-        match value {
-            RideTelemetryTileKind::PackVoltage => Self::PackVoltage,
-            RideTelemetryTileKind::BatteryCurrent => Self::BatteryCurrent,
-            RideTelemetryTileKind::MotorCurrent => Self::MotorCurrent,
-            RideTelemetryTileKind::Power => Self::Power,
-            RideTelemetryTileKind::Temperature => Self::Temperature,
-            RideTelemetryTileKind::ControllerTemperature => Self::ControllerTemperature,
-            RideTelemetryTileKind::MotorTemperature => Self::MotorTemperature,
-            RideTelemetryTileKind::Pitch => Self::Pitch,
-            RideTelemetryTileKind::Roll => Self::Roll,
-            RideTelemetryTileKind::Odometer => Self::Odometer,
-            RideTelemetryTileKind::TripDistance => Self::TripDistance,
-            RideTelemetryTileKind::GpsSpeed => Self::GpsSpeed,
-            RideTelemetryTileKind::CellSpread => Self::CellSpread,
-        }
+mirror_unit_enum_bi!(
+    RideTelemetryTileKind,
+    MobileRideTelemetryTileKindDto {
+        PackVoltage,
+        BatteryCurrent,
+        MotorCurrent,
+        Power,
+        Temperature,
+        ControllerTemperature,
+        MotorTemperature,
+        Pitch,
+        Roll,
+        Odometer,
+        TripDistance,
+        GpsSpeed,
+        CellSpread
     }
-}
-
-impl From<MobileRideTelemetryTileKindDto> for RideTelemetryTileKind {
-    fn from(value: MobileRideTelemetryTileKindDto) -> Self {
-        match value {
-            MobileRideTelemetryTileKindDto::PackVoltage => Self::PackVoltage,
-            MobileRideTelemetryTileKindDto::BatteryCurrent => Self::BatteryCurrent,
-            MobileRideTelemetryTileKindDto::MotorCurrent => Self::MotorCurrent,
-            MobileRideTelemetryTileKindDto::Power => Self::Power,
-            MobileRideTelemetryTileKindDto::Temperature => Self::Temperature,
-            MobileRideTelemetryTileKindDto::ControllerTemperature => Self::ControllerTemperature,
-            MobileRideTelemetryTileKindDto::MotorTemperature => Self::MotorTemperature,
-            MobileRideTelemetryTileKindDto::Pitch => Self::Pitch,
-            MobileRideTelemetryTileKindDto::Roll => Self::Roll,
-            MobileRideTelemetryTileKindDto::Odometer => Self::Odometer,
-            MobileRideTelemetryTileKindDto::TripDistance => Self::TripDistance,
-            MobileRideTelemetryTileKindDto::GpsSpeed => Self::GpsSpeed,
-            MobileRideTelemetryTileKindDto::CellSpread => Self::CellSpread,
-        }
-    }
-}
+);
 
 /// Per-vehicle configurable Ride cockpit display preferences.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
@@ -403,17 +357,7 @@ pub enum MobileHeadroomTrendDto {
     Steady,
 }
 
-impl From<HeadroomTrend> for MobileHeadroomTrendDto {
-    fn from(value: HeadroomTrend) -> Self {
-        match value {
-            HeadroomTrend::Unavailable => Self::Unavailable,
-            HeadroomTrend::NearLimit => Self::NearLimit,
-            HeadroomTrend::Dipping => Self::Dipping,
-            HeadroomTrend::Recovering => Self::Recovering,
-            HeadroomTrend::Steady => Self::Steady,
-        }
-    }
-}
+mirror_unit_enum!(HeadroomTrend => MobileHeadroomTrendDto { Unavailable, NearLimit, Dipping, Recovering, Steady });
 
 /// One projected point inside the rolling headroom trace window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
@@ -426,15 +370,9 @@ pub struct MobileHeadroomTracePointDto {
     pub connected_to_previous: bool,
 }
 
-impl From<HeadroomTracePoint> for MobileHeadroomTracePointDto {
-    fn from(value: HeadroomTracePoint) -> Self {
-        Self {
-            offset_ms: value.offset_ms,
-            headroom_permille: value.headroom_permille,
-            connected_to_previous: value.connected_to_previous,
-        }
-    }
-}
+mirror_struct_from!(HeadroomTracePoint => MobileHeadroomTracePointDto {
+    offset_ms, headroom_permille, connected_to_previous,
+});
 
 /// Projected 10-second rolling headroom trace ready for native Canvas rendering.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
@@ -455,19 +393,9 @@ pub struct MobileHeadroomTraceProjectionDto {
     pub alarm_threshold_permille: u16,
 }
 
-impl From<HeadroomTraceProjection> for MobileHeadroomTraceProjectionDto {
-    fn from(value: HeadroomTraceProjection) -> Self {
-        Self {
-            window_ms: value.window_ms,
-            points: value.points.into_iter().map(Into::into).collect(),
-            latest_headroom_permille: value.latest_headroom_permille,
-            trailing_gap_ms: value.trailing_gap_ms,
-            is_stale: value.is_stale,
-            trend: value.trend.into(),
-            alarm_threshold_permille: value.alarm_threshold_permille,
-        }
-    }
-}
+mirror_struct_from!(HeadroomTraceProjection => MobileHeadroomTraceProjectionDto {
+    window_ms, points: vec_into, latest_headroom_permille, trailing_gap_ms, is_stale, trend: into, alarm_threshold_permille,
+});
 
 /// Live peaks and energy usage accumulated over the current connected ride session.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Record)]
@@ -1832,14 +1760,8 @@ mod tests {
 
     #[test]
     fn ride_display_preferences_validate_target_and_round_trip_through_database_handle() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-ride-display-{}.sqlite3",
-            uuid::Uuid::new_v4()
-        ));
-        let db = crate::open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-ride-display");
+        let db = temp_db.handle();
 
         assert_eq!(
             db.ride_display_preferences("   ".to_owned(), MobileVehicleKindDto::ElectricUnicycle),
@@ -1872,19 +1794,12 @@ mod tests {
         assert_eq!(loaded_for_new, saved_default);
 
         db.shutdown().unwrap();
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn ride_display_preferences_are_scoped_per_vehicle_with_capability_defaults() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-ride-display-scope-{}.sqlite3",
-            uuid::Uuid::new_v4()
-        ));
-        let db = crate::open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-ride-display-scope");
+        let db = temp_db.handle();
 
         // No saved row for a new vehicle: use that vehicle class's defaults.
         assert_eq!(
@@ -1931,7 +1846,6 @@ mod tests {
         );
 
         db.shutdown().unwrap();
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]

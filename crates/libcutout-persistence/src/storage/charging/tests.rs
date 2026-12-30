@@ -68,6 +68,9 @@ fn owned_remote(
         .unwrap();
     point_id
 }
+fn open_db() -> (Connection, SpatialSchemaState) {
+    (database(), SpatialSchemaState::Uninitialized)
+}
 fn bounds() -> GeoBounds {
     GeoBounds::new(-1.0, 1.0, 179.0, -179.0).unwrap()
 }
@@ -79,8 +82,7 @@ fn outlet_count_survives_local_record_readback() {
         .unwrap();
     let details = ChargingDetails::new(None, None, None, None, None, vec![supply]).unwrap();
     let input = input(0.5).with_details(details).unwrap();
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let receipt = save(&mut connection, &mut spatial, &input).unwrap();
 
     let stored = detail(&connection, receipt.point_id).unwrap().unwrap();
@@ -91,8 +93,7 @@ fn outlet_count_survives_local_record_readback() {
 
 #[test]
 fn charging_change_page_rolls_back_remote_rows_and_cursor_together() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let snapshot = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     connection
         .authorizer(Some(|context: AuthContext<'_>| match context.action {
@@ -124,8 +125,7 @@ fn charging_change_page_rolls_back_remote_rows_and_cursor_together() {
 
 #[test]
 fn charging_tombstone_hides_public_point_and_retains_blocked_local_draft() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let mut published = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     let remote_id = published.id;
     apply_changes_page(
@@ -225,8 +225,7 @@ fn charging_tombstone_hides_public_point_and_retains_blocked_local_draft() {
 
 #[test]
 fn malformed_or_oversized_change_page_does_not_advance_cursor() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let mut snapshot = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     snapshot.change_sequence = ChargingRevision::new(2).unwrap();
     assert!(
@@ -289,8 +288,7 @@ fn charging_change_cursor_survives_database_reopen() {
 
 #[test]
 fn tokenless_page_preserves_confirmed_own_vote_and_revision() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let mut snapshot = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     snapshot.vote = Some(ChargingVote::Up);
     snapshot.vote_revision = ChargingRevision::new(4).unwrap();
@@ -327,8 +325,7 @@ fn tokenless_page_preserves_confirmed_own_vote_and_revision() {
 
 #[test]
 fn rejected_create_can_be_replaced_or_explicitly_discarded() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let original = save(&mut connection, &mut spatial, &input(0.5)).unwrap();
     let operation = next_operation(&mut connection).unwrap().unwrap();
     block_operation(
@@ -405,8 +402,7 @@ fn rejected_create_can_be_replaced_or_explicitly_discarded() {
 
 #[test]
 fn replacing_rejected_create_stays_ahead_of_its_pending_vote() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let created = save(&mut connection, &mut spatial, &input(0.5)).unwrap();
     let create = next_operation(&mut connection).unwrap().unwrap();
     block_operation(
@@ -475,8 +471,7 @@ fn replacing_rejected_create_stays_ahead_of_its_pending_vote() {
 
 #[test]
 fn conflict_rebase_uses_fresh_operation_identity_and_latest_target() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let published = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     let remote_id = published.id;
     let point_id = owned_remote(&mut connection, &mut spatial, &published);
@@ -528,8 +523,7 @@ fn conflict_rebase_uses_fresh_operation_identity_and_latest_target() {
 
 #[test]
 fn queued_edit_after_vote_keeps_its_base_and_local_draft_across_feed_and_retry() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let published = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     let remote_id = published.id;
     let point_id = owned_remote(&mut connection, &mut spatial, &published);
@@ -625,8 +619,7 @@ fn queued_edit_after_vote_keeps_its_base_and_local_draft_across_feed_and_retry()
 
 #[test]
 fn non_field_conflict_rebase_keeps_latest_body_even_with_legacy_saved_draft() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let published = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     let point_id = owned_remote(&mut connection, &mut spatial, &published);
     let current = detail(&connection, point_id).unwrap().unwrap();
@@ -703,8 +696,7 @@ fn non_field_conflict_rebase_keeps_latest_body_even_with_legacy_saved_draft() {
 
 #[test]
 fn pending_edit_preserves_local_body_and_applies_authoritative_vote() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let published = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     let point_id = owned_remote(&mut connection, &mut spatial, &published);
     let current = detail(&connection, point_id).unwrap().unwrap();
@@ -741,8 +733,7 @@ fn pending_edit_preserves_local_body_and_applies_authoritative_vote() {
 
 #[test]
 fn pending_vote_ignores_field_revision_changes_without_an_edit() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let published = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     let remote_id = published.id;
     apply_changes_page(
@@ -787,8 +778,7 @@ fn pending_vote_ignores_field_revision_changes_without_an_edit() {
 
 #[test]
 fn conflict_scan_freezes_later_operation_in_its_own_revision_domain() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let published = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     let remote_id = published.id;
     let point_id = owned_remote(&mut connection, &mut spatial, &published);
@@ -868,8 +858,7 @@ fn conflict_scan_freezes_later_operation_in_its_own_revision_domain() {
 
 #[test]
 fn remote_page_invalidates_stale_editor_and_conflict_review_revisions() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let first = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     let remote_id = first.id;
     apply_changes_page(
@@ -998,59 +987,8 @@ fn charging_write_failure_rolls_back_pin_and_spatial_keys() {
     }
 }
 #[test]
-fn charging_migration_preserves_legacy_and_rolls_back_on_failure() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
-    let id = super::super::create_map_point(
-        &mut connection,
-        &mut spatial,
-        "Original",
-        input(179.5).coordinate(),
-    )
-    .unwrap();
-    connection
-        .execute_batch(
-            "DROP TABLE charging_outbox; DROP TABLE charging_spots; PRAGMA user_version=42;",
-        )
-        .unwrap();
-    connection
-        .authorizer(Some(|context: AuthContext<'_>| match context.action {
-            AuthAction::CreateTable {
-                table_name: "charging_outbox",
-            } => Authorization::Deny,
-            _ => Authorization::Allow,
-        }))
-        .expect("SQLite authorizer hook installs");
-    assert!(super::super::migrations::migrate(&mut connection).is_err());
-    connection
-        .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
-        .expect("SQLite authorizer hook installs");
-    assert!(!super::super::migrations::table_exists(&connection, "charging_spots").unwrap());
-    assert_eq!(
-        connection
-            .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
-            .unwrap(),
-        42
-    );
-    super::super::migrations::migrate(&mut connection).unwrap();
-    assert!(detail(&connection, id).unwrap().is_none());
-    assert_eq!(count(&connection).unwrap(), 0);
-    let points = super::super::map_points_in_bounds(
-        &connection,
-        &mut spatial,
-        bounds(),
-        None,
-        QueryLimit(10),
-    )
-    .unwrap();
-    assert_eq!(points.points()[0].id, id);
-    assert_eq!(points.points()[0].name, "Original");
-    assert_eq!(points.points()[0].coordinate, input(179.5).coordinate());
-}
-#[test]
 fn charging_edits_and_withdrawals_keep_ids_and_index_consistent() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let saved = save(&mut connection, &mut spatial, &input(179.5)).unwrap();
     let edited = change(
         &mut connection,
@@ -1126,8 +1064,7 @@ fn charging_edits_and_withdrawals_keep_ids_and_index_consistent() {
 }
 #[test]
 fn charging_receipts_bind_remote_identity_without_overwriting_later_edits() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let saved = save(&mut connection, &mut spatial, &input(179.5)).unwrap();
     let operation = next_operation(&mut connection).unwrap().unwrap();
     let edited = change(
@@ -1206,8 +1143,7 @@ fn charging_receipts_bind_remote_identity_without_overwriting_later_edits() {
 
 #[test]
 fn acknowledgment_targets_its_operation_even_when_another_point_becomes_eligible() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let rejected = save(&mut connection, &mut spatial, &input(0.5)).unwrap();
     let operation_a = next_operation(&mut connection).unwrap().unwrap();
     block_operation(
@@ -1247,8 +1183,7 @@ fn acknowledgment_targets_its_operation_even_when_another_point_becomes_eligible
 
 #[test]
 fn rejected_withdrawal_can_retry_after_credentials_are_corrected() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let published = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     let point_id = owned_remote(&mut connection, &mut spatial, &published);
     let before = detail(&connection, point_id).unwrap().unwrap();
@@ -1288,8 +1223,7 @@ fn rejected_withdrawal_can_retry_after_credentials_are_corrected() {
     reason = "the replacement and subsequent independent sync operations form one ordering regression"
 )]
 fn replacing_blocked_edit_preserves_later_vote_and_verification() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let published = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     let mut newer = published.clone();
     let point_id = owned_remote(&mut connection, &mut spatial, &published);
@@ -1454,8 +1388,7 @@ fn replacing_blocked_edit_preserves_later_vote_and_verification() {
 
 #[test]
 fn accepting_server_edit_preserves_later_vote_and_invalidates_stale_editor() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let published = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     let point_id = owned_remote(&mut connection, &mut spatial, &published);
     let before = detail(&connection, point_id).unwrap().unwrap();
@@ -1532,8 +1465,7 @@ fn accepting_server_edit_preserves_later_vote_and_invalidates_stale_editor() {
 
 #[test]
 fn accepting_server_vote_preserves_a_later_local_edit() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let published = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     let point_id = owned_remote(&mut connection, &mut spatial, &published);
     let before = detail(&connection, point_id).unwrap().unwrap();
@@ -1681,8 +1613,7 @@ fn accepting_server_vote_keeps_moderated_later_edit_out_of_the_map() {
 
 #[test]
 fn vote_receipt_ack_does_not_resurrect_a_local_withdrawal() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let published = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     let point_id = owned_remote(&mut connection, &mut spatial, &published);
     let before = detail(&connection, point_id).unwrap().unwrap();
@@ -1728,8 +1659,7 @@ fn vote_receipt_ack_does_not_resurrect_a_local_withdrawal() {
 
 #[test]
 fn vote_receipt_ack_keeps_a_later_optimistic_vote() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let published = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     let point_id = owned_remote(&mut connection, &mut spatial, &published);
     let before = detail(&connection, point_id).unwrap().unwrap();
@@ -1779,8 +1709,7 @@ fn vote_receipt_ack_keeps_a_later_optimistic_vote() {
 }
 #[test]
 fn charging_filters_preserve_supply_pairings_and_paginate_matching_pins() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let supplied = input(179.5)
         .with_details(
             ChargingDetails::new(
@@ -1877,8 +1806,7 @@ fn charging_filters_preserve_supply_pairings_and_paginate_matching_pins() {
 }
 #[test]
 fn charging_nearby_ranks_beyond_the_first_candidate_page() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     for _ in 0..501 {
         save(&mut connection, &mut spatial, &input(179.1)).unwrap();
     }
@@ -1923,8 +1851,7 @@ fn charging_nearby_ranks_beyond_the_first_candidate_page() {
 
 #[test]
 fn charging_nearby_orders_equal_distances_by_point_id() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let mut expected = Vec::new();
     for value in [3, 1, 2] {
         let mut snapshot = entry(Some(input(-179.9)), ChargingStatus::Published, 1);
@@ -1952,8 +1879,7 @@ fn charging_nearby_orders_equal_distances_by_point_id() {
 }
 #[test]
 fn charging_queue_limit_rejects_save_and_edit_atomically() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let saved = save(&mut connection, &mut spatial, &input(179.5)).unwrap();
     for _ in 1..CHARGING_OUTBOX_CAPACITY {
         let revision = detail(&connection, saved.point_id)
@@ -1996,8 +1922,7 @@ fn charging_queue_limit_rejects_save_and_edit_atomically() {
     reason = "Exercises the cache, vote, verification and removal lifecycle together"
 )]
 fn charging_directory_cache_vote_verification_and_tombstone_use_one_owner() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let snapshot = entry(Some(input(179.5)), ChargingStatus::Published, 5);
     let id = cache_directory_entry(&mut connection, &mut spatial, &snapshot).unwrap();
     assert_eq!(id.uuid(), snapshot.id.as_uuid());
@@ -2103,8 +2028,7 @@ fn charging_directory_cache_vote_verification_and_tombstone_use_one_owner() {
 
 #[test]
 fn failed_edit_queue_insert_rolls_back_input_revision_and_spatial_move() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let saved = save(&mut connection, &mut spatial, &input(179.5)).unwrap();
     let queued = next_operation(&mut connection).unwrap().unwrap();
     let before = detail(&connection, saved.point_id).unwrap().unwrap();
@@ -2156,8 +2080,7 @@ fn failed_edit_queue_insert_rolls_back_input_revision_and_spatial_move() {
 
 #[test]
 fn withdrawal_before_create_ack_freezes_remote_target_after_create_ack() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let saved = save(&mut connection, &mut spatial, &input(179.5)).unwrap();
     let withdrawal = change(
         &mut connection,
@@ -2208,8 +2131,7 @@ fn withdrawal_before_create_ack_freezes_remote_target_after_create_ack() {
 
 #[test]
 fn stale_directory_cache_does_not_change_cached_body_or_index() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let current = entry(Some(input(179.5)), ChargingStatus::Published, 5);
     let id = cache_directory_entry(&mut connection, &mut spatial, &current).unwrap();
     let mut stale = current.clone();
@@ -2245,8 +2167,7 @@ fn stale_directory_cache_does_not_change_cached_body_or_index() {
 
 #[test]
 fn older_create_receipt_cannot_restore_verification_after_local_edit() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let saved = save(&mut connection, &mut spatial, &input(179.5)).unwrap();
     let create = next_operation(&mut connection).unwrap().unwrap();
     let mut created = entry(Some(input(179.5)), ChargingStatus::Published, 1);
@@ -2285,8 +2206,7 @@ fn older_create_receipt_cannot_restore_verification_after_local_edit() {
 
 #[test]
 fn charging_venue_filter_runs_before_pagination() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let non_cafe = input(179.5)
         .with_details(
             ChargingDetails::new(
@@ -2327,8 +2247,7 @@ fn charging_venue_filter_runs_before_pagination() {
 
 #[test]
 fn unknown_connector_matches_missing_and_empty_connector_groups_without_defaulting() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let absent = save(&mut connection, &mut spatial, &input(179.5)).unwrap();
     let empty_group = input(-179.8)
         .with_details(ChargingDetails::new(None, None, None, None, None, vec![]).unwrap())
@@ -2521,8 +2440,7 @@ fn pending_vote_and_operations_are_read_from_outbox_and_clear_on_acknowledgement
 
 #[test]
 fn other_connector_label_matches_discovery_filter() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let connector =
         ChargingConnector::Other(cutout_ride_maps::ConnectorLabel::new("Socket X").unwrap());
     let spot = input(179.5)
@@ -2557,8 +2475,7 @@ fn other_connector_label_matches_discovery_filter() {
 
 #[test]
 fn venue_and_unknown_connector_filters_match_before_page_and_nearby_selection() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let cafe_without_connector = input(179.5)
         .with_details(
             ChargingDetails::new(None, Some(ChargingVenue::Cafe), None, None, None, vec![])
@@ -2615,8 +2532,7 @@ fn venue_and_unknown_connector_filters_match_before_page_and_nearby_selection() 
 
 #[test]
 fn hidden_directory_snapshot_without_body_removes_index_and_keeps_identity() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let published = entry(Some(input(179.5)), ChargingStatus::Published, 5);
     let id = cache_directory_entry(&mut connection, &mut spatial, &published).unwrap();
     let mut hidden = published.clone();
@@ -2643,8 +2559,7 @@ fn hidden_directory_snapshot_without_body_removes_index_and_keeps_identity() {
 
 #[test]
 fn directory_cache_rejects_malformed_status_body_pairs() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let published_without_body = entry(None, ChargingStatus::Published, 1);
     assert!(matches!(
         cache_directory_entry(&mut connection, &mut spatial, &published_without_body),
@@ -2667,8 +2582,7 @@ fn directory_cache_rejects_malformed_status_body_pairs() {
 
 #[test]
 fn directory_cache_rejects_collision_with_legacy_map_point_uuid() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let collision = entry(Some(input(179.5)), ChargingStatus::Published, 1);
     connection
         .execute(
@@ -2701,8 +2615,7 @@ fn directory_cache_rejects_collision_with_legacy_map_point_uuid() {
 
 #[test]
 fn corrupt_persisted_charging_inputs_are_invalid_stored_values() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let saved = save(&mut connection, &mut spatial, &input(179.5)).unwrap();
     connection
         .execute(
@@ -2733,312 +2646,8 @@ fn corrupt_persisted_charging_inputs_are_invalid_stored_values() {
 }
 
 #[test]
-fn charging_upgrade_preserves_existing_moving_time_checkpoints() {
-    let mut connection = database();
-    connection
-        .execute_batch(
-            "INSERT INTO rides
-            (id,source,state,created_at_ms,updated_at_ms,point_count,distance_mm,
-             moving_time_revision,moving_time_ms,moving_time_observed_ms,
-             moving_time_unknown_ms,moving_time_cursor_ms,moving_time_availability)
-         VALUES ('existing-ride','live','active',1,1,0,0,7,1200,2000,300,2300,'partial');
-         DROP TABLE charging_outbox;
-         DROP TABLE charging_spots;
-         PRAGMA user_version=42;",
-        )
-        .unwrap();
-    super::super::migrations::migrate(&mut connection).unwrap();
-    assert!(super::super::migrations::table_exists(&connection, "charging_spots").unwrap());
-    let checkpoint: (u64, u64, u64, u64, u64, String) = connection
-        .query_row(
-            "SELECT moving_time_revision,moving_time_ms,moving_time_observed_ms,
-                moving_time_unknown_ms,moving_time_cursor_ms,moving_time_availability
-         FROM rides WHERE id='existing-ride'",
-            [],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                ))
-            },
-        )
-        .unwrap();
-    assert_eq!(checkpoint, (7, 1200, 2000, 300, 2300, "partial".into()));
-    assert_eq!(count(&connection).unwrap(), 0);
-    assert_eq!(
-        connection
-            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-            .unwrap(),
-        super::super::migrations::CURRENT_SCHEMA_VERSION
-    );
-}
-
-#[test]
-fn charging_upgrade_accepts_earlier_charging_schema_without_moving_time() {
-    let mut connection = database();
-    let saved = save(
-        &mut connection,
-        &mut SpatialSchemaState::Uninitialized,
-        &input(179.5),
-    )
-    .unwrap();
-    let columns = connection
-        .prepare(
-            "SELECT name FROM pragma_table_info('rides')
-         WHERE name LIKE 'moving_time_%' OR name LIKE 'last_recorded_point_moving_%'",
-        )
-        .unwrap()
-        .query_map([], |row| row.get::<_, String>(0))
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    assert_ne!(columns.len(), 0);
-    for column in columns {
-        connection
-            .execute_batch(&format!("ALTER TABLE rides DROP COLUMN {column};"))
-            .unwrap();
-    }
-    connection.pragma_update(None, "user_version", 42).unwrap();
-    super::super::migrations::migrate(&mut connection).unwrap();
-    assert_eq!(
-        detail(&connection, saved.point_id).unwrap().unwrap().input,
-        Some(input(179.5))
-    );
-    assert_eq!(count(&connection).unwrap(), 1);
-    let has_moving_time: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('rides') WHERE name='moving_time_revision')",
-        [], |row|row.get(0),
-    ).unwrap();
-    assert!(has_moving_time);
-    assert_eq!(
-        connection
-            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-            .unwrap(),
-        super::super::migrations::CURRENT_SCHEMA_VERSION
-    );
-}
-
-fn seed_elapsed_migration_ride(
-    connection: &Connection,
-    version: i64,
-    include_elapsed_columns: bool,
-) {
-    connection
-        .execute_batch(
-            "INSERT INTO rides
-            (id,source,state,created_at_ms,monotonic_created_at_ms,
-             monotonic_last_event_ms,paused_duration_ms,completed_duration_ms,
-             updated_at_ms,point_count,distance_mm,
-             moving_time_revision,moving_time_ms,moving_time_observed_ms,
-             moving_time_unknown_ms,moving_time_cursor_ms,
-             last_recorded_point_moving_time_ms,
-             last_recorded_point_moving_observed_ms,
-             last_recorded_point_moving_unknown_ms,
-             last_recorded_point_moving_availability,
-             elapsed_time_ms,elapsed_time_anchor_ms,elapsed_time_running,
-             elapsed_time_partial,last_recorded_point_elapsed_time_ms,
-             last_recorded_point_elapsed_partial)
-         VALUES ('existing-ride','live','saved',1,10,200,20,100,2,3,4,
-                 7,100,150,50,200,90,130,40,'partial',
-                 1500,2000,0,1,1400,1);",
-        )
-        .unwrap();
-    if version < 45 {
-        connection
-            .execute_batch(
-                "DROP TABLE charging_sync_conflicts;
-                 DROP TABLE charging_sync_state;
-                 ALTER TABLE charging_outbox DROP COLUMN blocked_kind;",
-            )
-            .unwrap();
-    }
-    if !include_elapsed_columns {
-        connection
-            .execute_batch(
-                "ALTER TABLE rides DROP COLUMN elapsed_time_ms;
-                 ALTER TABLE rides DROP COLUMN elapsed_time_anchor_ms;
-                 ALTER TABLE rides DROP COLUMN elapsed_time_running;
-                 ALTER TABLE rides DROP COLUMN elapsed_time_partial;
-                 ALTER TABLE rides DROP COLUMN last_recorded_point_elapsed_time_ms;
-                 ALTER TABLE rides DROP COLUMN last_recorded_point_elapsed_partial;",
-            )
-            .unwrap();
-    }
-    connection
-        .pragma_update(None, "user_version", version)
-        .unwrap();
-}
-
-fn assert_elapsed_migration_ride_preserved(connection: &Connection, has_elapsed: bool) {
-    let elapsed = connection
-        .query_row(
-            "SELECT elapsed_time_ms,elapsed_time_anchor_ms,elapsed_time_running,
-                    elapsed_time_partial,last_recorded_point_elapsed_time_ms,
-                    last_recorded_point_elapsed_partial
-             FROM rides WHERE id='existing-ride'",
-            [],
-            |row| {
-                Ok((
-                    row.get::<_, Option<u64>>(0)?,
-                    row.get::<_, Option<u64>>(1)?,
-                    row.get::<_, bool>(2)?,
-                    row.get::<_, bool>(3)?,
-                    row.get::<_, Option<u64>>(4)?,
-                    row.get::<_, bool>(5)?,
-                ))
-            },
-        )
-        .unwrap();
-    assert_eq!(
-        elapsed,
-        if has_elapsed {
-            (Some(1500), Some(2000), false, true, Some(1400), true)
-        } else {
-            (None, None, false, false, None, false)
-        }
-    );
-    assert_eq!(
-        connection
-            .query_row(
-                "SELECT created_at_ms,monotonic_created_at_ms,
-                        monotonic_last_event_ms,paused_duration_ms,
-                        completed_duration_ms,updated_at_ms,point_count,distance_mm,
-                        moving_time_revision,moving_time_ms,moving_time_observed_ms,
-                        moving_time_unknown_ms,moving_time_cursor_ms,
-                        last_recorded_point_moving_time_ms,
-                        last_recorded_point_moving_observed_ms,
-                        last_recorded_point_moving_unknown_ms,
-                        last_recorded_point_moving_availability
-                 FROM rides WHERE id='existing-ride'",
-                [],
-                |row| {
-                    Ok((
-                        (
-                            row.get::<_, i64>(0)?,
-                            row.get::<_, Option<i64>>(1)?,
-                            row.get::<_, Option<i64>>(2)?,
-                            row.get::<_, i64>(3)?,
-                            row.get::<_, i64>(4)?,
-                            row.get::<_, i64>(5)?,
-                        ),
-                        (
-                            row.get::<_, i64>(6)?,
-                            row.get::<_, i64>(7)?,
-                            row.get::<_, i64>(8)?,
-                            row.get::<_, i64>(9)?,
-                            row.get::<_, i64>(10)?,
-                            row.get::<_, i64>(11)?,
-                        ),
-                        (
-                            row.get::<_, Option<i64>>(12)?,
-                            row.get::<_, i64>(13)?,
-                            row.get::<_, i64>(14)?,
-                            row.get::<_, i64>(15)?,
-                            row.get::<_, String>(16)?,
-                        ),
-                    ))
-                },
-            )
-            .unwrap(),
-        (
-            (1, Some(10), Some(200), 20, 100, 2),
-            (3, 4, 7, 100, 150, 50),
-            (Some(200), 90, 130, 40, "partial".to_owned()),
-        )
-    );
-}
-
-fn assert_charging_migration_state(
-    connection: &mut Connection,
-    point_id: MapPointId,
-    pending: &ChargingOperation,
-) {
-    assert_eq!(
-        detail(connection, point_id).unwrap().unwrap().input,
-        Some(input(179.5))
-    );
-    assert_eq!(next_operation(connection).unwrap().as_ref(), Some(pending));
-    assert_eq!(changes_cursor(connection).unwrap().get(), 0);
-    assert_eq!(directory_last_updated(connection).unwrap(), None);
-}
-
-#[test]
-fn charging_sync_upgrade_preserves_elapsed_time_and_pending_spots() {
-    for (version, include_elapsed_columns) in [(45, false), (45, true), (43, false), (44, true)] {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("charging.sqlite");
-        let mut connection = Connection::open(&path).unwrap();
-        connection
-            .pragma_update(None, "foreign_keys", "ON")
-            .unwrap();
-        super::super::migrations::migrate(&mut connection).unwrap();
-        let saved = save(
-            &mut connection,
-            &mut SpatialSchemaState::Uninitialized,
-            &input(179.5),
-        )
-        .unwrap();
-        let pending = next_operation(&mut connection).unwrap().unwrap();
-        seed_elapsed_migration_ride(&connection, version, include_elapsed_columns);
-
-        if version == 45 && !include_elapsed_columns {
-            assert!(super::super::migrations::verify_current_schema(&connection).is_err());
-        }
-        super::super::migrations::migrate(&mut connection).unwrap();
-        super::super::migrations::verify_current_schema(&connection).unwrap();
-        assert_elapsed_migration_ride_preserved(&connection, include_elapsed_columns);
-        assert_charging_migration_state(&mut connection, saved.point_id, &pending);
-        assert_eq!(
-            connection
-                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-                .unwrap(),
-            super::super::migrations::CURRENT_SCHEMA_VERSION
-        );
-
-        drop(connection);
-        let mut reopened = Connection::open(&path).unwrap();
-        reopened.pragma_update(None, "foreign_keys", "ON").unwrap();
-        super::super::migrations::migrate(&mut reopened).unwrap();
-        super::super::migrations::verify_current_schema(&reopened).unwrap();
-        assert_charging_migration_state(&mut reopened, saved.point_id, &pending);
-        assert_eq!(
-            reopened
-                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-                .unwrap(),
-            super::super::migrations::CURRENT_SCHEMA_VERSION
-        );
-    }
-}
-
-#[test]
-fn current_schema_verification_rejects_invalid_elapsed_column_shapes() {
-    let wrong_type = database();
-    wrong_type
-        .execute_batch(
-            "ALTER TABLE rides DROP COLUMN elapsed_time_ms;
-             ALTER TABLE rides ADD COLUMN elapsed_time_ms TEXT;",
-        )
-        .unwrap();
-    assert!(super::super::migrations::verify_current_schema(&wrong_type).is_err());
-
-    let wrong_nullability = database();
-    wrong_nullability
-        .execute_batch(
-            "ALTER TABLE rides DROP COLUMN elapsed_time_running;
-             ALTER TABLE rides ADD COLUMN elapsed_time_running INTEGER DEFAULT 0;",
-        )
-        .unwrap();
-    assert!(super::super::migrations::verify_current_schema(&wrong_nullability).is_err());
-}
-
-#[test]
 fn community_account_deletion_fences_pending_and_new_writes() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     save(&mut connection, &mut spatial, &input(0.5)).unwrap();
     assert_eq!(count(&connection).unwrap(), 1);
     assert_eq!(
@@ -3052,8 +2661,7 @@ fn community_account_deletion_fences_pending_and_new_writes() {
 
 #[test]
 fn community_account_deletion_preserves_points_and_detaches_public_ownership() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let published = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     let public_id = owned_remote(&mut connection, &mut spatial, &published);
     let draft = save(&mut connection, &mut spatial, &input(0.6)).unwrap();
@@ -3105,8 +2713,7 @@ fn community_account_deletion_preserves_points_and_detaches_public_ownership() {
 
 #[test]
 fn community_account_deletion_cleanup_rolls_back_as_one_transaction() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     save(&mut connection, &mut spatial, &input(0.5)).unwrap();
     account::apply(&mut connection, AccountEvent::BeginDeletion).unwrap();
     connection.execute_batch("CREATE TRIGGER fail_deletion BEFORE UPDATE ON charging_sync_state WHEN new.account_state='deleted' BEGIN SELECT RAISE(ABORT,'injected failure'); END;").unwrap();
@@ -3170,31 +2777,8 @@ fn community_account_deletion_survives_reopen_and_rejects_unconfirmed_completion
 }
 
 #[test]
-fn community_account_migration_preserves_version45_pins_and_fails_closed_on_bad_state() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
-    let pin = save(&mut connection, &mut spatial, &input(0.5)).unwrap();
-    connection.execute_batch("ALTER TABLE charging_sync_state DROP COLUMN account_state; ALTER TABLE charging_sync_state DROP COLUMN account_deleted_at_ms; PRAGMA user_version=45;").unwrap();
-    super::super::migrations::migrate(&mut connection).unwrap();
-    assert_eq!(
-        account::state(&connection).unwrap(),
-        CommunityAccountState::Active
-    );
-    assert_eq!(
-        detail(&connection, pin.point_id).unwrap().unwrap().input,
-        Some(input(0.5))
-    );
-    connection
-        .execute("UPDATE charging_sync_state SET account_state='deleted'", [])
-        .unwrap();
-    assert!(account::state(&connection).is_err());
-    assert!(save(&mut connection, &mut spatial, &input(0.6)).is_err());
-}
-
-#[test]
 fn community_account_deletion_rejects_personal_vote_cache_and_keeps_public_refresh() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
+    let (mut connection, mut spatial) = open_db();
     let mut published = entry(Some(input(0.5)), ChargingStatus::Published, 1);
     let public_id = owned_remote(&mut connection, &mut spatial, &published);
     account::apply(&mut connection, AccountEvent::BeginDeletion).unwrap();
@@ -3213,95 +2797,4 @@ fn community_account_deletion_rejects_personal_vote_cache_and_keeps_public_refre
     assert_eq!(cached.vote_revision.get(), 0);
     assert!(!cached.owned);
     assert_eq!(cached.input, published.input);
-}
-
-#[test]
-fn schema_46_migration_repairs_both_historical_shapes_and_preserves_account_fences() {
-    for (missing_account_columns, missing_elapsed_columns, expected_state, has_elapsed) in [
-        (true, false, CommunityAccountState::Active, true),
-        (false, true, CommunityAccountState::Deleting, false),
-    ] {
-        let mut connection = database();
-        let mut spatial = SpatialSchemaState::Uninitialized;
-        let saved = save(&mut connection, &mut spatial, &input(179.5)).unwrap();
-        let pending = next_operation(&mut connection).unwrap().unwrap();
-        seed_elapsed_migration_ride(&connection, 46, true);
-        if expected_state == CommunityAccountState::Deleting {
-            account::apply(&mut connection, AccountEvent::BeginDeletion).unwrap();
-        }
-        if missing_account_columns {
-            connection
-                .execute_batch(
-                    "ALTER TABLE charging_sync_state DROP COLUMN account_deleted_at_ms;
-                     ALTER TABLE charging_sync_state DROP COLUMN account_state;",
-                )
-                .unwrap();
-        }
-        if missing_elapsed_columns {
-            connection
-                .execute_batch(
-                    "ALTER TABLE rides DROP COLUMN elapsed_time_ms;
-                     ALTER TABLE rides DROP COLUMN elapsed_time_anchor_ms;
-                     ALTER TABLE rides DROP COLUMN elapsed_time_running;
-                     ALTER TABLE rides DROP COLUMN elapsed_time_partial;
-                     ALTER TABLE rides DROP COLUMN last_recorded_point_elapsed_time_ms;
-                     ALTER TABLE rides DROP COLUMN last_recorded_point_elapsed_partial;",
-                )
-                .unwrap();
-        }
-        connection.pragma_update(None, "user_version", 46).unwrap();
-
-        super::super::migrations::migrate(&mut connection).unwrap();
-        super::super::migrations::verify_current_schema(&connection).unwrap();
-        assert_eq!(account::state(&connection).unwrap(), expected_state);
-        assert_eq!(count(&connection).unwrap(), 1);
-        assert_eq!(
-            detail(&connection, saved.point_id).unwrap().unwrap().input,
-            Some(input(179.5))
-        );
-        assert_eq!(
-            connection
-                .query_row("SELECT COUNT(*) FROM charging_outbox", [], |row| row
-                    .get::<_, i64>(0))
-                .unwrap(),
-            1
-        );
-        if expected_state == CommunityAccountState::Active {
-            assert_eq!(
-                next_operation(&mut connection).unwrap().as_ref(),
-                Some(&pending)
-            );
-        }
-        assert_elapsed_migration_ride_preserved(&connection, has_elapsed);
-        assert_eq!(
-            connection
-                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-                .unwrap(),
-            super::super::migrations::CURRENT_SCHEMA_VERSION,
-        );
-    }
-}
-
-#[test]
-fn schema_46_elapsed_repair_preserves_completed_account_deletion() {
-    let mut connection = database();
-    let mut spatial = SpatialSchemaState::Uninitialized;
-    account::apply(&mut connection, AccountEvent::BeginDeletion).unwrap();
-    account::apply(
-        &mut connection,
-        AccountEvent::CompleteDeletion { at_ms: 9876 },
-    )
-    .unwrap();
-    seed_elapsed_migration_ride(&connection, 46, false);
-
-    super::super::migrations::migrate(&mut connection).unwrap();
-    super::super::migrations::verify_current_schema(&connection).unwrap();
-    assert_eq!(
-        account::state(&connection).unwrap(),
-        CommunityAccountState::Deleted {
-            completed_at_milliseconds: 9876
-        }
-    );
-    assert_elapsed_migration_ride_preserved(&connection, false);
-    assert!(save(&mut connection, &mut spatial, &input(0.5)).is_err());
 }

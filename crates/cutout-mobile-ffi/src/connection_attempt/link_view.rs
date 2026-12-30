@@ -21,43 +21,23 @@ pub enum MobileLinkStageDto {
     Capturing,
 }
 
-impl From<LinkStage> for MobileLinkStageDto {
-    fn from(stage: LinkStage) -> Self {
-        match stage {
-            LinkStage::Starting => Self::Starting,
-            LinkStage::Scanning => Self::Scanning,
-            LinkStage::PermissionDenied => Self::PermissionDenied,
-            LinkStage::Unavailable => Self::Unavailable,
-            LinkStage::Identified => Self::Identified,
-            LinkStage::Connecting => Self::Connecting,
-            LinkStage::Discovering => Self::Discovering,
-            LinkStage::Subscribing => Self::Subscribing,
-            LinkStage::Live => Self::Live,
-            LinkStage::Failed => Self::Failed,
-            LinkStage::Retrying => Self::Retrying,
-            LinkStage::Capturing => Self::Capturing,
-        }
+mirror_unit_enum_bi!(
+    LinkStage,
+    MobileLinkStageDto {
+        Starting,
+        Scanning,
+        PermissionDenied,
+        Unavailable,
+        Identified,
+        Connecting,
+        Discovering,
+        Subscribing,
+        Live,
+        Failed,
+        Retrying,
+        Capturing
     }
-}
-
-impl From<MobileLinkStageDto> for LinkStage {
-    fn from(stage: MobileLinkStageDto) -> Self {
-        match stage {
-            MobileLinkStageDto::Starting => Self::Starting,
-            MobileLinkStageDto::Scanning => Self::Scanning,
-            MobileLinkStageDto::PermissionDenied => Self::PermissionDenied,
-            MobileLinkStageDto::Unavailable => Self::Unavailable,
-            MobileLinkStageDto::Identified => Self::Identified,
-            MobileLinkStageDto::Connecting => Self::Connecting,
-            MobileLinkStageDto::Discovering => Self::Discovering,
-            MobileLinkStageDto::Subscribing => Self::Subscribing,
-            MobileLinkStageDto::Live => Self::Live,
-            MobileLinkStageDto::Failed => Self::Failed,
-            MobileLinkStageDto::Retrying => Self::Retrying,
-            MobileLinkStageDto::Capturing => Self::Capturing,
-        }
-    }
-}
+);
 
 /// Inputs to the shared attempt owner. Presentation never supplies verified identity.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -167,15 +147,9 @@ impl From<MobileLinkLabelDto> for LinkLabel {
     }
 }
 
-impl From<LinkLabel> for MobileLinkLabelDto {
-    fn from(value: LinkLabel) -> Self {
-        Self {
-            title: value.title,
-            route: value.route.map(Into::into),
-            family: value.family.map(Into::into),
-        }
-    }
-}
+mirror_struct_from!(LinkLabel => MobileLinkLabelDto {
+    title, route: opt_into, family: opt_into,
+});
 
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileLinkDiagnosticDto {
@@ -210,28 +184,16 @@ pub enum MobileLinkDiagnosticDto {
     ConflictingEvidence,
     Unsupported,
 }
-impl From<LinkFamily> for MobileProtocolFamilyDto {
-    fn from(value: LinkFamily) -> Self {
-        match value {
-            LinkFamily::VeteranLeaperkimNosfet => Self::VeteranLeaperkimNosfet,
-            LinkFamily::BegodeGotway => Self::BegodeGotway,
-            LinkFamily::Vesc => Self::Vesc,
-            LinkFamily::Backfire => Self::Backfire,
-            LinkFamily::Catalog => Self::Catalog,
-        }
+mirror_unit_enum_bi!(
+    LinkFamily,
+    MobileProtocolFamilyDto {
+        VeteranLeaperkimNosfet,
+        BegodeGotway,
+        Vesc,
+        Backfire,
+        Catalog
     }
-}
-impl From<MobileProtocolFamilyDto> for LinkFamily {
-    fn from(value: MobileProtocolFamilyDto) -> Self {
-        match value {
-            MobileProtocolFamilyDto::VeteranLeaperkimNosfet => Self::VeteranLeaperkimNosfet,
-            MobileProtocolFamilyDto::BegodeGotway => Self::BegodeGotway,
-            MobileProtocolFamilyDto::Vesc => Self::Vesc,
-            MobileProtocolFamilyDto::Backfire => Self::Backfire,
-            MobileProtocolFamilyDto::Catalog => Self::Catalog,
-        }
-    }
-}
+);
 impl From<LinkDiagnostic> for MobileLinkDiagnosticDto {
     fn from(value: LinkDiagnostic) -> Self {
         match value {
@@ -460,10 +422,6 @@ impl CutoutSessionStateHandle {
         let prefs = inner.link_preferences_mut();
         prefs.auto_connect = auto_connect;
         prefs.permits_restoration = permits_restoration;
-    }
-
-    pub fn set_link_auto_connect(&self, enabled: bool) {
-        self.lock_inner().link_preferences_mut().auto_connect = enabled;
     }
 
     /// Retire the old decoder and retain the last admitted target under one lock.

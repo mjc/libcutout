@@ -1,135 +1,49 @@
-use std::{
-    net::{SocketAddr, TcpListener},
-    process::{Child, Command, Stdio},
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+mod support;
+
+use std::{net::SocketAddr, process::Command, time::Duration};
 
 use reqwest::{Client, StatusCode, header::HOST};
 use serde_json::Value;
+use support::{MUSIC_HOST, RIDES_HOST, RunningServer, RuntimeFixture, SITE_HOST};
 use tempfile::TempDir;
-use tokio::time::{Instant, sleep};
 
-const MUSIC_HOST: &str = "music.cutout.lol";
-const RIDES_HOST: &str = "rides.cutout.lol";
-const SITE_HOST: &str = "cutout.lol";
 const TEST_TOKEN: &str = "telemetry-csv-test-token-9f8e7d6c5b4a";
 
-struct TestFixture {
-    _directory: TempDir,
-    credentials_directory: std::path::PathBuf,
-    database_path: std::path::PathBuf,
-    ride_database_path: std::path::PathBuf,
-    state_path: std::path::PathBuf,
+fn start_server(fixture: &RuntimeFixture, token: Option<&str>) -> RunningServer {
+    start_server_for_db(
+        &fixture.database_path,
+        &fixture.ride_database_path,
+        &fixture.credentials_directory,
+        &fixture.state_path,
+        token,
+    )
 }
 
-impl TestFixture {
-    fn new() -> Self {
-        let directory = TempDir::new().expect("tempdir");
-        let credentials_directory = directory.path().join("credentials");
-        std::fs::create_dir(&credentials_directory).expect("credentials dir");
-        std::fs::write(
-            credentials_directory.join("soundcloud.json"),
-            br#"{"client_id":"fixture-client","client_secret":"fixture-secret"}"#,
-        )
-        .expect("soundcloud credentials");
-
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock")
-            .as_secs();
-        let state_path = directory.path().join("tokens.json");
-        let cache = serde_json::to_vec(&serde_json::json!({
-            "cached": {
-                "access_token": "cached-mobile-access-token",
-                "refresh_token": "never-return-or-log-this",
-                "expires_at": now + 86_400,
-            },
-            "upstream_attempts": [now - 30],
-            "client_token_attempts": [now - 60],
-            "next_attempt_at": now + 3_600,
-        }))
-        .expect("serialize cache");
-        std::fs::write(&state_path, cache).expect("write token state");
-
-        Self {
-            database_path: directory.path().join("spots.sqlite"),
-            ride_database_path: directory.path().join("rides.sqlite"),
-            _directory: directory,
-            credentials_directory,
-            state_path,
-        }
+fn start_server_for_db(
+    database_path: &std::path::Path,
+    ride_database_path: &std::path::Path,
+    credentials_directory: &std::path::Path,
+    state_path: &std::path::Path,
+    token: Option<&str>,
+) -> RunningServer {
+    let address = SocketAddr::from(([127, 0, 0, 1], support::reserve_port()));
+    let mut command = support::runtime_server_command(
+        address,
+        database_path,
+        Some(ride_database_path),
+        credentials_directory,
+        state_path,
+    );
+    if let Some(token) = token {
+        command.env("CUTOUT_TELEMETRY_CSV_TOKEN", token);
+    } else {
+        command.env_remove("CUTOUT_TELEMETRY_CSV_TOKEN");
     }
-}
-
-struct RunningServer {
-    child: Child,
-    address: SocketAddr,
-}
-
-impl RunningServer {
-    fn start(fixture: &TestFixture, token: Option<&str>) -> Self {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("reserve port");
-        let address = listener.local_addr().expect("local addr");
-        drop(listener);
-
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cutout-server"));
-        command
-            .arg("--database")
-            .arg(&fixture.database_path)
-            .arg("serve")
-            .arg("--listen")
-            .arg(address.to_string())
-            .arg("--trusted-proxy")
-            .arg("127.0.0.1")
-            .arg("--ride-database")
-            .arg(&fixture.ride_database_path)
-            .env("CREDENTIALS_DIRECTORY", &fixture.credentials_directory)
-            .env("SOUNDCLOUD_TOKEN_STATE_FILE", &fixture.state_path)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
-        if let Some(token) = token {
-            command.env("CUTOUT_TELEMETRY_CSV_TOKEN", token);
-        } else {
-            command.env_remove("CUTOUT_TELEMETRY_CSV_TOKEN");
-        }
-        let child = command.spawn().expect("spawn server");
-        Self { child, address }
-    }
-
-    async fn wait_ready(&mut self, client: &Client) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            if let Some(status) = self.child.try_wait().expect("try_wait") {
-                panic!("server exited early with status {status}");
-            }
-            if let Ok(response) = client
-                .get(format!("http://{}/readyz", self.address))
-                .header(HOST, RIDES_HOST)
-                .send()
-                .await
-                && response.status() == StatusCode::OK
-            {
-                return;
-            }
-            sleep(Duration::from_millis(50)).await;
-        }
-        panic!("server did not become ready in time");
-    }
-}
-
-impl Drop for RunningServer {
-    fn drop(&mut self) {
-        if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
-    }
+    RunningServer::spawn(address, command)
 }
 
 fn client() -> Client {
-    cutout_core::http::client_builder()
-        .expect("platform verifier")
-        .no_proxy()
+    support::http_client_builder()
         .timeout(Duration::from_secs(10))
         .build()
         .expect("client")
@@ -194,10 +108,10 @@ async fn assert_readback_roundtrip(
 
 #[tokio::test]
 async fn telemetry_csv_isolated_to_rides_vhost_persists_across_restart_and_backup() {
-    let fixture = TestFixture::new();
+    let fixture = RuntimeFixture::new("spots.sqlite");
     let client = client();
-    let mut server = RunningServer::start(&fixture, Some(TEST_TOKEN));
-    server.wait_ready(&client).await;
+    let mut server = start_server(&fixture, Some(TEST_TOKEN));
+    server.wait_ready(&client, RIDES_HOST).await;
     assert_vhost_isolation(&client, server.address).await;
 
     let empty_latest = client
@@ -244,8 +158,8 @@ async fn telemetry_csv_isolated_to_rides_vhost_persists_across_restart_and_backu
     );
 
     drop(server);
-    let mut restarted = RunningServer::start(&fixture, Some(TEST_TOKEN));
-    restarted.wait_ready(&client).await;
+    let mut restarted = start_server(&fixture, Some(TEST_TOKEN));
+    restarted.wait_ready(&client, RIDES_HOST).await;
     assert_readback_roundtrip(&client, restarted.address, &receipt, &large_csv).await;
 
     let traversal = client
@@ -274,15 +188,14 @@ async fn telemetry_csv_isolated_to_rides_vhost_persists_across_restart_and_backu
     assert!(backup_status.success());
 
     drop(cutout_server::Store::open(&backup_db).expect("open backup"));
-    let backup_fixture = TestFixture {
-        _directory: backup_dir,
-        credentials_directory: fixture.credentials_directory.clone(),
-        database_path: backup_db,
-        ride_database_path: fixture.ride_database_path.clone(),
-        state_path: fixture.state_path.clone(),
-    };
-    let mut restored_server = RunningServer::start(&backup_fixture, Some(TEST_TOKEN));
-    restored_server.wait_ready(&client).await;
+    let mut restored_server = start_server_for_db(
+        &backup_db,
+        &fixture.ride_database_path,
+        &fixture.credentials_directory,
+        &fixture.state_path,
+        Some(TEST_TOKEN),
+    );
+    restored_server.wait_ready(&client, RIDES_HOST).await;
 
     let restored_csv = client
         .get(format!(
@@ -300,10 +213,10 @@ async fn telemetry_csv_isolated_to_rides_vhost_persists_across_restart_and_backu
 
 #[tokio::test]
 async fn telemetry_csv_fails_closed_when_env_token_is_unset() {
-    let fixture = TestFixture::new();
+    let fixture = RuntimeFixture::new("spots.sqlite");
     let client = client();
-    let mut server = RunningServer::start(&fixture, None);
-    server.wait_ready(&client).await;
+    let mut server = start_server(&fixture, None);
+    server.wait_ready(&client, RIDES_HOST).await;
 
     let no_auth = client
         .post(format!("http://{}/v1/telemetry-csv", server.address))

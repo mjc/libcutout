@@ -34,15 +34,7 @@ pub enum MobileHorizonRideModeDto {
     Drive,
 }
 
-impl From<HorizonRideMode> for MobileHorizonRideModeDto {
-    fn from(v: HorizonRideMode) -> Self {
-        match v {
-            HorizonRideMode::Unavailable => Self::Unavailable,
-            HorizonRideMode::Balance => Self::Balance,
-            HorizonRideMode::Drive => Self::Drive,
-        }
-    }
-}
+mirror_unit_enum!(HorizonRideMode => MobileHorizonRideModeDto { Unavailable, Balance, Drive });
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileHorizonPowerFlowStateDto {
@@ -56,20 +48,7 @@ pub enum MobileHorizonPowerFlowStateDto {
     Unavailable,
 }
 
-impl From<HorizonPowerFlowState> for MobileHorizonPowerFlowStateDto {
-    fn from(v: HorizonPowerFlowState) -> Self {
-        match v {
-            HorizonPowerFlowState::Draw => Self::Draw,
-            HorizonPowerFlowState::Coasting => Self::Coasting,
-            HorizonPowerFlowState::Regen => Self::Regen,
-            HorizonPowerFlowState::Charging => Self::Charging,
-            HorizonPowerFlowState::Idle => Self::Idle,
-            HorizonPowerFlowState::StoppedZero => Self::StoppedZero,
-            HorizonPowerFlowState::UnknownDirection => Self::UnknownDirection,
-            HorizonPowerFlowState::Unavailable => Self::Unavailable,
-        }
-    }
-}
+mirror_unit_enum!(HorizonPowerFlowState => MobileHorizonPowerFlowStateDto { Draw, Coasting, Regen, Charging, Idle, StoppedZero, UnknownDirection, Unavailable });
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileHorizonPowerFlowFreshnessDto {
@@ -78,15 +57,7 @@ pub enum MobileHorizonPowerFlowFreshnessDto {
     Unavailable,
 }
 
-impl From<HorizonPowerFlowFreshness> for MobileHorizonPowerFlowFreshnessDto {
-    fn from(v: HorizonPowerFlowFreshness) -> Self {
-        match v {
-            HorizonPowerFlowFreshness::Fresh => Self::Fresh,
-            HorizonPowerFlowFreshness::Stale => Self::Stale,
-            HorizonPowerFlowFreshness::Unavailable => Self::Unavailable,
-        }
-    }
-}
+mirror_unit_enum!(HorizonPowerFlowFreshness => MobileHorizonPowerFlowFreshnessDto { Fresh, Stale, Unavailable });
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileHorizonPowerDisplayUnitDto {
@@ -94,25 +65,9 @@ pub enum MobileHorizonPowerDisplayUnitDto {
     Kilowatts,
 }
 
-impl From<HorizonPowerDisplayUnit> for MobileHorizonPowerDisplayUnitDto {
-    fn from(v: HorizonPowerDisplayUnit) -> Self {
-        match v {
-            HorizonPowerDisplayUnit::Watts => Self::Watts,
-            HorizonPowerDisplayUnit::Kilowatts => Self::Kilowatts,
-        }
-    }
-}
+mirror_unit_enum!(HorizonPowerDisplayUnit => MobileHorizonPowerDisplayUnitDto { Watts, Kilowatts });
 
-impl From<HorizonPowerSource> for crate::MobileRiderPowerSourceDto {
-    fn from(v: HorizonPowerSource) -> Self {
-        match v {
-            HorizonPowerSource::CalculatedPackCurrent => Self::CalculatedPackCurrent,
-            HorizonPowerSource::Reported => Self::Reported,
-            HorizonPowerSource::Calculated => Self::Calculated,
-            HorizonPowerSource::Estimated => Self::Estimated,
-        }
-    }
-}
+mirror_unit_enum!(HorizonPowerSource => crate::MobileRiderPowerSourceDto { CalculatedPackCurrent, Reported, Calculated, Estimated });
 
 /// Typed power and independently timestamped inputs for Horizon flow projection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
@@ -403,26 +358,15 @@ pub enum MobileHorizonSeasonDto {
     Winter,
 }
 
-impl From<HorizonSeason> for MobileHorizonSeasonDto {
-    fn from(v: HorizonSeason) -> Self {
-        match v {
-            HorizonSeason::Spring => Self::Spring,
-            HorizonSeason::Summer => Self::Summer,
-            HorizonSeason::Autumn => Self::Autumn,
-            HorizonSeason::Winter => Self::Winter,
-        }
+mirror_unit_enum_bi!(
+    HorizonSeason,
+    MobileHorizonSeasonDto {
+        Spring,
+        Summer,
+        Autumn,
+        Winter
     }
-}
-impl From<MobileHorizonSeasonDto> for HorizonSeason {
-    fn from(v: MobileHorizonSeasonDto) -> Self {
-        match v {
-            MobileHorizonSeasonDto::Spring => Self::Spring,
-            MobileHorizonSeasonDto::Summer => Self::Summer,
-            MobileHorizonSeasonDto::Autumn => Self::Autumn,
-            MobileHorizonSeasonDto::Winter => Self::Winter,
-        }
-    }
-}
+);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileHorizonSkyTimeDto {
@@ -436,34 +380,19 @@ pub enum MobileHorizonSkyTimeDto {
     Night,
 }
 
-impl From<HorizonSkyTime> for MobileHorizonSkyTimeDto {
-    fn from(v: HorizonSkyTime) -> Self {
-        match v {
-            HorizonSkyTime::Dawn => Self::Dawn,
-            HorizonSkyTime::Sunrise => Self::Sunrise,
-            HorizonSkyTime::Morning => Self::Morning,
-            HorizonSkyTime::Noon => Self::Noon,
-            HorizonSkyTime::Afternoon => Self::Afternoon,
-            HorizonSkyTime::Sunset => Self::Sunset,
-            HorizonSkyTime::Dusk => Self::Dusk,
-            HorizonSkyTime::Night => Self::Night,
-        }
+mirror_unit_enum_bi!(
+    HorizonSkyTime,
+    MobileHorizonSkyTimeDto {
+        Dawn,
+        Sunrise,
+        Morning,
+        Noon,
+        Afternoon,
+        Sunset,
+        Dusk,
+        Night
     }
-}
-impl From<MobileHorizonSkyTimeDto> for HorizonSkyTime {
-    fn from(v: MobileHorizonSkyTimeDto) -> Self {
-        match v {
-            MobileHorizonSkyTimeDto::Dawn => Self::Dawn,
-            MobileHorizonSkyTimeDto::Sunrise => Self::Sunrise,
-            MobileHorizonSkyTimeDto::Morning => Self::Morning,
-            MobileHorizonSkyTimeDto::Noon => Self::Noon,
-            MobileHorizonSkyTimeDto::Afternoon => Self::Afternoon,
-            MobileHorizonSkyTimeDto::Sunset => Self::Sunset,
-            MobileHorizonSkyTimeDto::Dusk => Self::Dusk,
-            MobileHorizonSkyTimeDto::Night => Self::Night,
-        }
-    }
-}
+);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileHorizonScenePreferencesDto {
@@ -476,22 +405,13 @@ impl Default for MobileHorizonScenePreferencesDto {
         HorizonScenePreferences::default().into()
     }
 }
-impl From<HorizonScenePreferences> for MobileHorizonScenePreferencesDto {
-    fn from(v: HorizonScenePreferences) -> Self {
-        Self {
-            season: v.season.into(),
-            sky_time: v.sky_time.into(),
-        }
+mirror_struct_bi!(
+    HorizonScenePreferences,
+    MobileHorizonScenePreferencesDto {
+        season: into,
+        sky_time: into,
     }
-}
-impl From<MobileHorizonScenePreferencesDto> for HorizonScenePreferences {
-    fn from(v: MobileHorizonScenePreferencesDto) -> Self {
-        Self {
-            season: v.season.into(),
-            sky_time: v.sky_time.into(),
-        }
-    }
-}
+);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileHorizonConnectionConditionDto {
@@ -503,31 +423,17 @@ pub enum MobileHorizonConnectionConditionDto {
     SignalLost,
 }
 
-impl From<MobileHorizonConnectionConditionDto> for HorizonConnectionCondition {
-    fn from(v: MobileHorizonConnectionConditionDto) -> Self {
-        match v {
-            MobileHorizonConnectionConditionDto::Live => Self::Live,
-            MobileHorizonConnectionConditionDto::Connecting => Self::Connecting,
-            MobileHorizonConnectionConditionDto::WaitingForData => Self::WaitingForData,
-            MobileHorizonConnectionConditionDto::Reconnecting => Self::Reconnecting,
-            MobileHorizonConnectionConditionDto::DataStale => Self::DataStale,
-            MobileHorizonConnectionConditionDto::SignalLost => Self::SignalLost,
-        }
+mirror_unit_enum_bi!(
+    MobileHorizonConnectionConditionDto,
+    HorizonConnectionCondition {
+        Live,
+        Connecting,
+        WaitingForData,
+        Reconnecting,
+        DataStale,
+        SignalLost
     }
-}
-
-impl From<HorizonConnectionCondition> for MobileHorizonConnectionConditionDto {
-    fn from(v: HorizonConnectionCondition) -> Self {
-        match v {
-            HorizonConnectionCondition::Live => Self::Live,
-            HorizonConnectionCondition::Connecting => Self::Connecting,
-            HorizonConnectionCondition::WaitingForData => Self::WaitingForData,
-            HorizonConnectionCondition::Reconnecting => Self::Reconnecting,
-            HorizonConnectionCondition::DataStale => Self::DataStale,
-            HorizonConnectionCondition::SignalLost => Self::SignalLost,
-        }
-    }
-}
+);
 
 /// Structured connection and telemetry readiness state for Horizon operating-state projection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -586,26 +492,9 @@ pub enum MobileHorizonWarningSeverityDto {
     Critical,
 }
 
-impl From<HorizonRideWarningSeverity> for MobileHorizonWarningSeverityDto {
-    fn from(severity: HorizonRideWarningSeverity) -> Self {
-        match severity {
-            HorizonRideWarningSeverity::Caution => Self::Caution,
-            HorizonRideWarningSeverity::Critical => Self::Critical,
-        }
-    }
-}
+mirror_unit_enum!(HorizonRideWarningSeverity => MobileHorizonWarningSeverityDto { Caution, Critical });
 
-impl From<HorizonMarginSeverity> for MobileHorizonMarginSeverityDto {
-    fn from(v: HorizonMarginSeverity) -> Self {
-        match v {
-            HorizonMarginSeverity::Healthy => Self::Healthy,
-            HorizonMarginSeverity::Caution => Self::Caution,
-            HorizonMarginSeverity::Alarm => Self::Alarm,
-            HorizonMarginSeverity::Stale => Self::Stale,
-            HorizonMarginSeverity::Unavailable => Self::Unavailable,
-        }
-    }
-}
+mirror_unit_enum!(HorizonMarginSeverity => MobileHorizonMarginSeverityDto { Healthy, Caution, Alarm, Stale, Unavailable });
 
 /// Inputs used to evaluate Horizon's margin and banner severity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
@@ -625,23 +514,11 @@ pub enum MobileHorizonWristMarginPolicyDto {
     LegacyDutyLimit { alarm_limit_percent: Option<u8> },
 }
 
-impl From<MobileHorizonWristMarginPolicyDto> for HorizonWristMarginPolicy {
-    fn from(v: MobileHorizonWristMarginPolicyDto) -> Self {
-        match v {
-            MobileHorizonWristMarginPolicyDto::WearBands => Self::WearBands,
-            MobileHorizonWristMarginPolicyDto::EvaluatedAlarm {
-                alarm_threshold_permille,
-            } => Self::EvaluatedAlarm {
-                alarm_threshold_permille,
-            },
-            MobileHorizonWristMarginPolicyDto::LegacyDutyLimit {
-                alarm_limit_percent,
-            } => Self::LegacyDutyLimit {
-                alarm_limit_percent,
-            },
-        }
-    }
-}
+mirror_enum!(MobileHorizonWristMarginPolicyDto => HorizonWristMarginPolicy {
+    WearBands,
+    EvaluatedAlarm { alarm_threshold_permille },
+    LegacyDutyLimit { alarm_limit_percent },
+});
 
 /// Wrist headroom severity and border-ring projection for Watch and Wear faces.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
@@ -650,14 +527,9 @@ pub struct MobileHorizonWristMarginProjectionDto {
     pub shows_warning_ring: bool,
 }
 
-impl From<HorizonWristMarginProjection> for MobileHorizonWristMarginProjectionDto {
-    fn from(v: HorizonWristMarginProjection) -> Self {
-        Self {
-            severity: v.severity.into(),
-            shows_warning_ring: v.shows_warning_ring,
-        }
-    }
-}
+mirror_struct_from!(HorizonWristMarginProjection => MobileHorizonWristMarginProjectionDto {
+    severity: into, shows_warning_ring,
+});
 
 /// Decision for Horizon's estimated-range / thermal-fallback metric slot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -668,16 +540,7 @@ pub enum MobileHorizonRangeSlotDecisionDto {
     Unavailable,
 }
 
-impl From<HorizonRangeSlotDecision> for MobileHorizonRangeSlotDecisionDto {
-    fn from(v: HorizonRangeSlotDecision) -> Self {
-        match v {
-            HorizonRangeSlotDecision::ShowRange => Self::ShowRange,
-            HorizonRangeSlotDecision::HideForThermalWarning => Self::HideForThermalWarning,
-            HorizonRangeSlotDecision::LearningEligible => Self::LearningEligible,
-            HorizonRangeSlotDecision::Unavailable => Self::Unavailable,
-        }
-    }
-}
+mirror_unit_enum!(HorizonRangeSlotDecision => MobileHorizonRangeSlotDecisionDto { ShowRange, HideForThermalWarning, LearningEligible, Unavailable });
 
 /// Battery level reading and monotonic observation timestamp for range eligibility.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
@@ -686,14 +549,9 @@ pub struct MobileHorizonBatteryReadingDto {
     pub observed_at_ms: Option<u64>,
 }
 
-impl From<MobileHorizonBatteryReadingDto> for HorizonBatteryReading {
-    fn from(v: MobileHorizonBatteryReadingDto) -> Self {
-        Self {
-            percent: v.percent,
-            observed_at_ms: v.observed_at_ms,
-        }
-    }
-}
+mirror_struct_from!(MobileHorizonBatteryReadingDto => HorizonBatteryReading {
+    percent, observed_at_ms,
+});
 
 /// The percentage, provenance and source clock selected by the Ride session policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
@@ -715,15 +573,9 @@ pub fn mobile_resolve_horizon_battery(
         .map(Into::into)
 }
 
-impl From<cutout_core::HorizonBatterySample> for MobileHorizonBatterySampleDto {
-    fn from(sample: cutout_core::HorizonBatterySample) -> Self {
-        Self {
-            percent: sample.percent,
-            is_estimated: sample.is_estimated,
-            observed_at_ms: sample.observed_at_ms,
-        }
-    }
-}
+mirror_struct_from!(cutout_core::HorizonBatterySample => MobileHorizonBatterySampleDto {
+    percent, is_estimated, observed_at_ms,
+});
 
 /// A compact transport input. Avoid copying an entire telemetry snapshot for each watch.
 #[derive(Clone, Debug, uniffi::Record)]
@@ -938,29 +790,7 @@ pub enum MobileHorizonOperatingLabelDto {
     SignalRestored,
 }
 
-impl From<HorizonOperatingLabel> for MobileHorizonOperatingLabelDto {
-    fn from(v: HorizonOperatingLabel) -> Self {
-        match v {
-            HorizonOperatingLabel::Ready => Self::Ready,
-            HorizonOperatingLabel::Balancing => Self::Balancing,
-            HorizonOperatingLabel::Parked => Self::Parked,
-            HorizonOperatingLabel::Charging => Self::Charging,
-            HorizonOperatingLabel::BatteryFull => Self::BatteryFull,
-            HorizonOperatingLabel::ChargingStopped => Self::ChargingStopped,
-            HorizonOperatingLabel::Riding => Self::Riding,
-            HorizonOperatingLabel::Coasting => Self::Coasting,
-            HorizonOperatingLabel::Regen => Self::Regen,
-            HorizonOperatingLabel::Stopped => Self::Stopped,
-            HorizonOperatingLabel::IdleDraw => Self::IdleDraw,
-            HorizonOperatingLabel::Connecting => Self::Connecting,
-            HorizonOperatingLabel::WaitingForData => Self::WaitingForData,
-            HorizonOperatingLabel::DataStale => Self::DataStale,
-            HorizonOperatingLabel::SignalLost => Self::SignalLost,
-            HorizonOperatingLabel::Reconnecting => Self::Reconnecting,
-            HorizonOperatingLabel::SignalRestored => Self::SignalRestored,
-        }
-    }
-}
+mirror_unit_enum!(HorizonOperatingLabel => MobileHorizonOperatingLabelDto { Ready, Balancing, Parked, Charging, BatteryFull, ChargingStopped, Riding, Coasting, Regen, Stopped, IdleDraw, Connecting, WaitingForData, DataStale, SignalLost, Reconnecting, SignalRestored });
 
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
@@ -1105,27 +935,9 @@ pub struct MobileHorizonRideLayoutProjectionDto {
     pub acceleration_guidance: crate::MobileRiderAccelerationGuidanceDto,
 }
 
-impl From<HorizonRideLayoutProjection> for MobileHorizonRideLayoutProjectionDto {
-    fn from(v: HorizonRideLayoutProjection) -> Self {
-        Self {
-            connection_generation: v.connection_generation,
-            resolved_vehicle_kind: v.resolved_vehicle_kind.into(),
-            mode: v.mode.into(),
-            speed_available: v.speed_available,
-            battery_available: v.battery_available,
-            shows_headroom: v.shows_headroom,
-            shows_power_flow: v.shows_power_flow,
-            shows_footpad: v.shows_footpad,
-            allows_headroom_warnings: v.allows_headroom_warnings,
-            acceleration_guidance: v.acceleration_guidance.into(),
-            shows_efficiency_and_range: v.shows_efficiency_and_range,
-            shows_trip: v.shows_trip,
-            headroom_available: v.headroom_available,
-            power_available: v.power_available,
-            footpad_available: v.footpad_available,
-        }
-    }
-}
+mirror_struct_from!(HorizonRideLayoutProjection => MobileHorizonRideLayoutProjectionDto {
+    connection_generation, resolved_vehicle_kind: into, mode: into, speed_available, battery_available, shows_headroom, shows_power_flow, shows_footpad, allows_headroom_warnings, acceleration_guidance: into, shows_efficiency_and_range, shows_trip, headroom_available, power_available, footpad_available,
+});
 
 /// The controller's reading set is separate from the vehicle's physical capabilities.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -1496,26 +1308,9 @@ impl From<MobileHorizonPowerFlowInputDto> for HorizonPowerFlowInput {
     }
 }
 
-impl From<cutout_core::HorizonPowerFlowProjection> for MobileHorizonPowerFlowDto {
-    fn from(v: cutout_core::HorizonPowerFlowProjection) -> Self {
-        Self {
-            power_milliwatts: v.power_milliwatts,
-            power_source: v.power_source.map(Into::into),
-            power_domain: v.power_domain.into(),
-            power_observed_at_ms: v.power_observed_at_ms,
-            battery_current_observed_at_ms: v.battery_current_observed_at_ms,
-            battery_current: v.battery_current.map(Into::into),
-            voltage_observed_at_ms: v.voltage_observed_at_ms,
-            speed_observed_at_ms: v.speed_observed_at_ms,
-            power_freshness: v.power_freshness.into(),
-            current_freshness: v.current_freshness.into(),
-            display_unit: v.display_unit.map(Into::into),
-            normalized_magnitude_permille: v.normalized_magnitude_permille,
-            scale_basis_milliwatts: v.scale_basis_milliwatts,
-            state: v.state.into(),
-        }
-    }
-}
+mirror_struct_from!(cutout_core::HorizonPowerFlowProjection => MobileHorizonPowerFlowDto {
+    power_milliwatts, power_source: opt_into, power_domain: into, power_observed_at_ms, battery_current_observed_at_ms, battery_current: opt_into, voltage_observed_at_ms, speed_observed_at_ms, power_freshness: into, current_freshness: into, display_unit: opt_into, normalized_magnitude_permille, scale_basis_milliwatts, state: into,
+});
 
 fn core_horizon_power_value(
     power_milliwatts: Option<i64>,
@@ -3005,14 +2800,8 @@ mod tests {
 
     #[test]
     fn scene_preferences_persist_through_database_handle() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-horizon-scene-{}.sqlite3",
-            uuid::Uuid::new_v4()
-        ));
-        let db = crate::open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-horizon-scene");
+        let db = temp_db.handle();
         assert_eq!(
             db.horizon_scene_preferences("wheel-a".to_owned()).unwrap(),
             MobileHorizonScenePreferencesDto::default()
@@ -3030,8 +2819,6 @@ mod tests {
             db.horizon_scene_preferences("wheel-a".to_owned()).unwrap(),
             saved
         );
-        db.shutdown().unwrap();
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]

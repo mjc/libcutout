@@ -454,23 +454,9 @@ pub struct MobileSettingDescriptorDto {
     pub apply_effect: MobileSettingApplyEffectDto,
 }
 
-impl From<SettingDescriptor> for MobileSettingDescriptorDto {
-    fn from(value: SettingDescriptor) -> Self {
-        Self {
-            id: value.id.into(),
-            label_key: value.label_key.into(),
-            help_key: value.help_key.map(Into::into),
-            value_semantics_key: value.value_semantics_key.map(Into::into),
-            group: value.group.into(),
-            order: value.order,
-            control: value.control.into(),
-            access: value.access.into(),
-            write_verification: value.write_verification.into(),
-            completion: value.completion.into(),
-            apply_effect: value.apply_effect.into(),
-        }
-    }
-}
+mirror_struct_from!(SettingDescriptor => MobileSettingDescriptorDto {
+    id: into, label_key: into, help_key: opt_into, value_semantics_key: opt_into, group: into, order, control: into, access: into, write_verification: into, completion: into, apply_effect: into,
+});
 
 /// Original protocol measurement evidence, without upgrading its confidence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]

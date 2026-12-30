@@ -1,23 +1,28 @@
-use cutout_server::{Store, TrustedProxy, router};
-use reqwest::{Client, StatusCode};
+mod support;
+
+use reqwest::StatusCode;
 use serde_json::{Value, json};
 use sha2::Digest;
 use tempfile::TempDir;
 use uuid::Uuid;
 
-struct Server {
-    address: String,
-    client: Client,
-    task: tokio::task::JoinHandle<()>,
+struct Server(support::TestServer);
+
+impl std::ops::Deref for Server {
+    type Target = support::TestServer;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl Server {
     async fn start(path: &std::path::Path) -> Self {
-        Self::start_on(path, "127.0.0.1:0").await
+        Self(support::TestServer::start(path).await)
     }
 
     async fn start_on(path: &std::path::Path, listen: &str) -> Self {
-        Self::start_configured(path, listen, None).await
+        Self(support::TestServer::start_on(path, listen).await)
     }
 
     async fn start_configured(
@@ -25,55 +30,18 @@ impl Server {
         listen: &str,
         proxy: Option<std::net::IpAddr>,
     ) -> Self {
-        let store = Store::open(path).expect("open database");
-        let listener = tokio::net::TcpListener::bind(listen)
-            .await
-            .expect("bind listener");
-        let address = format!("http://{}", listener.local_addr().expect("local address"));
-        let app = match proxy {
-            Some(proxy) => router(store).layer(axum::Extension(TrustedProxy(proxy))),
-            None => router(store),
-        };
-        let task = tokio::spawn(async move {
-            axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .await
-            .expect("serve requests");
-        });
-        Self {
-            address,
-            client: cutout_core::http::client_builder()
-                .expect("platform verifier")
-                .no_proxy()
-                .build()
-                .expect("client"),
-            task,
-        }
-    }
-
-    async fn identity(&self) -> String {
-        let response = self
-            .client
-            .post(format!("{}/v1/identities", self.address))
-            .send()
-            .await
-            .expect("identity request");
-        assert_eq!(response.status(), StatusCode::CREATED);
-        let body: Value = response.json().await.expect("identity response");
-        body["token"].as_str().expect("token").to_owned()
+        Self(support::TestServer::start_configured(path, listen, proxy).await)
     }
 
     async fn create(&self, token: &str, input: Value) -> Value {
         let response = self
-            .client
-            .post(format!("{}/v1/charging-spots", self.address))
-            .bearer_auth(token)
-            .json(&json!({"operation_id":Uuid::new_v4().to_string(),"spot":input}))
-            .send()
-            .await
-            .expect("create");
+            .write(
+                reqwest::Method::POST,
+                "/v1/charging-spots",
+                token,
+                &json!({"operation_id":Uuid::new_v4().to_string(),"spot":input}),
+            )
+            .await;
         assert_eq!(response.status(), StatusCode::CREATED);
         response.json().await.expect("create receipt")
     }
@@ -88,28 +56,6 @@ impl Server {
         let response = request.send().await.expect("read request");
         assert_eq!(response.status(), StatusCode::OK);
         response.json().await.expect("read body")
-    }
-
-    async fn write(
-        &self,
-        method: reqwest::Method,
-        suffix: &str,
-        token: &str,
-        body: &Value,
-    ) -> reqwest::Response {
-        self.client
-            .request(method, format!("{}{suffix}", self.address))
-            .bearer_auth(token)
-            .json(body)
-            .send()
-            .await
-            .expect("write request")
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 

@@ -1,26 +1,21 @@
-use std::{
-    net::{SocketAddr, TcpListener},
-    process::{Child, Command, Output, Stdio},
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+mod support;
+
+use std::{net::SocketAddr, time::Duration};
 
 use reqwest::{Client, Response, StatusCode, header::HOST};
 use serde_json::Value;
-use tempfile::TempDir;
+use support::{
+    ACCESS_TOKEN, MUSIC_HOST, RIDES_HOST, RunningServer, RuntimeFixture, SITE_HOST, reserve_port,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
-    time::{Instant, sleep, timeout},
+    time::timeout,
 };
-
-const MUSIC_HOST: &str = "music.cutout.lol";
-const RIDES_HOST: &str = "rides.cutout.lol";
-const SITE_HOST: &str = "cutout.lol";
-const ACCESS_TOKEN: &str = "cached-mobile-access-token";
 
 #[tokio::test]
 async fn demo_is_password_protected_only_on_the_website() {
-    let fixture = RuntimeFixture::new();
+    let fixture = RuntimeFixture::new("charging.sqlite");
     std::fs::write(
         fixture.credentials_directory.join("demo-password"),
         "example for the demo test\n",
@@ -34,13 +29,11 @@ async fn demo_is_password_protected_only_on_the_website() {
         &fixture.credentials_directory,
         &fixture.state_path,
     );
-    let client = cutout_core::http::client_builder()
-        .expect("platform verifier")
+    let client = support::http_client_builder()
         .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
         .build()
         .expect("client");
-    wait_until_ready(&mut server, &client).await;
+    server.wait_ready(&client, MUSIC_HOST).await;
     for host in [MUSIC_HOST, RIDES_HOST] {
         assert_eq!(
             request(&client, address, host, "/demo").await.status(),
@@ -174,7 +167,7 @@ async fn assert_demo_library(
 
 #[tokio::test]
 async fn combined_server_opens_the_ride_database_in_process() {
-    let fixture = RuntimeFixture::new();
+    let fixture = RuntimeFixture::new("charging.sqlite");
     let address = SocketAddr::from(([127, 0, 0, 1], reserve_port()));
     let mut server = start_server(
         address,
@@ -189,7 +182,7 @@ async fn combined_server_opens_the_ride_database_in_process() {
         .build()
         .expect("HTTP client");
 
-    wait_until_ready(&mut server, &client).await;
+    server.wait_ready(&client, MUSIC_HOST).await;
     for host in [MUSIC_HOST, RIDES_HOST, SITE_HOST] {
         let response = request(&client, address, host, "/readyz").await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -208,7 +201,7 @@ async fn combined_server_opens_the_ride_database_in_process() {
 
 #[tokio::test]
 async fn server_opens_the_ride_database_beside_the_charging_database() {
-    let fixture = RuntimeFixture::new();
+    let fixture = RuntimeFixture::new("charging.sqlite");
     let address = SocketAddr::from(([127, 0, 0, 1], reserve_port()));
     let mut server = start_server(
         address,
@@ -223,7 +216,7 @@ async fn server_opens_the_ride_database_beside_the_charging_database() {
         .build()
         .expect("HTTP client");
 
-    wait_until_ready(&mut server, &client).await;
+    server.wait_ready(&client, MUSIC_HOST).await;
     let response = request(&client, address, RIDES_HOST, "/readyz").await;
     assert_eq!(response.status(), StatusCode::OK);
     let ride_database =
@@ -237,7 +230,7 @@ async fn server_opens_the_ride_database_beside_the_charging_database() {
 
 #[tokio::test]
 async fn combined_runtime_routes_isolates_and_drains_with_cached_music_state() {
-    let fixture = RuntimeFixture::new();
+    let fixture = RuntimeFixture::new("charging.sqlite");
     let address = SocketAddr::from(([127, 0, 0, 1], reserve_port()));
     let mut server = start_server(
         address,
@@ -252,7 +245,7 @@ async fn combined_runtime_routes_isolates_and_drains_with_cached_music_state() {
         .build()
         .expect("HTTP client");
 
-    wait_until_ready(&mut server, &client).await;
+    server.wait_ready(&client, MUSIC_HOST).await;
     assert_service_health_and_readiness(&client, address).await;
     assert_music_token_and_route_isolation(&client, address, &fixture).await;
     assert_charging_authentication(&client, address).await;
@@ -269,55 +262,6 @@ async fn combined_runtime_routes_isolates_and_drains_with_cached_music_state() {
         fixture.initial_cache
     );
     assert_drained_identity_is_durable(&fixture.database_path, &drained_identity);
-}
-
-struct RuntimeFixture {
-    _directory: TempDir,
-    credentials_directory: std::path::PathBuf,
-    database_path: std::path::PathBuf,
-    ride_database_path: std::path::PathBuf,
-    initial_cache: Vec<u8>,
-    state_path: std::path::PathBuf,
-}
-
-impl RuntimeFixture {
-    fn new() -> Self {
-        let directory = TempDir::new().expect("test directory");
-        let credentials_directory = directory.path().join("credentials");
-        std::fs::create_dir(&credentials_directory).expect("credential directory");
-        std::fs::write(
-            credentials_directory.join("soundcloud.json"),
-            br#"{"client_id":"fixture-client","client_secret":"fixture-secret"}"#,
-        )
-        .expect("credentials");
-
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock")
-            .as_secs();
-        let state_path = directory.path().join("tokens.json");
-        let initial_cache = serde_json::to_vec(&serde_json::json!({
-            "cached": {
-                "access_token": ACCESS_TOKEN,
-                "refresh_token": "never-return-or-log-this",
-                "expires_at": now + 86_400,
-            },
-            "upstream_attempts": [now - 30],
-            "client_token_attempts": [now - 60],
-            "next_attempt_at": now + 3_600,
-        }))
-        .expect("serialize fixture cache");
-        std::fs::write(&state_path, &initial_cache).expect("cached token state");
-
-        Self {
-            database_path: directory.path().join("charging.sqlite"),
-            ride_database_path: directory.path().join("rides.sqlite"),
-            _directory: directory,
-            credentials_directory,
-            initial_cache,
-            state_path,
-        }
-    }
 }
 
 async fn assert_service_health_and_readiness(client: &Client, address: SocketAddr) {
@@ -536,11 +480,6 @@ fn assert_drained_identity_is_durable(database_path: &std::path::Path, identity:
     assert_eq!(durable_identity_count, 1);
 }
 
-fn reserve_port() -> u16 {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("reserve local port");
-    listener.local_addr().expect("reserved address").port()
-}
-
 fn start_server(
     address: SocketAddr,
     database_path: &std::path::Path,
@@ -548,50 +487,16 @@ fn start_server(
     credentials_directory: &std::path::Path,
     state_path: &std::path::Path,
 ) -> RunningServer {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_cutout-server"));
-    command
-        .arg("--database")
-        .arg(database_path)
-        .arg("serve")
-        .arg("--listen")
-        .arg(address.to_string())
-        .arg("--trusted-proxy")
-        .arg("127.0.0.1");
-    if let Some(ride_database_path) = ride_database_path {
-        command.arg("--ride-database").arg(ride_database_path);
-    }
-    let child = command
-        .env("CREDENTIALS_DIRECTORY", credentials_directory)
-        .env("SOUNDCLOUD_TOKEN_STATE_FILE", state_path)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start combined server");
-    RunningServer { child, address }
-}
-
-async fn wait_until_ready(server: &mut RunningServer, client: &Client) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if let Some(status) = server.child.try_wait().expect("check server process") {
-            let output = server.take_output(status);
-            panic!(
-                "combined server exited before readiness: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        if let Ok(response) = client
-            .get(format!("http://{}/readyz", server.address))
-            .header(HOST, MUSIC_HOST)
-            .send()
-            .await
-            && response.status() == StatusCode::OK
-        {
-            return;
-        }
-        sleep(Duration::from_millis(50)).await;
-    }
-    panic!("combined server did not become ready before the deadline");
+    RunningServer::spawn(
+        address,
+        support::runtime_server_command(
+            address,
+            database_path,
+            ride_database_path,
+            credentials_directory,
+            state_path,
+        ),
+    )
 }
 
 async fn request(client: &Client, address: SocketAddr, host: &str, path: &str) -> Response {
@@ -614,59 +519,6 @@ async fn read_http_headers(stream: &mut TcpStream) -> Vec<u8> {
         headers.push(byte[0]);
         if headers.ends_with(b"\r\n\r\n") {
             return headers;
-        }
-    }
-}
-
-struct RunningServer {
-    child: Child,
-    address: SocketAddr,
-}
-
-impl RunningServer {
-    fn send_terminate(&self) {
-        let signal = Command::new("kill")
-            .arg("-TERM")
-            .arg(self.child.id().to_string())
-            .status()
-            .expect("send SIGTERM");
-        assert!(signal.success(), "could not send SIGTERM to server");
-    }
-
-    async fn wait_for_exit(&mut self) -> Output {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            if let Some(status) = self.child.try_wait().expect("wait for server shutdown") {
-                return self.take_output(status);
-            }
-            assert!(
-                Instant::now() < deadline,
-                "server did not stop after SIGTERM"
-            );
-            sleep(Duration::from_millis(50)).await;
-        }
-    }
-
-    fn take_output(&mut self, status: std::process::ExitStatus) -> Output {
-        use std::io::Read;
-
-        let mut stderr = Vec::new();
-        if let Some(mut pipe) = self.child.stderr.take() {
-            let _ = pipe.read_to_end(&mut stderr);
-        }
-        Output {
-            status,
-            stdout: Vec::new(),
-            stderr,
-        }
-    }
-}
-
-impl Drop for RunningServer {
-    fn drop(&mut self) {
-        if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
         }
     }
 }

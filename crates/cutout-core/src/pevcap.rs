@@ -4193,6 +4193,86 @@ mod tests {
         TransportWriteLimit::from_bytes(value)
     }
 
+    fn build_header(
+        wall_clock_ms: u64,
+        write_limit: Option<TransportWriteLimit>,
+        services: &[GattChannel],
+        registry_hash: [u8; 32],
+        annotations: &[&str],
+    ) -> PevcapHeader {
+        PevcapHeader::new(
+            wc(wall_clock_ms),
+            "darwin",
+            write_limit,
+            services,
+            &[],
+            None,
+            None,
+            "0.1.0",
+            registry_hash,
+            annotations,
+        )
+        .expect("header should validate")
+    }
+
+    fn default_header() -> PevcapHeader {
+        build_header(1, None, &[], [0; 32], &[])
+    }
+
+    fn header_with_write_limit(write_limit: Option<TransportWriteLimit>) -> PevcapHeader {
+        build_header(1, write_limit, &[], [0; 32], &[])
+    }
+
+    fn header_with_services(
+        write_limit: Option<TransportWriteLimit>,
+        services: &[GattChannel],
+        registry_hash: [u8; 32],
+    ) -> PevcapHeader {
+        build_header(1, write_limit, services, registry_hash, &[])
+    }
+
+    fn header_with_annotations(annotations: &[&str]) -> PevcapHeader {
+        build_header(1_725_000_000_000, None, &[], [0; 32], annotations)
+    }
+
+    #[cfg(feature = "serde")]
+    fn empty_binary_capture() -> (Vec<u8>, usize) {
+        let capture = PevcapCapture::new(default_header(), vec![]);
+        let binary = capture.to_binary().expect("empty capture should encode");
+        let header_len = u32::from_le_bytes(binary[12..16].try_into().unwrap()) as usize;
+        (binary, header_len)
+    }
+
+    #[cfg(feature = "serde")]
+    fn sample_phone_location(
+        wall_clock_unix_ms: u64,
+        latitude_degrees: f64,
+    ) -> PevcapPhoneLocation {
+        PevcapPhoneLocation {
+            wall_clock_unix_ms,
+            latitude_degrees,
+            longitude_degrees: -104.9,
+            altitude_meters: 1_600.0,
+            horizontal_accuracy_meters: Some(2.0),
+            vertical_accuracy_meters: None,
+            speed_meters_per_second: None,
+            speed_accuracy_meters_per_second: None,
+            course_degrees: Some(0.0),
+            course_accuracy_degrees: None,
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    fn sample_location_sample(at_ms: u64) -> PevcapLocationSample {
+        PevcapLocationSample::new(
+            ms(at_ms),
+            sample_phone_location(1_700_000_000_000 + at_ms, 39.7),
+            None,
+            None,
+        )
+        .expect("location should validate")
+    }
+
     #[derive(Clone, Default)]
     struct RecordingSession {
         bytes: Rc<RefCell<Vec<u8>>>,
@@ -4262,19 +4342,7 @@ mod tests {
     #[test]
     fn record_context_replay_runs_once_before_original_records_and_notification_chunks() {
         let channel = GattChannel::from_bytes([0x55; 16]);
-        let header = PevcapHeader::new(
-            wc(1),
-            "darwin",
-            None,
-            &[],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0; 32],
-            &[],
-        )
-        .unwrap();
+        let header = default_header();
         let lengths = [NotificationChunkLen::from_bytes(2)];
         for explicit_link in [false, true] {
             let mut records = vec![PevcapRecord::outbound_write(
@@ -4437,32 +4505,12 @@ mod tests {
     #[cfg(feature = "serde")]
     #[test]
     fn independent_location_samples_round_trip_without_becoming_transport_records() {
-        let header = PevcapHeader::new(
-            wc(1),
-            "darwin",
-            None,
-            &[],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0; 32],
-            &[],
-        )
-        .expect("header should validate");
+        let header = default_header();
         let location = PevcapLocationSample::new(
             ms(2),
             PevcapPhoneLocation {
-                wall_clock_unix_ms: 1_700_000_000_002,
-                latitude_degrees: 39.7,
-                longitude_degrees: -104.9,
-                altitude_meters: 1_600.0,
-                horizontal_accuracy_meters: Some(2.0),
-                vertical_accuracy_meters: None,
                 speed_meters_per_second: Some(3.0),
-                speed_accuracy_meters_per_second: None,
-                course_degrees: Some(0.0),
-                course_accuracy_degrees: None,
+                ..sample_phone_location(1_700_000_000_002, 39.7)
             },
             Some(true),
             Some(false),
@@ -4555,21 +4603,8 @@ mod tests {
     #[test]
     fn streaming_reader_replays_jsonl_one_record_at_a_time() {
         let characteristic = GattChannel::from_bytes([0x55; 16]);
-        let header = PevcapHeader::new(
-            wc(1),
-            "darwin",
-            None,
-            &[],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0; 32],
-            &[],
-        )
-        .expect("header should validate");
         let capture = PevcapCapture::new(
-            header,
+            default_header(),
             vec![
                 PevcapRecord::link_up(ms(1), None),
                 PevcapRecord::outbound_write(
@@ -4595,21 +4630,8 @@ mod tests {
     #[test]
     fn streaming_reader_replays_binary_one_record_at_a_time() {
         let characteristic = GattChannel::from_bytes([0x55; 16]);
-        let header = PevcapHeader::new(
-            wc(1),
-            "darwin",
-            None,
-            &[],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0; 32],
-            &[],
-        )
-        .expect("header should validate");
         let capture = PevcapCapture::new(
-            header,
+            default_header(),
             vec![PevcapRecord::inbound_notification(
                 ms(2),
                 characteristic,
@@ -4633,38 +4655,11 @@ mod tests {
     #[cfg(feature = "serde")]
     #[test]
     fn streaming_record_reader_drains_binary_locations_and_checks_eof() {
-        let header = PevcapHeader::new(
-            wc(1),
-            "darwin",
-            None,
-            &[],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0; 32],
-            &[],
-        )
-        .expect("header should validate");
-        let location = PevcapLocationSample::new(
-            ms(3),
-            PevcapPhoneLocation {
-                wall_clock_unix_ms: 1_700_000_000_003,
-                latitude_degrees: 39.7,
-                longitude_degrees: -104.9,
-                altitude_meters: 1_600.0,
-                horizontal_accuracy_meters: Some(2.0),
-                vertical_accuracy_meters: None,
-                speed_meters_per_second: None,
-                speed_accuracy_meters_per_second: None,
-                course_degrees: Some(0.0),
-                course_accuracy_degrees: None,
-            },
-            None,
-            None,
-        )
-        .expect("location should validate");
-        let capture = PevcapCapture::new_with_locations(header, vec![], vec![location]);
+        let capture = PevcapCapture::new_with_locations(
+            default_header(),
+            vec![],
+            vec![sample_location_sample(3)],
+        );
         let mut reader = PevcapReader::new(
             Cursor::new(capture.to_binary().expect("capture should encode")),
             PevcapEncoding::Binary,
@@ -4688,39 +4683,9 @@ mod tests {
     #[cfg(feature = "serde")]
     #[test]
     fn streaming_reader_exposes_locations_after_transport_records() {
-        let header = PevcapHeader::new(
-            wc(1),
-            "darwin",
-            None,
-            &[],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0; 32],
-            &[],
-        )
-        .expect("header should validate");
-        let location = PevcapLocationSample::new(
-            ms(3),
-            PevcapPhoneLocation {
-                wall_clock_unix_ms: 1_700_000_000_003,
-                latitude_degrees: 39.7,
-                longitude_degrees: -104.9,
-                altitude_meters: 1_600.0,
-                horizontal_accuracy_meters: Some(2.0),
-                vertical_accuracy_meters: None,
-                speed_meters_per_second: None,
-                speed_accuracy_meters_per_second: None,
-                course_degrees: Some(0.0),
-                course_accuracy_degrees: None,
-            },
-            None,
-            None,
-        )
-        .expect("location should validate");
+        let location = sample_location_sample(3);
         let capture = PevcapCapture::new_with_locations(
-            header,
+            default_header(),
             vec![PevcapRecord::link_up(ms(1), None)],
             vec![location],
         );
@@ -4744,38 +4709,11 @@ mod tests {
     #[cfg(feature = "serde")]
     #[test]
     fn streaming_binary_location_reader_skips_invalid_samples() {
-        let header = PevcapHeader::new(
-            wc(1),
-            "darwin",
-            None,
-            &[],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0; 32],
-            &[],
-        )
-        .expect("header should validate");
-        let location = PevcapLocationSample::new(
-            ms(3),
-            PevcapPhoneLocation {
-                wall_clock_unix_ms: 1_700_000_000_003,
-                latitude_degrees: 39.7,
-                longitude_degrees: -104.9,
-                altitude_meters: 1_600.0,
-                horizontal_accuracy_meters: Some(2.0),
-                vertical_accuracy_meters: None,
-                speed_meters_per_second: None,
-                speed_accuracy_meters_per_second: None,
-                course_degrees: Some(0.0),
-                course_accuracy_degrees: None,
-            },
-            None,
-            None,
-        )
-        .expect("location should validate");
-        let capture = PevcapCapture::new_with_locations(header, vec![], vec![location]);
+        let capture = PevcapCapture::new_with_locations(
+            default_header(),
+            vec![],
+            vec![sample_location_sample(3)],
+        );
         let mut bytes = capture.to_binary().expect("capture should encode");
         let latitude = b"39.7";
         let offset = bytes
@@ -4797,38 +4735,9 @@ mod tests {
     #[cfg(feature = "serde")]
     #[test]
     fn streaming_reader_preserves_jsonl_transport_location_interleaving() {
-        let header = PevcapHeader::new(
-            wc(1),
-            "darwin",
-            None,
-            &[],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0; 32],
-            &[],
-        )
-        .expect("header should validate");
+        let header = default_header();
         let record = PevcapRecord::link_up(ms(1), None);
-        let location = PevcapLocationSample::new(
-            ms(2),
-            PevcapPhoneLocation {
-                wall_clock_unix_ms: 1_700_000_000_002,
-                latitude_degrees: 39.7,
-                longitude_degrees: -104.9,
-                altitude_meters: 1_600.0,
-                horizontal_accuracy_meters: Some(2.0),
-                vertical_accuracy_meters: None,
-                speed_meters_per_second: None,
-                speed_accuracy_meters_per_second: None,
-                course_degrees: Some(0.0),
-                course_accuracy_degrees: None,
-            },
-            None,
-            None,
-        )
-        .expect("location should validate");
+        let location = sample_location_sample(2);
         let input = format!(
             "{}\n{}\n{}\n",
             header.to_jsonl_line().expect("header should encode"),
@@ -4856,18 +4765,7 @@ mod tests {
             receipt_monotonic_ms: 11,
             source_monotonic_offset_ms: None,
             source_timestamp_unix_seconds: None,
-            location: PevcapPhoneLocation {
-                wall_clock_unix_ms: 1_725_000_123_467,
-                latitude_degrees: 91.0,
-                longitude_degrees: -104.9,
-                altitude_meters: 1_600.0,
-                horizontal_accuracy_meters: Some(2.0),
-                vertical_accuracy_meters: None,
-                speed_meters_per_second: None,
-                speed_accuracy_meters_per_second: None,
-                course_degrees: Some(0.0),
-                course_accuracy_degrees: None,
-            },
+            location: sample_phone_location(1_725_000_123_467, 91.0),
             simulated: None,
             produced_by_accessory: None,
         };
@@ -4912,16 +4810,9 @@ mod tests {
             PevcapLocationSample::from_raw_observation(
                 ms(11),
                 PevcapPhoneLocation {
-                    wall_clock_unix_ms: 1_725_000_123_467,
-                    latitude_degrees: latitude,
-                    longitude_degrees: -104.9,
-                    altitude_meters: 1_600.0,
                     horizontal_accuracy_meters: Some(-1.0),
-                    vertical_accuracy_meters: None,
                     speed_meters_per_second: Some(speed),
-                    speed_accuracy_meters_per_second: None,
-                    course_degrees: Some(0.0),
-                    course_accuracy_degrees: None,
+                    ..sample_phone_location(1_725_000_123_467, latitude)
                 },
                 Some(false),
                 Some(true),
@@ -4973,21 +4864,8 @@ mod tests {
     #[test]
     fn streaming_replay_preflight_preserves_late_link_up_behavior() {
         let characteristic = GattChannel::from_bytes([0x55; 16]);
-        let header = PevcapHeader::new(
-            wc(1),
-            "darwin",
-            None,
-            &[],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0; 32],
-            &[],
-        )
-        .expect("header should validate");
         let capture = PevcapCapture::new(
-            header,
+            default_header(),
             vec![
                 PevcapRecord::outbound_write(
                     ms(1),
@@ -5071,19 +4949,7 @@ mod tests {
     #[test]
     fn capture_session_label_annotations_are_stable_pevcap_metadata() {
         let label = CaptureSessionLabel::Charging.annotation();
-        let header = PevcapHeader::new(
-            wc(1_725_000_000_000),
-            "darwin",
-            None,
-            &[],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0; 32],
-            &[label.as_str()],
-        )
-        .expect("header should validate");
+        let header = header_with_annotations(&[label.as_str()]);
 
         assert_eq!(label, "capture_label=charging");
         assert_eq!(header.annotations.as_slice(), &[label]);
@@ -5119,24 +4985,12 @@ mod tests {
         let privacy = CapturePrivacy::Redacted.annotation();
         let distribution = CaptureDistribution::Redistributable.annotation();
         let evidence = CaptureEvidence::HardwareTested.annotation();
-        let header = PevcapHeader::new(
-            wc(1_725_000_000_000),
-            "darwin",
-            None,
-            &[],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0; 32],
-            &[
-                label.as_str(),
-                privacy.as_str(),
-                distribution.as_str(),
-                evidence.as_str(),
-            ],
-        )
-        .expect("header should validate");
+        let header = header_with_annotations(&[
+            label.as_str(),
+            privacy.as_str(),
+            distribution.as_str(),
+            evidence.as_str(),
+        ]);
 
         assert_eq!(
             header.annotations.as_slice(),
@@ -5638,19 +5492,7 @@ mod tests {
 
     #[test]
     fn pevcap_capture_wraps_header_and_records() {
-        let header = PevcapHeader::new(
-            wc(1),
-            "darwin",
-            Some(write_len(185)),
-            &[],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0x11; 32],
-            &[],
-        )
-        .expect("header should validate");
+        let header = header_with_services(Some(write_len(185)), &[], [0x11; 32]);
         let records = vec![PevcapRecord::outbound_write(
             ms(1),
             GattChannel::from_bytes([0x55; 16]),
@@ -5669,19 +5511,7 @@ mod tests {
     fn pevcap_capture_replays_inbound_notifications_into_host() {
         let service = GattChannel::from_bytes([0x44; 16]);
         let characteristic = GattChannel::from_bytes([0x55; 16]);
-        let header = PevcapHeader::new(
-            wc(1),
-            "darwin",
-            Some(write_len(23)),
-            &[service],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0x11; 32],
-            &[],
-        )
-        .expect("header should validate");
+        let header = header_with_services(Some(write_len(23)), &[service], [0x11; 32]);
         let capture = PevcapCapture::new(
             header,
             vec![
@@ -5739,19 +5569,7 @@ mod tests {
     fn pevcap_capture_preserves_explicit_link_lifecycle_replay_order() {
         let service = GattChannel::from_bytes([0x44; 16]);
         let characteristic = GattChannel::from_bytes([0x55; 16]);
-        let header = PevcapHeader::new(
-            wc(1),
-            "darwin",
-            Some(write_len(23)),
-            &[service],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0x11; 32],
-            &[],
-        )
-        .expect("header should validate");
+        let header = header_with_services(Some(write_len(23)), &[service], [0x11; 32]);
         let capture = PevcapCapture::new(
             header,
             vec![
@@ -5802,21 +5620,8 @@ mod tests {
     #[test]
     fn pevcap_capture_without_inbound_records_has_only_link_replay_input() {
         let characteristic = GattChannel::from_bytes([0x55; 16]);
-        let header = PevcapHeader::new(
-            wc(1),
-            "darwin",
-            None,
-            &[],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0; 32],
-            &[],
-        )
-        .expect("header should validate");
         let capture = PevcapCapture::new(
-            header,
+            default_header(),
             vec![PevcapRecord::outbound_write(
                 ms(7),
                 characteristic,
@@ -5839,21 +5644,8 @@ mod tests {
     #[test]
     fn pevcap_capture_replay_records_can_split_notifications_to_single_bytes() {
         let characteristic = GattChannel::from_bytes([0x55; 16]);
-        let header = PevcapHeader::new(
-            wc(1),
-            "darwin",
-            Some(write_len(128)),
-            &[],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0; 32],
-            &[],
-        )
-        .expect("header should validate");
         let capture = PevcapCapture::new(
-            header,
+            header_with_write_limit(Some(write_len(128))),
             vec![PevcapRecord::inbound_notification(
                 ms(9),
                 characteristic,
@@ -5881,21 +5673,8 @@ mod tests {
     #[test]
     fn pevcap_capture_replay_records_can_apply_arbitrary_notification_chunks() {
         let characteristic = GattChannel::from_bytes([0x66; 16]);
-        let header = PevcapHeader::new(
-            wc(1),
-            "darwin",
-            Some(write_len(128)),
-            &[],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0; 32],
-            &[],
-        )
-        .expect("header should validate");
         let capture = PevcapCapture::new(
-            header,
+            header_with_write_limit(Some(write_len(128))),
             vec![PevcapRecord::inbound_notification(
                 ms(9),
                 characteristic,
@@ -5930,22 +5709,10 @@ mod tests {
             lengths in proptest::collection::vec(0usize..12, 0..16),
         ) {
             let characteristic = GattChannel::from_bytes([0x77; 16]);
-            let header = PevcapHeader::new(
-                wc(1),
-                "darwin",
-                Some(write_len(128)),
-                &[],
-                &[],
-                None,
-                None,
-                "0.1.0",
-                [0; 32],
-                &[],
-            )
-            .expect("header should validate");
             let capture = PevcapCapture::new(
-                header,
-                vec![PevcapRecord::inbound_notification(ms(9),
+                header_with_write_limit(Some(write_len(128))),
+                vec![PevcapRecord::inbound_notification(
+                    ms(9),
                     characteristic,
                     characteristic,
                     payload.clone(),
@@ -5967,39 +5734,12 @@ mod tests {
     #[cfg(feature = "serde")]
     #[test]
     fn pevcap_jsonl_round_trips_header_and_ordered_records() {
-        let service = GattChannel::from_bytes([0xFE; 16]);
-        let characteristic = GattChannel::from_bytes([0xE1; 16]);
         let can_target = RequestTarget::VescCanController {
             controller_id: VescControllerId::new(7),
         };
-        let header = PevcapHeader::new(
-            wc(1_725_000_123_456),
-            "darwin",
-            Some(write_len(182)),
-            &[service],
-            &[GattFingerprint {
-                service,
-                characteristic,
-                roles: GattRoles::empty()
-                    .with_write_without_response()
-                    .with_notify(),
-                verification: VerificationStatus::HardwareVerified,
-            }],
-            None,
-            Some(PevcapResolvedIdentity {
-                protocol_family: Some(ProtocolFamily::BegodeGotway),
-                model: Some(VerifiedValue {
-                    value: "Begode Falcon".to_owned(),
-                    verification: VerificationStatus::Inferred,
-                }),
-                firmware: None,
-            }),
-            "0.1.0",
-            [0x42; 32],
-            &["identity_confidence=Model", "battery=84v"],
-        )
-        .expect("header should validate");
-        let header = header
+        let mut capture = sample_pevcap_capture();
+        capture.header = capture
+            .header
             .with_resolver_context(
                 &[
                     "selected_session_key=begode-falcon-read-only",
@@ -6008,24 +5748,7 @@ mod tests {
                 &["missing_falcon_battery_voltage_evidence"],
             )
             .expect("resolver context should validate");
-        let capture = PevcapCapture::new(
-            header,
-            vec![
-                PevcapRecord::targeted_outbound_write(
-                    ms(7),
-                    characteristic,
-                    WriteMode::WithoutResponse,
-                    Bytes::from_static(b"N"),
-                    can_target,
-                ),
-                PevcapRecord::inbound_notification(
-                    ms(9),
-                    characteristic,
-                    service,
-                    Bytes::from_static(b"NAME=Falcon"),
-                ),
-            ],
-        );
+        capture.records[0].target = Some(can_target);
 
         let jsonl = capture.to_jsonl().expect("capture serializes");
         let decoded = PevcapCapture::from_jsonl(&jsonl).expect("capture deserializes");
@@ -6049,21 +5772,8 @@ mod tests {
     #[cfg(feature = "serde")]
     #[test]
     fn pevcap_jsonl_round_trips_link_lifecycle_records() {
-        let header = PevcapHeader::new(
-            wc(1),
-            "darwin",
-            Some(write_len(23)),
-            &[],
-            &[],
-            None,
-            None,
-            "0.1.0",
-            [0x42; 32],
-            &[],
-        )
-        .expect("header should validate");
         let capture = PevcapCapture::new(
-            header,
+            header_with_services(Some(write_len(23)), &[], [0x42; 32]),
             vec![
                 PevcapRecord::link_up(ms(5), Some(write_len(23))),
                 PevcapRecord::link_down(ms(12)),
@@ -6134,24 +5844,7 @@ mod tests {
     #[cfg(feature = "serde")]
     #[test]
     fn pevcap_binary_rejects_unframed_record_count_before_allocating() {
-        let capture = PevcapCapture::new(
-            PevcapHeader::new(
-                wc(1),
-                "darwin",
-                None,
-                &[],
-                &[],
-                None,
-                None,
-                "0.1.0",
-                [0; 32],
-                &[],
-            )
-            .expect("header should validate"),
-            vec![],
-        );
-        let mut binary = capture.to_binary().expect("empty capture should encode");
-        let header_len = u32::from_le_bytes(binary[12..16].try_into().unwrap()) as usize;
+        let (mut binary, header_len) = empty_binary_capture();
         let count_offset = 16 + header_len;
         binary[count_offset..count_offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
 
@@ -6166,24 +5859,7 @@ mod tests {
     #[cfg(feature = "serde")]
     #[test]
     fn pevcap_binary_rejects_unframed_location_count_before_allocating() {
-        let capture = PevcapCapture::new(
-            PevcapHeader::new(
-                wc(1),
-                "darwin",
-                None,
-                &[],
-                &[],
-                None,
-                None,
-                "0.1.0",
-                [0; 32],
-                &[],
-            )
-            .expect("header should validate"),
-            vec![],
-        );
-        let mut binary = capture.to_binary().expect("empty capture should encode");
-        let header_len = u32::from_le_bytes(binary[12..16].try_into().unwrap()) as usize;
+        let (mut binary, header_len) = empty_binary_capture();
         let location_count_offset = 16 + header_len + 4;
         binary[location_count_offset..location_count_offset + 4]
             .copy_from_slice(&u32::MAX.to_le_bytes());
@@ -6199,24 +5875,7 @@ mod tests {
     #[cfg(feature = "serde")]
     #[test]
     fn streaming_binary_rejects_oversized_payload_before_allocating() {
-        let capture = PevcapCapture::new(
-            PevcapHeader::new(
-                wc(1),
-                "darwin",
-                None,
-                &[],
-                &[],
-                None,
-                None,
-                "0.1.0",
-                [0; 32],
-                &[],
-            )
-            .expect("header should validate"),
-            vec![],
-        );
-        let mut binary = capture.to_binary().expect("empty capture should encode");
-        let header_len = u32::from_le_bytes(binary[12..16].try_into().unwrap()) as usize;
+        let (mut binary, header_len) = empty_binary_capture();
         let count_offset = 16 + header_len;
         binary[count_offset..count_offset + 4].copy_from_slice(&1_u32.to_le_bytes());
         binary.splice(count_offset + 4..count_offset + 4, u32::MAX.to_le_bytes());
@@ -6751,16 +6410,9 @@ mod tests {
             PevcapLocationSample::from_raw_observation(
                 ms(10),
                 PevcapPhoneLocation {
-                    wall_clock_unix_ms: 0,
-                    latitude_degrees: 39.7,
-                    longitude_degrees: -104.9,
-                    altitude_meters: 1600.0,
                     horizontal_accuracy_meters: None,
-                    vertical_accuracy_meters: None,
-                    speed_meters_per_second: None,
-                    speed_accuracy_meters_per_second: None,
                     course_degrees: None,
-                    course_accuracy_degrees: None,
+                    ..sample_phone_location(0, 39.7)
                 },
                 None,
                 None,

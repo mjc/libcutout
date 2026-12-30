@@ -113,34 +113,18 @@ impl GreenwayFrameReassembler {
     ///
     /// Returns [`GreenwayFrameError::BadChecksum`] if the trailing `sum8` byte does not match.
     pub fn feed_byte(&mut self, byte: u8) -> Result<Option<GreenwayFrame>, GreenwayFrameError> {
-        let len = self.buffer.len();
-        if len < GREENWAY_RSP_HEAD.len() {
-            if GREENWAY_RSP_HEAD.get(len).copied() == Some(byte) {
-                let _ = self.buffer.try_push(byte);
-            } else {
-                self.buffer.clear();
-                if byte == GREENWAY_RSP_HEAD[0] {
-                    let _ = self.buffer.try_push(byte);
-                }
-            }
-            return Ok(None);
-        }
-
-        let _ = self.buffer.try_push(byte);
-        let Some(&payload_len) = self.buffer.get(4) else {
-            return Ok(None);
-        };
-        let expected_len = GREENWAY_MIN_LEN.saturating_add(usize::from(payload_len));
-        if self.buffer.len() < expected_len {
-            return Ok(None);
-        }
-
-        let parsed = parse_complete_greenway_frame(self.buffer.as_slice(), expected_len);
-        self.buffer.clear();
-        match parsed {
-            Some(frame) => Ok(Some(frame)),
-            None => Err(GreenwayFrameError::BadChecksum),
-        }
+        crate::protocols::stream::feed_prefix_frame_byte(
+            &mut self.buffer,
+            byte,
+            GREENWAY_RSP_HEAD.len(),
+            GreenwayFrameError::BadChecksum,
+            |idx, b| GREENWAY_RSP_HEAD.get(idx).copied() == Some(b),
+            |buf| {
+                buf.get(4)
+                    .map(|&len| GREENWAY_MIN_LEN.saturating_add(usize::from(len)))
+            },
+            parse_complete_greenway_frame,
+        )
     }
 }
 

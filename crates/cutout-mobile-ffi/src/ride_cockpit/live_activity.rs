@@ -351,9 +351,8 @@ pub fn mobile_live_activity_connection_state(
 /// Resolve instrument selection from Rust vehicle display identity or typed model evidence.
 ///
 /// An arbitrary device label or physical glyph does not establish a balance application.
-#[uniffi::export]
 #[must_use]
-pub fn mobile_live_activity_instrument(
+fn mobile_live_activity_instrument(
     display_kind: Option<MobileRideDisplayKindDto>,
     identity_source: MobileLiveActivityIdentitySourceDto,
 ) -> MobileLiveActivityInstrumentDto {

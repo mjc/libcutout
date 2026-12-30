@@ -74,9 +74,7 @@ fn draft() -> MobileCaptureSettingsDraftDto {
 
 #[test]
 fn builder_settings_snapshot_is_durable_and_survives_database_reopen() {
-    let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = crate::test_support::lock_ride_database();
     let (directory, database, builder) = recording();
     let first = builder.record_settings_observation(draft(), 600).unwrap();
     assert_eq!(first.observed_at_ms, 250);
@@ -139,9 +137,7 @@ fn builder_settings_snapshot_is_durable_and_survives_database_reopen() {
 
 #[test]
 fn builder_rejects_invalid_clock_profile_and_numeric_text_without_accepting_snapshots() {
-    let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = crate::test_support::lock_ride_database();
     let (directory, database, builder) = recording();
     assert!(matches!(builder.record_settings_observation(draft(), 99),
         Err(MobileCaptureResearchError::InvalidObservation { reason }) if reason == "Capture time is before recording started"));
@@ -197,9 +193,7 @@ fn builder_requires_an_active_writer_before_and_after_recording() {
         idle.settings_observations().unwrap(),
         [] as [MobileCaptureSettingsObservationDto; 0]
     );
-    let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = crate::test_support::lock_ride_database();
     let (directory, database, builder) = recording();
     assert!(matches!(
         builder.finish_writer_outcome(),
@@ -221,9 +215,7 @@ fn builder_requires_an_active_writer_before_and_after_recording() {
 
 #[test]
 fn builder_forces_manual_profile_selection_without_promoting_device_identity() {
-    let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = crate::test_support::lock_ride_database();
     let (directory, database, builder) = recording();
     assert!(builder.metadata().resolved_identity.is_none());
     let mut input = draft();
@@ -348,9 +340,7 @@ fn batch_readback_rejects_unbounded_requests_before_reading_capture_bytes() {
 
 #[test]
 fn batch_readback_matches_active_builder_and_saved_database_observations() {
-    let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = crate::test_support::lock_ride_database();
     let (directory, database, builder) = recording();
     let first = builder.record_settings_observation(draft(), 600).unwrap();
     let source = MobileCaptureSubmissionSourceDto::LiveCapture {

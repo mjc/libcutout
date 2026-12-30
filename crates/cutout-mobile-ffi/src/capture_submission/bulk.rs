@@ -27,23 +27,7 @@ pub enum MobileCaptureSubmissionBatchEligibilityDto {
     Checking,
 }
 
-impl From<persistence::CaptureSubmissionBatchEligibility>
-    for MobileCaptureSubmissionBatchEligibilityDto
-{
-    fn from(value: persistence::CaptureSubmissionBatchEligibility) -> Self {
-        use persistence::CaptureSubmissionBatchEligibility as Eligibility;
-        match value {
-            Eligibility::Eligible => Self::Eligible,
-            Eligibility::AlreadySubmitted => Self::AlreadySubmitted,
-            Eligibility::Active => Self::Active,
-            Eligibility::Empty => Self::Empty,
-            Eligibility::TooLarge => Self::TooLarge,
-            Eligibility::Corrupt => Self::Corrupt,
-            Eligibility::Unavailable => Self::Unavailable,
-            Eligibility::Checking => Self::Checking,
-        }
-    }
-}
+mirror_unit_enum!(persistence::CaptureSubmissionBatchEligibility => MobileCaptureSubmissionBatchEligibilityDto { Eligible, AlreadySubmitted, Active, Empty, TooLarge, Corrupt, Unavailable, Checking });
 
 /// Rust-resolved source class; aliases appear once under their canonical source ID.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -78,20 +62,7 @@ pub enum MobileCaptureSubmissionBatchItemPhaseDto {
     Cancelled,
 }
 
-impl From<persistence::CaptureSubmissionBatchItemPhase>
-    for MobileCaptureSubmissionBatchItemPhaseDto
-{
-    fn from(value: persistence::CaptureSubmissionBatchItemPhase) -> Self {
-        match value {
-            persistence::CaptureSubmissionBatchItemPhase::Current => Self::Current,
-            persistence::CaptureSubmissionBatchItemPhase::Sent => Self::Sent,
-            persistence::CaptureSubmissionBatchItemPhase::Cleaned => Self::Cleaned,
-            persistence::CaptureSubmissionBatchItemPhase::Failed => Self::Failed,
-            persistence::CaptureSubmissionBatchItemPhase::Skipped => Self::Skipped,
-            persistence::CaptureSubmissionBatchItemPhase::Cancelled => Self::Cancelled,
-        }
-    }
-}
+mirror_unit_enum!(persistence::CaptureSubmissionBatchItemPhase => MobileCaptureSubmissionBatchItemPhaseDto { Current, Sent, Cleaned, Failed, Skipped, Cancelled });
 
 /// Limited evidence disclosure for the reviewed source; image bytes stay private.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
@@ -100,14 +71,9 @@ pub struct MobileCaptureSubmissionBatchEvidenceDto {
     pub screenshots: u32,
 }
 
-impl From<cutout_core::CaptureEvidenceManifest> for MobileCaptureSubmissionBatchEvidenceDto {
-    fn from(value: cutout_core::CaptureEvidenceManifest) -> Self {
-        Self {
-            note_bytes: value.note_bytes,
-            screenshots: value.screenshots,
-        }
-    }
-}
+mirror_struct_from!(cutout_core::CaptureEvidenceManifest => MobileCaptureSubmissionBatchEvidenceDto {
+    note_bytes, screenshots,
+});
 
 /// Source, transfer, provenance, categories and evidence disclosed before confirmation.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]

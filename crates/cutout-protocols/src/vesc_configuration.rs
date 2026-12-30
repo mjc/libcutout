@@ -105,6 +105,7 @@ struct FieldSpec {
     id: SettingId,
     kind: VescConfigurationKind,
     key: &'static str,
+    label_key: &'static str,
     offset: usize,
     width: usize,
     wire: WireType,
@@ -121,17 +122,43 @@ struct FieldSpec {
     bitfield: bool,
 }
 
-macro_rules! numeric {
-    ($id:ident, $kind:ident, $key:literal, $offset:literal, $width:literal,
-     $wire:expr, $min:literal, $max:literal, $step:literal, $precision:literal,
-     $editor_scale:literal, $unit:ident, $group:ident, $access:ident) => {
+macro_rules! vesc_label {
+    (Motor, $slug:ident) => {
+        concat!("vesc.configuration.mc.", stringify!($slug))
+    };
+    (App, $slug:ident) => {
+        concat!("vesc.configuration.app.", stringify!($slug))
+    };
+}
+
+macro_rules! vesc_wire {
+    (F32Auto) => {
+        WireType::F32Auto
+    };
+    (U8) => {
+        WireType::U8
+    };
+    (U16) => {
+        WireType::U16
+    };
+    (U32) => {
+        WireType::U32
+    };
+    ({ $scale:literal }) => {
+        WireType::ScaledI16 { scale: $scale }
+    };
+}
+
+macro_rules! vesc_field {
+    (num $id:ident ($kind:ident, $key:literal, $slug:ident, $offset:literal, $width:literal, $wire:tt, $min:literal, $max:literal, $step:literal, $precision:literal, $editor_scale:literal, $unit:ident, $group:ident, $access:ident)) => {
         FieldSpec {
             id: SettingId::$id,
             kind: VescConfigurationKind::$kind,
             key: $key,
+            label_key: vesc_label!($kind, $slug),
             offset: $offset,
             width: $width,
-            wire: $wire,
+            wire: vesc_wire!($wire),
             minimum: $min,
             maximum: $max,
             editor_step: $step,
@@ -145,15 +172,12 @@ macro_rules! numeric {
             bitfield: false,
         }
     };
-}
-
-macro_rules! choices {
-    ($id:ident, $kind:ident, $key:literal, $offset:literal, $options:expr,
-     $group:ident, $access:ident) => {
+    (choice $id:ident ($kind:ident, $key:literal, $slug:ident, $offset:literal, $options:expr, $group:ident, $access:ident)) => {
         FieldSpec {
             id: SettingId::$id,
             kind: VescConfigurationKind::$kind,
             key: $key,
+            label_key: vesc_label!($kind, $slug),
             offset: $offset,
             width: 1,
             wire: WireType::U8,
@@ -172,14 +196,12 @@ macro_rules! choices {
             bitfield: false,
         }
     };
-}
-
-macro_rules! boolean {
-    ($id:ident, $kind:ident, $key:literal, $offset:literal, $group:ident) => {
+    (bool $id:ident ($kind:ident, $key:literal, $slug:ident, $offset:literal, $group:ident)) => {
         FieldSpec {
             id: SettingId::$id,
             kind: VescConfigurationKind::$kind,
             key: $key,
+            label_key: vesc_label!($kind, $slug),
             offset: $offset,
             width: 1,
             wire: WireType::U8,
@@ -196,14 +218,12 @@ macro_rules! boolean {
             bitfield: false,
         }
     };
-}
-
-macro_rules! bitfield {
-    ($id:ident, $kind:ident, $key:literal, $offset:literal, $options:expr, $group:ident) => {
+    (bitfield $id:ident ($kind:ident, $key:literal, $slug:ident, $offset:literal, $options:expr, $group:ident)) => {
         FieldSpec {
             id: SettingId::$id,
             kind: VescConfigurationKind::$kind,
             key: $key,
+            label_key: vesc_label!($kind, $slug),
             offset: $offset,
             width: 1,
             wire: WireType::U8,
@@ -219,6 +239,15 @@ macro_rules! bitfield {
             boolean: false,
             bitfield: true,
         }
+    };
+}
+
+macro_rules! vesc_fields {
+    ( $( $kind:ident $id:ident ( $($args:tt)* ); )* ) => {
+        // Offsets include the four-byte schema signature.
+        const FIELDS: &[FieldSpec] = &[
+            $( vesc_field!($kind $id ( $($args)* )), )*
+        ];
     };
 }
 
@@ -319,1053 +348,83 @@ const VESC_IMU_CONF_MODE: &[&str] = &[
 ];
 const VESC_IMU_CONF_FILTER: &[&str] = &["IMU_FILTER_LOW", "IMU_FILTER_MEDIUM", "IMU_FILTER_HIGH"];
 
-// Offsets include the four-byte schema signature.
-const FIELDS: &[FieldSpec] = &[
-    numeric!(
-        MotorDriveCurrentLimit,
-        Motor,
-        "l_current_max",
-        8,
-        4,
-        WireType::F32Auto,
-        0,
-        500_000,
-        100,
-        2,
-        1,
-        Amperes,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        MotorBrakingCurrentLimit,
-        Motor,
-        "l_current_min",
-        12,
-        4,
-        WireType::F32Auto,
-        0,
-        500_000,
-        100,
-        2,
-        1,
-        Amperes,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        BatteryCurrentOutLimit,
-        Motor,
-        "l_in_current_max",
-        16,
-        4,
-        WireType::F32Auto,
-        0,
-        500_000,
-        100,
-        2,
-        1,
-        Amperes,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        BatteryCurrentInLimit,
-        Motor,
-        "l_in_current_min",
-        20,
-        4,
-        WireType::F32Auto,
-        0,
-        500_000,
-        100,
-        2,
-        1,
-        Amperes,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        AbsoluteMotorCurrentLimit,
-        Motor,
-        "l_abs_current_max",
-        28,
-        4,
-        WireType::F32Auto,
-        0,
-        500_000,
-        100,
-        2,
-        1,
-        Amperes,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        InputVoltageMinimum,
-        Motor,
-        "l_min_vin",
-        50,
-        2,
-        WireType::ScaledI16 { scale: 10 },
-        0,
-        11_000,
-        10,
-        1,
-        1,
-        Volts,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        InputVoltageMaximum,
-        Motor,
-        "l_max_vin",
-        52,
-        2,
-        WireType::ScaledI16 { scale: 10 },
-        0,
-        11_000,
-        10,
-        1,
-        1,
-        Volts,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        BatteryCutbackStart,
-        Motor,
-        "l_battery_cut_start",
-        54,
-        2,
-        WireType::ScaledI16 { scale: 10 },
-        0,
-        11_000,
-        10,
-        1,
-        1,
-        Volts,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        BatteryCutbackEnd,
-        Motor,
-        "l_battery_cut_end",
-        56,
-        2,
-        WireType::ScaledI16 { scale: 10 },
-        0,
-        11_000,
-        10,
-        1,
-        1,
-        Volts,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        RegenerativeBatteryCutbackStart,
-        Motor,
-        "l_battery_regen_cut_start",
-        58,
-        2,
-        WireType::ScaledI16 { scale: 10 },
-        0,
-        11_000,
-        10,
-        1,
-        1,
-        Volts,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        RegenerativeBatteryCutbackEnd,
-        Motor,
-        "l_battery_regen_cut_end",
-        60,
-        2,
-        WireType::ScaledI16 { scale: 10 },
-        0,
-        11_000,
-        10,
-        1,
-        1,
-        Volts,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        FetTemperatureCutbackStart,
-        Motor,
-        "l_temp_fet_start",
-        63,
-        1,
-        WireType::U8,
-        0,
-        190,
-        1,
-        0,
-        1,
-        Celsius,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        FetTemperatureCutbackEnd,
-        Motor,
-        "l_temp_fet_end",
-        64,
-        1,
-        WireType::U8,
-        0,
-        190,
-        1,
-        0,
-        1,
-        Celsius,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        MotorTemperatureCutbackStart,
-        Motor,
-        "l_temp_motor_start",
-        65,
-        1,
-        WireType::U8,
-        0,
-        190,
-        1,
-        0,
-        1,
-        Celsius,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        MotorTemperatureCutbackEnd,
-        Motor,
-        "l_temp_motor_end",
-        66,
-        1,
-        WireType::U8,
-        0,
-        190,
-        1,
-        0,
-        1,
-        Celsius,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        MotorPowerOutLimit,
-        Motor,
-        "l_watt_max",
-        73,
-        4,
-        WireType::F32Auto,
-        0,
-        20_000_000,
-        10,
-        1,
-        1,
-        Watts,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        RegenerativeMotorPowerLimit,
-        Motor,
-        "l_watt_min",
-        77,
-        4,
-        WireType::F32Auto,
-        0,
-        20_000_000,
-        10,
-        1,
-        1,
-        Watts,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        MotorDriveCurrentLimitScale,
-        Motor,
-        "l_current_max_scale",
-        81,
-        2,
-        WireType::ScaledI16 { scale: 10_000 },
-        0,
-        100,
-        5,
-        2,
-        1,
-        Scalar,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        MotorBrakingCurrentLimitScale,
-        Motor,
-        "l_current_min_scale",
-        83,
-        2,
-        WireType::ScaledI16 { scale: 10_000 },
-        0,
-        100,
-        5,
-        2,
-        1,
-        Scalar,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        MotorPoleCount,
-        Motor,
-        "si_motor_poles",
-        452,
-        1,
-        WireType::U8,
-        2,
-        254,
-        2,
-        0,
-        1,
-        Raw,
-        Hardware,
-        Writable
-    ),
-    numeric!(
-        MotorGearRatio,
-        Motor,
-        "si_gear_ratio",
-        453,
-        4,
-        WireType::F32Auto,
-        100,
-        9_999_000,
-        100,
-        3,
-        1,
-        Scalar,
-        Hardware,
-        Writable
-    ),
-    numeric!(
-        WheelDiameter,
-        Motor,
-        "si_wheel_diameter",
-        457,
-        4,
-        WireType::F32Auto,
-        100,
-        999_900_000,
-        100,
-        2,
-        1000,
-        Millimetres,
-        Hardware,
-        Writable
-    ),
-    choices!(
-        BatteryChemistry,
-        Motor,
-        "si_battery_type",
-        461,
-        VESC_SI_BATTERY_TYPE,
-        Battery,
-        Writable
-    ),
-    numeric!(
-        BatterySeriesCellCount,
-        Motor,
-        "si_battery_cells",
-        462,
-        1,
-        WireType::U8,
-        1,
-        255,
-        1,
-        0,
-        1,
-        Raw,
-        Battery,
-        Writable
-    ),
-    numeric!(
-        BatteryCapacity,
-        Motor,
-        "si_battery_ah",
-        463,
-        4,
-        WireType::F32Auto,
-        0,
-        1_000_000,
-        100,
-        3,
-        1,
-        AmpHours,
-        Battery,
-        Writable
-    ),
-    choices!(
-        BmsType,
-        Motor,
-        "bms.type",
-        471,
-        VESC_BMS_TYPE,
-        Battery,
-        Writable
-    ),
-    bitfield!(
-        BmsLimitMode,
-        Motor,
-        "bms.limit_mode",
-        472,
-        VESC_BMS_LIMIT_MODE,
-        Diagnostics
-    ),
-    // These ordinary controls project the four documented VESC BMS enable bits.
-    // Encoding changes only its own bit and preserves future/unknown mask bits.
-    boolean!(
-        BmsTemperatureLimitingEnabled,
-        Motor,
-        "bms.limit_mode.temperature_enabled",
-        472,
-        Battery
-    ),
-    boolean!(
-        BmsSocLimitingEnabled,
-        Motor,
-        "bms.limit_mode.soc_enabled",
-        472,
-        Battery
-    ),
-    boolean!(
-        BmsMinimumCellVoltageLimitingEnabled,
-        Motor,
-        "bms.limit_mode.vmin_enabled",
-        472,
-        Battery
-    ),
-    boolean!(
-        BmsMaximumCellVoltageLimitingEnabled,
-        Motor,
-        "bms.limit_mode.vmax_enabled",
-        472,
-        Battery
-    ),
-    numeric!(
-        BmsTemperatureLimitStart,
-        Motor,
-        "bms.t_limit_start",
-        473,
-        1,
-        WireType::U8,
-        0,
-        99,
-        1,
-        0,
-        1,
-        Celsius,
-        Battery,
-        Writable
-    ),
-    numeric!(
-        BmsTemperatureLimitEnd,
-        Motor,
-        "bms.t_limit_end",
-        474,
-        1,
-        WireType::U8,
-        0,
-        99,
-        1,
-        0,
-        1,
-        Celsius,
-        Battery,
-        Writable
-    ),
-    numeric!(
-        BmsSocLimitStart,
-        Motor,
-        "bms.soc_limit_start",
-        475,
-        2,
-        WireType::ScaledI16 { scale: 1000 },
-        0,
-        100,
-        1,
-        2,
-        1,
-        Scalar,
-        Battery,
-        Writable
-    ),
-    numeric!(
-        BmsSocLimitEnd,
-        Motor,
-        "bms.soc_limit_end",
-        477,
-        2,
-        WireType::ScaledI16 { scale: 1000 },
-        0,
-        100,
-        1,
-        2,
-        1,
-        Scalar,
-        Battery,
-        Writable
-    ),
-    numeric!(
-        BmsCellMinimumVoltageLimitStart,
-        Motor,
-        "bms.vmin_limit_start",
-        479,
-        2,
-        WireType::ScaledI16 { scale: 1000 },
-        0,
-        600,
-        10,
-        2,
-        1,
-        Volts,
-        Battery,
-        Writable
-    ),
-    numeric!(
-        BmsCellMinimumVoltageLimitEnd,
-        Motor,
-        "bms.vmin_limit_end",
-        481,
-        2,
-        WireType::ScaledI16 { scale: 1000 },
-        0,
-        600,
-        10,
-        2,
-        1,
-        Volts,
-        Battery,
-        Writable
-    ),
-    numeric!(
-        BmsCellMaximumVoltageLimitStart,
-        Motor,
-        "bms.vmax_limit_start",
-        483,
-        2,
-        WireType::ScaledI16 { scale: 1000 },
-        0,
-        600,
-        10,
-        2,
-        1,
-        Volts,
-        Battery,
-        Writable
-    ),
-    numeric!(
-        BmsCellMaximumVoltageLimitEnd,
-        Motor,
-        "bms.vmax_limit_end",
-        485,
-        2,
-        WireType::ScaledI16 { scale: 1000 },
-        0,
-        600,
-        10,
-        2,
-        1,
-        Volts,
-        Battery,
-        Writable
-    ),
-    choices!(
-        BmsCanForwardMode,
-        Motor,
-        "bms.fwd_can_mode",
-        487,
-        VESC_BMS_FWD_CAN_MODE,
-        Battery,
-        TransportSelection
-    ),
-    numeric!(
-        ControllerId,
-        App,
-        "controller_id",
-        4,
-        1,
-        WireType::U8,
-        0,
-        255,
-        1,
-        0,
-        1,
-        Raw,
-        Hardware,
-        ControllerIdentity
-    ),
-    numeric!(
-        CommandTimeout,
-        App,
-        "timeout_msec",
-        5,
-        4,
-        WireType::U32,
-        0,
-        30_000_000,
-        1,
-        0,
-        1,
-        Milliseconds,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        CommandTimeoutBrakeCurrent,
-        App,
-        "timeout_brake_current",
-        9,
-        4,
-        WireType::F32Auto,
-        0,
-        50_000,
-        100,
-        2,
-        1,
-        Amperes,
-        Limits,
-        Writable
-    ),
-    numeric!(
-        CanStatusRate1,
-        App,
-        "can_status_rate_1",
-        13,
-        2,
-        WireType::U16,
-        0,
-        10_000,
-        1,
-        0,
-        1,
-        Hertz,
-        Hardware,
-        Writable
-    ),
-    numeric!(
-        CanStatusRate2,
-        App,
-        "can_status_rate_2",
-        15,
-        2,
-        WireType::U16,
-        0,
-        10_000,
-        1,
-        0,
-        1,
-        Hertz,
-        Hardware,
-        Writable
-    ),
-    choices!(
-        CanBaudRate,
-        App,
-        "can_baud_rate",
-        19,
-        VESC_CAN_BAUD_RATE,
-        Hardware,
-        TransportSelection
-    ),
-    choices!(
-        CanMode,
-        App,
-        "can_mode",
-        23,
-        VESC_CAN_MODE,
-        Hardware,
-        TransportSelection
-    ),
-    choices!(
-        ApplicationToUse,
-        App,
-        "app_to_use",
-        33,
-        VESC_APP_TO_USE,
-        Hardware,
-        HardwareEndpoint
-    ),
-    choices!(
-        KillSwitchMode,
-        App,
-        "kill_sw_mode",
-        32,
-        VESC_KILL_SW_MODE,
-        Hardware,
-        HardwareEndpoint
-    ),
-    choices!(
-        PpmControlMode,
-        App,
-        "app_ppm_conf.ctrl_type",
-        34,
-        VESC_APP_PPM_CONF_CTRL_TYPE,
-        Hardware,
-        HardwareEndpoint
-    ),
-    numeric!(
-        PpmHysteresis,
-        App,
-        "app_ppm_conf.hyst",
-        39,
-        4,
-        WireType::F32Auto,
-        0,
-        100,
-        1,
-        0,
-        100,
-        Percent,
-        Hardware,
-        Writable
-    ),
-    numeric!(
-        PpmPulseStart,
-        App,
-        "app_ppm_conf.pulse_start",
-        43,
-        4,
-        WireType::F32Auto,
-        0,
-        1_000_000,
-        1000,
-        4,
-        1,
-        Milliseconds,
-        Hardware,
-        Writable
-    ),
-    numeric!(
-        PpmPulseEnd,
-        App,
-        "app_ppm_conf.pulse_end",
-        47,
-        4,
-        WireType::F32Auto,
-        0,
-        1_000_000,
-        1000,
-        4,
-        1,
-        Milliseconds,
-        Hardware,
-        Writable
-    ),
-    numeric!(
-        PpmPulseCenter,
-        App,
-        "app_ppm_conf.pulse_center",
-        51,
-        4,
-        WireType::F32Auto,
-        0,
-        1_000_000,
-        1000,
-        4,
-        1,
-        Milliseconds,
-        Hardware,
-        Writable
-    ),
-    choices!(
-        PpmSafeStart,
-        App,
-        "app_ppm_conf.safe_start",
-        56,
-        VESC_APP_PPM_CONF_SAFE_START,
-        Hardware,
-        Writable
-    ),
-    numeric!(
-        PpmRampTimePositive,
-        App,
-        "app_ppm_conf.ramp_time_pos",
-        66,
-        4,
-        WireType::F32Auto,
-        0,
-        100_000,
-        10,
-        2,
-        1,
-        Seconds,
-        Hardware,
-        Writable
-    ),
-    numeric!(
-        PpmRampTimeNegative,
-        App,
-        "app_ppm_conf.ramp_time_neg",
-        70,
-        4,
-        WireType::F32Auto,
-        0,
-        100_000,
-        10,
-        2,
-        1,
-        Seconds,
-        Hardware,
-        Writable
-    ),
-    choices!(
-        AdcControlMode,
-        App,
-        "app_adc_conf.ctrl_type",
-        90,
-        VESC_APP_ADC_CONF_CTRL_TYPE,
-        Hardware,
-        HardwareEndpoint
-    ),
-    numeric!(
-        AdcHysteresis,
-        App,
-        "app_adc_conf.hyst",
-        91,
-        4,
-        WireType::F32Auto,
-        0,
-        100,
-        1,
-        0,
-        100,
-        Percent,
-        Hardware,
-        Writable
-    ),
-    numeric!(
-        AdcVoltageStart,
-        App,
-        "app_adc_conf.voltage_start",
-        95,
-        2,
-        WireType::ScaledI16 { scale: 1000 },
-        0,
-        330,
-        1,
-        2,
-        1,
-        Volts,
-        Hardware,
-        HardwareEndpoint
-    ),
-    numeric!(
-        AdcVoltageEnd,
-        App,
-        "app_adc_conf.voltage_end",
-        97,
-        2,
-        WireType::ScaledI16 { scale: 1000 },
-        0,
-        330,
-        1,
-        2,
-        1,
-        Volts,
-        Hardware,
-        HardwareEndpoint
-    ),
-    numeric!(
-        AdcVoltageMinimum,
-        App,
-        "app_adc_conf.voltage_min",
-        99,
-        2,
-        WireType::ScaledI16 { scale: 1000 },
-        0,
-        330,
-        1,
-        2,
-        1,
-        Volts,
-        Hardware,
-        HardwareEndpoint
-    ),
-    numeric!(
-        AdcVoltageMaximum,
-        App,
-        "app_adc_conf.voltage_max",
-        101,
-        2,
-        WireType::ScaledI16 { scale: 1000 },
-        0,
-        360,
-        1,
-        2,
-        1,
-        Volts,
-        Hardware,
-        HardwareEndpoint
-    ),
-    choices!(
-        AdcSafeStart,
-        App,
-        "app_adc_conf.safe_start",
-        110,
-        VESC_APP_ADC_CONF_SAFE_START,
-        Hardware,
-        Writable
-    ),
-    numeric!(
-        AdcRampTimePositive,
-        App,
-        "app_adc_conf.ramp_time_pos",
-        123,
-        4,
-        WireType::F32Auto,
-        0,
-        100_000,
-        10,
-        2,
-        1,
-        Seconds,
-        Hardware,
-        Writable
-    ),
-    numeric!(
-        AdcRampTimeNegative,
-        App,
-        "app_adc_conf.ramp_time_neg",
-        127,
-        4,
-        WireType::F32Auto,
-        0,
-        100_000,
-        10,
-        2,
-        1,
-        Seconds,
-        Hardware,
-        Writable
-    ),
-    choices!(
-        NunchukControlMode,
-        App,
-        "app_chuk_conf.ctrl_type",
-        143,
-        VESC_APP_CHUK_CONF_CTRL_TYPE,
-        Hardware,
-        HardwareEndpoint
-    ),
-    numeric!(
-        NunchukHysteresis,
-        App,
-        "app_chuk_conf.hyst",
-        144,
-        4,
-        WireType::F32Auto,
-        0,
-        100,
-        1,
-        0,
-        100,
-        Percent,
-        Hardware,
-        Writable
-    ),
-    numeric!(
-        NunchukRampTimePositive,
-        App,
-        "app_chuk_conf.ramp_time_pos",
-        148,
-        4,
-        WireType::F32Auto,
-        0,
-        100_000,
-        10,
-        2,
-        1,
-        Seconds,
-        Hardware,
-        Writable
-    ),
-    numeric!(
-        NunchukRampTimeNegative,
-        App,
-        "app_chuk_conf.ramp_time_neg",
-        152,
-        4,
-        WireType::F32Auto,
-        0,
-        100_000,
-        10,
-        2,
-        1,
-        Seconds,
-        Hardware,
-        Writable
-    ),
-    choices!(
-        ImuType,
-        App,
-        "imu_conf.type",
-        218,
-        VESC_IMU_CONF_TYPE,
-        Hardware,
-        ImuHardware
-    ),
-    choices!(
-        ImuMode,
-        App,
-        "imu_conf.mode",
-        219,
-        VESC_IMU_CONF_MODE,
-        Hardware,
-        Writable
-    ),
-    choices!(
-        ImuFilter,
-        App,
-        "imu_conf.filter",
-        220,
-        VESC_IMU_CONF_FILTER,
-        Hardware,
-        Writable
-    ),
-    numeric!(
-        ImuSampleRate,
-        App,
-        "imu_conf.sample_rate_hz",
-        229,
-        2,
-        WireType::U16,
-        1,
-        10_000,
-        10,
-        0,
-        1,
-        Hertz,
-        Hardware,
-        Writable
-    ),
-    boolean!(
-        ImuUseMagnetometer,
-        App,
-        "imu_conf.use_magnetometer",
-        231,
-        Hardware
-    ),
-];
+vesc_fields! {
+    num MotorDriveCurrentLimit (Motor, "l_current_max", l_current_max, 8, 4, F32Auto, 0, 500_000, 100, 2, 1, Amperes, Limits, Writable);
+    num MotorBrakingCurrentLimit (Motor, "l_current_min", l_current_min, 12, 4, F32Auto, 0, 500_000, 100, 2, 1, Amperes, Limits, Writable);
+    num BatteryCurrentOutLimit (Motor, "l_in_current_max", l_in_current_max, 16, 4, F32Auto, 0, 500_000, 100, 2, 1, Amperes, Limits, Writable);
+    num BatteryCurrentInLimit (Motor, "l_in_current_min", l_in_current_min, 20, 4, F32Auto, 0, 500_000, 100, 2, 1, Amperes, Limits, Writable);
+    num AbsoluteMotorCurrentLimit (Motor, "l_abs_current_max", l_abs_current_max, 28, 4, F32Auto, 0, 500_000, 100, 2, 1, Amperes, Limits, Writable);
+    num InputVoltageMinimum (Motor, "l_min_vin", l_min_vin, 50, 2, {10}, 0, 11_000, 10, 1, 1, Volts, Limits, Writable);
+    num InputVoltageMaximum (Motor, "l_max_vin", l_max_vin, 52, 2, {10}, 0, 11_000, 10, 1, 1, Volts, Limits, Writable);
+    num BatteryCutbackStart (Motor, "l_battery_cut_start", l_battery_cut_start, 54, 2, {10}, 0, 11_000, 10, 1, 1, Volts, Limits, Writable);
+    num BatteryCutbackEnd (Motor, "l_battery_cut_end", l_battery_cut_end, 56, 2, {10}, 0, 11_000, 10, 1, 1, Volts, Limits, Writable);
+    num RegenerativeBatteryCutbackStart (Motor, "l_battery_regen_cut_start", l_battery_regen_cut_start, 58, 2, {10}, 0, 11_000, 10, 1, 1, Volts, Limits, Writable);
+    num RegenerativeBatteryCutbackEnd (Motor, "l_battery_regen_cut_end", l_battery_regen_cut_end, 60, 2, {10}, 0, 11_000, 10, 1, 1, Volts, Limits, Writable);
+    num FetTemperatureCutbackStart (Motor, "l_temp_fet_start", l_temp_fet_start, 63, 1, U8, 0, 190, 1, 0, 1, Celsius, Limits, Writable);
+    num FetTemperatureCutbackEnd (Motor, "l_temp_fet_end", l_temp_fet_end, 64, 1, U8, 0, 190, 1, 0, 1, Celsius, Limits, Writable);
+    num MotorTemperatureCutbackStart (Motor, "l_temp_motor_start", l_temp_motor_start, 65, 1, U8, 0, 190, 1, 0, 1, Celsius, Limits, Writable);
+    num MotorTemperatureCutbackEnd (Motor, "l_temp_motor_end", l_temp_motor_end, 66, 1, U8, 0, 190, 1, 0, 1, Celsius, Limits, Writable);
+    num MotorPowerOutLimit (Motor, "l_watt_max", l_watt_max, 73, 4, F32Auto, 0, 20_000_000, 10, 1, 1, Watts, Limits, Writable);
+    num RegenerativeMotorPowerLimit (Motor, "l_watt_min", l_watt_min, 77, 4, F32Auto, 0, 20_000_000, 10, 1, 1, Watts, Limits, Writable);
+    num MotorDriveCurrentLimitScale (Motor, "l_current_max_scale", l_current_max_scale, 81, 2, {10_000}, 0, 100, 5, 2, 1, Scalar, Limits, Writable);
+    num MotorBrakingCurrentLimitScale (Motor, "l_current_min_scale", l_current_min_scale, 83, 2, {10_000}, 0, 100, 5, 2, 1, Scalar, Limits, Writable);
+    num MotorPoleCount (Motor, "si_motor_poles", si_motor_poles, 452, 1, U8, 2, 254, 2, 0, 1, Raw, Hardware, Writable);
+    num MotorGearRatio (Motor, "si_gear_ratio", si_gear_ratio, 453, 4, F32Auto, 100, 9_999_000, 100, 3, 1, Scalar, Hardware, Writable);
+    num WheelDiameter (Motor, "si_wheel_diameter", si_wheel_diameter, 457, 4, F32Auto, 100, 999_900_000, 100, 2, 1000, Millimetres, Hardware, Writable);
+    choice BatteryChemistry (Motor, "si_battery_type", si_battery_type, 461, VESC_SI_BATTERY_TYPE, Battery, Writable);
+    num BatterySeriesCellCount (Motor, "si_battery_cells", si_battery_cells, 462, 1, U8, 1, 255, 1, 0, 1, Raw, Battery, Writable);
+    num BatteryCapacity (Motor, "si_battery_ah", si_battery_ah, 463, 4, F32Auto, 0, 1_000_000, 100, 3, 1, AmpHours, Battery, Writable);
+    choice BmsType (Motor, "bms.type", bms_type, 471, VESC_BMS_TYPE, Battery, Writable);
+    bitfield BmsLimitMode (Motor, "bms.limit_mode", bms_limit_mode, 472, VESC_BMS_LIMIT_MODE, Diagnostics);
+    bool BmsTemperatureLimitingEnabled (Motor, "bms.limit_mode.temperature_enabled", bms_limit_temperature_enabled, 472, Battery);
+    bool BmsSocLimitingEnabled (Motor, "bms.limit_mode.soc_enabled", bms_limit_soc_enabled, 472, Battery);
+    bool BmsMinimumCellVoltageLimitingEnabled (Motor, "bms.limit_mode.vmin_enabled", bms_limit_vmin_enabled, 472, Battery);
+    bool BmsMaximumCellVoltageLimitingEnabled (Motor, "bms.limit_mode.vmax_enabled", bms_limit_vmax_enabled, 472, Battery);
+    num BmsTemperatureLimitStart (Motor, "bms.t_limit_start", bms_t_limit_start, 473, 1, U8, 0, 99, 1, 0, 1, Celsius, Battery, Writable);
+    num BmsTemperatureLimitEnd (Motor, "bms.t_limit_end", bms_t_limit_end, 474, 1, U8, 0, 99, 1, 0, 1, Celsius, Battery, Writable);
+    num BmsSocLimitStart (Motor, "bms.soc_limit_start", bms_soc_limit_start, 475, 2, {1000}, 0, 100, 1, 2, 1, Scalar, Battery, Writable);
+    num BmsSocLimitEnd (Motor, "bms.soc_limit_end", bms_soc_limit_end, 477, 2, {1000}, 0, 100, 1, 2, 1, Scalar, Battery, Writable);
+    num BmsCellMinimumVoltageLimitStart (Motor, "bms.vmin_limit_start", bms_vmin_limit_start, 479, 2, {1000}, 0, 600, 10, 2, 1, Volts, Battery, Writable);
+    num BmsCellMinimumVoltageLimitEnd (Motor, "bms.vmin_limit_end", bms_vmin_limit_end, 481, 2, {1000}, 0, 600, 10, 2, 1, Volts, Battery, Writable);
+    num BmsCellMaximumVoltageLimitStart (Motor, "bms.vmax_limit_start", bms_vmax_limit_start, 483, 2, {1000}, 0, 600, 10, 2, 1, Volts, Battery, Writable);
+    num BmsCellMaximumVoltageLimitEnd (Motor, "bms.vmax_limit_end", bms_vmax_limit_end, 485, 2, {1000}, 0, 600, 10, 2, 1, Volts, Battery, Writable);
+    choice BmsCanForwardMode (Motor, "bms.fwd_can_mode", bms_fwd_can_mode, 487, VESC_BMS_FWD_CAN_MODE, Battery, TransportSelection);
+    num ControllerId (App, "controller_id", controller_id, 4, 1, U8, 0, 255, 1, 0, 1, Raw, Hardware, ControllerIdentity);
+    num CommandTimeout (App, "timeout_msec", timeout_msec, 5, 4, U32, 0, 30_000_000, 1, 0, 1, Milliseconds, Limits, Writable);
+    num CommandTimeoutBrakeCurrent (App, "timeout_brake_current", timeout_brake_current, 9, 4, F32Auto, 0, 50_000, 100, 2, 1, Amperes, Limits, Writable);
+    num CanStatusRate1 (App, "can_status_rate_1", can_status_rate_1, 13, 2, U16, 0, 10_000, 1, 0, 1, Hertz, Hardware, Writable);
+    num CanStatusRate2 (App, "can_status_rate_2", can_status_rate_2, 15, 2, U16, 0, 10_000, 1, 0, 1, Hertz, Hardware, Writable);
+    choice CanBaudRate (App, "can_baud_rate", can_baud_rate, 19, VESC_CAN_BAUD_RATE, Hardware, TransportSelection);
+    choice CanMode (App, "can_mode", can_mode, 23, VESC_CAN_MODE, Hardware, TransportSelection);
+    choice ApplicationToUse (App, "app_to_use", app_to_use, 33, VESC_APP_TO_USE, Hardware, HardwareEndpoint);
+    choice KillSwitchMode (App, "kill_sw_mode", kill_sw_mode, 32, VESC_KILL_SW_MODE, Hardware, HardwareEndpoint);
+    choice PpmControlMode (App, "app_ppm_conf.ctrl_type", app_ppm_conf_ctrl_type, 34, VESC_APP_PPM_CONF_CTRL_TYPE, Hardware, HardwareEndpoint);
+    num PpmHysteresis (App, "app_ppm_conf.hyst", app_ppm_conf_hyst, 39, 4, F32Auto, 0, 100, 1, 0, 100, Percent, Hardware, Writable);
+    num PpmPulseStart (App, "app_ppm_conf.pulse_start", app_ppm_conf_pulse_start, 43, 4, F32Auto, 0, 1_000_000, 1000, 4, 1, Milliseconds, Hardware, Writable);
+    num PpmPulseEnd (App, "app_ppm_conf.pulse_end", app_ppm_conf_pulse_end, 47, 4, F32Auto, 0, 1_000_000, 1000, 4, 1, Milliseconds, Hardware, Writable);
+    num PpmPulseCenter (App, "app_ppm_conf.pulse_center", app_ppm_conf_pulse_center, 51, 4, F32Auto, 0, 1_000_000, 1000, 4, 1, Milliseconds, Hardware, Writable);
+    choice PpmSafeStart (App, "app_ppm_conf.safe_start", app_ppm_conf_safe_start, 56, VESC_APP_PPM_CONF_SAFE_START, Hardware, Writable);
+    num PpmRampTimePositive (App, "app_ppm_conf.ramp_time_pos", app_ppm_conf_ramp_time_pos, 66, 4, F32Auto, 0, 100_000, 10, 2, 1, Seconds, Hardware, Writable);
+    num PpmRampTimeNegative (App, "app_ppm_conf.ramp_time_neg", app_ppm_conf_ramp_time_neg, 70, 4, F32Auto, 0, 100_000, 10, 2, 1, Seconds, Hardware, Writable);
+    choice AdcControlMode (App, "app_adc_conf.ctrl_type", app_adc_conf_ctrl_type, 90, VESC_APP_ADC_CONF_CTRL_TYPE, Hardware, HardwareEndpoint);
+    num AdcHysteresis (App, "app_adc_conf.hyst", app_adc_conf_hyst, 91, 4, F32Auto, 0, 100, 1, 0, 100, Percent, Hardware, Writable);
+    num AdcVoltageStart (App, "app_adc_conf.voltage_start", app_adc_conf_voltage_start, 95, 2, {1000}, 0, 330, 1, 2, 1, Volts, Hardware, HardwareEndpoint);
+    num AdcVoltageEnd (App, "app_adc_conf.voltage_end", app_adc_conf_voltage_end, 97, 2, {1000}, 0, 330, 1, 2, 1, Volts, Hardware, HardwareEndpoint);
+    num AdcVoltageMinimum (App, "app_adc_conf.voltage_min", app_adc_conf_voltage_min, 99, 2, {1000}, 0, 330, 1, 2, 1, Volts, Hardware, HardwareEndpoint);
+    num AdcVoltageMaximum (App, "app_adc_conf.voltage_max", app_adc_conf_voltage_max, 101, 2, {1000}, 0, 360, 1, 2, 1, Volts, Hardware, HardwareEndpoint);
+    choice AdcSafeStart (App, "app_adc_conf.safe_start", app_adc_conf_safe_start, 110, VESC_APP_ADC_CONF_SAFE_START, Hardware, Writable);
+    num AdcRampTimePositive (App, "app_adc_conf.ramp_time_pos", app_adc_conf_ramp_time_pos, 123, 4, F32Auto, 0, 100_000, 10, 2, 1, Seconds, Hardware, Writable);
+    num AdcRampTimeNegative (App, "app_adc_conf.ramp_time_neg", app_adc_conf_ramp_time_neg, 127, 4, F32Auto, 0, 100_000, 10, 2, 1, Seconds, Hardware, Writable);
+    choice NunchukControlMode (App, "app_chuk_conf.ctrl_type", app_chuk_conf_ctrl_type, 143, VESC_APP_CHUK_CONF_CTRL_TYPE, Hardware, HardwareEndpoint);
+    num NunchukHysteresis (App, "app_chuk_conf.hyst", app_chuk_conf_hyst, 144, 4, F32Auto, 0, 100, 1, 0, 100, Percent, Hardware, Writable);
+    num NunchukRampTimePositive (App, "app_chuk_conf.ramp_time_pos", app_chuk_conf_ramp_time_pos, 148, 4, F32Auto, 0, 100_000, 10, 2, 1, Seconds, Hardware, Writable);
+    num NunchukRampTimeNegative (App, "app_chuk_conf.ramp_time_neg", app_chuk_conf_ramp_time_neg, 152, 4, F32Auto, 0, 100_000, 10, 2, 1, Seconds, Hardware, Writable);
+    choice ImuType (App, "imu_conf.type", imu_conf_type, 218, VESC_IMU_CONF_TYPE, Hardware, ImuHardware);
+    choice ImuMode (App, "imu_conf.mode", imu_conf_mode, 219, VESC_IMU_CONF_MODE, Hardware, Writable);
+    choice ImuFilter (App, "imu_conf.filter", imu_conf_filter, 220, VESC_IMU_CONF_FILTER, Hardware, Writable);
+    num ImuSampleRate (App, "imu_conf.sample_rate_hz", imu_conf_sample_rate_hz, 229, 2, U16, 1, 10_000, 10, 0, 1, Hertz, Hardware, Writable);
+    bool ImuUseMagnetometer (App, "imu_conf.use_magnetometer", imu_conf_use_magnetometer, 231, Hardware);
+}
 
 /// A validated source-pinned MC or APP configuration image.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1705,7 +764,7 @@ pub(crate) fn descriptor(id: SettingId, order: u16) -> Option<SettingDescriptor>
     };
     Some(SettingDescriptor {
         id,
-        label_key: label_key(field.key),
+        label_key: field.label_key,
         help_key,
         value_semantics_key: None,
         group: field.group,
@@ -1720,188 +779,43 @@ pub(crate) fn descriptor(id: SettingId, order: u16) -> Option<SettingDescriptor>
     })
 }
 
-fn label_key(key: &str) -> &'static str {
-    match key {
-        "bms.limit_mode.temperature_enabled" => {
-            "vesc.configuration.mc.bms_limit_temperature_enabled"
-        }
-        "bms.limit_mode.soc_enabled" => "vesc.configuration.mc.bms_limit_soc_enabled",
-        "bms.limit_mode.vmin_enabled" => "vesc.configuration.mc.bms_limit_vmin_enabled",
-        "bms.limit_mode.vmax_enabled" => "vesc.configuration.mc.bms_limit_vmax_enabled",
-        "l_current_max" => "vesc.configuration.mc.l_current_max",
-        "l_current_min" => "vesc.configuration.mc.l_current_min",
-        "l_in_current_max" => "vesc.configuration.mc.l_in_current_max",
-        "l_in_current_min" => "vesc.configuration.mc.l_in_current_min",
-        "l_abs_current_max" => "vesc.configuration.mc.l_abs_current_max",
-        "l_min_vin" => "vesc.configuration.mc.l_min_vin",
-        "l_max_vin" => "vesc.configuration.mc.l_max_vin",
-        "l_battery_cut_start" => "vesc.configuration.mc.l_battery_cut_start",
-        "l_battery_cut_end" => "vesc.configuration.mc.l_battery_cut_end",
-        "l_battery_regen_cut_start" => "vesc.configuration.mc.l_battery_regen_cut_start",
-        "l_battery_regen_cut_end" => "vesc.configuration.mc.l_battery_regen_cut_end",
-        "l_temp_fet_start" => "vesc.configuration.mc.l_temp_fet_start",
-        "l_temp_fet_end" => "vesc.configuration.mc.l_temp_fet_end",
-        "l_temp_motor_start" => "vesc.configuration.mc.l_temp_motor_start",
-        "l_temp_motor_end" => "vesc.configuration.mc.l_temp_motor_end",
-        "l_watt_max" => "vesc.configuration.mc.l_watt_max",
-        "l_watt_min" => "vesc.configuration.mc.l_watt_min",
-        "l_current_max_scale" => "vesc.configuration.mc.l_current_max_scale",
-        "l_current_min_scale" => "vesc.configuration.mc.l_current_min_scale",
-        "si_motor_poles" => "vesc.configuration.mc.si_motor_poles",
-        "si_gear_ratio" => "vesc.configuration.mc.si_gear_ratio",
-        "si_wheel_diameter" => "vesc.configuration.mc.si_wheel_diameter",
-        "si_battery_type" => "vesc.configuration.mc.si_battery_type",
-        "si_battery_cells" => "vesc.configuration.mc.si_battery_cells",
-        "si_battery_ah" => "vesc.configuration.mc.si_battery_ah",
-        "bms.type" => "vesc.configuration.mc.bms_type",
-        "bms.limit_mode" => "vesc.configuration.mc.bms_limit_mode",
-        "bms.t_limit_start" => "vesc.configuration.mc.bms_t_limit_start",
-        "bms.t_limit_end" => "vesc.configuration.mc.bms_t_limit_end",
-        "bms.soc_limit_start" => "vesc.configuration.mc.bms_soc_limit_start",
-        "bms.soc_limit_end" => "vesc.configuration.mc.bms_soc_limit_end",
-        "bms.vmin_limit_start" => "vesc.configuration.mc.bms_vmin_limit_start",
-        "bms.vmin_limit_end" => "vesc.configuration.mc.bms_vmin_limit_end",
-        "bms.vmax_limit_start" => "vesc.configuration.mc.bms_vmax_limit_start",
-        "bms.vmax_limit_end" => "vesc.configuration.mc.bms_vmax_limit_end",
-        "bms.fwd_can_mode" => "vesc.configuration.mc.bms_fwd_can_mode",
-        "controller_id" => "vesc.configuration.app.controller_id",
-        "timeout_msec" => "vesc.configuration.app.timeout_msec",
-        "timeout_brake_current" => "vesc.configuration.app.timeout_brake_current",
-        "can_status_rate_1" => "vesc.configuration.app.can_status_rate_1",
-        "can_status_rate_2" => "vesc.configuration.app.can_status_rate_2",
-        "can_baud_rate" => "vesc.configuration.app.can_baud_rate",
-        "can_mode" => "vesc.configuration.app.can_mode",
-        "app_to_use" => "vesc.configuration.app.app_to_use",
-        "kill_sw_mode" => "vesc.configuration.app.kill_sw_mode",
-        "app_ppm_conf.ctrl_type" => "vesc.configuration.app.app_ppm_conf_ctrl_type",
-        "app_ppm_conf.hyst" => "vesc.configuration.app.app_ppm_conf_hyst",
-        "app_ppm_conf.pulse_start" => "vesc.configuration.app.app_ppm_conf_pulse_start",
-        "app_ppm_conf.pulse_end" => "vesc.configuration.app.app_ppm_conf_pulse_end",
-        "app_ppm_conf.pulse_center" => "vesc.configuration.app.app_ppm_conf_pulse_center",
-        "app_ppm_conf.safe_start" => "vesc.configuration.app.app_ppm_conf_safe_start",
-        "app_ppm_conf.ramp_time_pos" => "vesc.configuration.app.app_ppm_conf_ramp_time_pos",
-        "app_ppm_conf.ramp_time_neg" => "vesc.configuration.app.app_ppm_conf_ramp_time_neg",
-        "app_adc_conf.ctrl_type" => "vesc.configuration.app.app_adc_conf_ctrl_type",
-        "app_adc_conf.hyst" => "vesc.configuration.app.app_adc_conf_hyst",
-        "app_adc_conf.voltage_start" => "vesc.configuration.app.app_adc_conf_voltage_start",
-        "app_adc_conf.voltage_end" => "vesc.configuration.app.app_adc_conf_voltage_end",
-        "app_adc_conf.voltage_min" => "vesc.configuration.app.app_adc_conf_voltage_min",
-        "app_adc_conf.voltage_max" => "vesc.configuration.app.app_adc_conf_voltage_max",
-        "app_adc_conf.safe_start" => "vesc.configuration.app.app_adc_conf_safe_start",
-        "app_adc_conf.ramp_time_pos" => "vesc.configuration.app.app_adc_conf_ramp_time_pos",
-        "app_adc_conf.ramp_time_neg" => "vesc.configuration.app.app_adc_conf_ramp_time_neg",
-        "app_chuk_conf.ctrl_type" => "vesc.configuration.app.app_chuk_conf_ctrl_type",
-        "app_chuk_conf.hyst" => "vesc.configuration.app.app_chuk_conf_hyst",
-        "app_chuk_conf.ramp_time_pos" => "vesc.configuration.app.app_chuk_conf_ramp_time_pos",
-        "app_chuk_conf.ramp_time_neg" => "vesc.configuration.app.app_chuk_conf_ramp_time_neg",
-        "imu_conf.type" => "vesc.configuration.app.imu_conf_type",
-        "imu_conf.mode" => "vesc.configuration.app.imu_conf_mode",
-        "imu_conf.filter" => "vesc.configuration.app.imu_conf_filter",
-        "imu_conf.sample_rate_hz" => "vesc.configuration.app.imu_conf_sample_rate_hz",
-        "imu_conf.use_magnetometer" => "vesc.configuration.app.imu_conf_use_magnetometer",
-        _ => "vesc.configuration.unknown",
-    }
+macro_rules! choice_keys {
+    ($scope:ident, $slug:ident, [ $($idx:literal),* $(,)? ]) => {
+        &[$( concat!("vesc.configuration.choice.", stringify!($scope), ".", stringify!($slug), ".", $idx), )*]
+    };
 }
 
 fn choice_label_key(key: &str, index: usize) -> &'static str {
-    match (key, index) {
-        ("si_battery_type", 0) => "vesc.configuration.choice.mc.si_battery_type.0",
-        ("si_battery_type", 1) => "vesc.configuration.choice.mc.si_battery_type.1",
-        ("si_battery_type", 2) => "vesc.configuration.choice.mc.si_battery_type.2",
-        ("bms.type", 0) => "vesc.configuration.choice.mc.bms_type.0",
-        ("bms.type", 1) => "vesc.configuration.choice.mc.bms_type.1",
-        ("bms.limit_mode", 0) => "vesc.configuration.choice.mc.bms_limit_mode.0",
-        ("bms.limit_mode", 1) => "vesc.configuration.choice.mc.bms_limit_mode.1",
-        ("bms.limit_mode", 2) => "vesc.configuration.choice.mc.bms_limit_mode.2",
-        ("bms.limit_mode", 3) => "vesc.configuration.choice.mc.bms_limit_mode.3",
-        ("bms.limit_mode", 4) => "vesc.configuration.choice.mc.bms_limit_mode.4",
-        ("bms.limit_mode", 5) => "vesc.configuration.choice.mc.bms_limit_mode.5",
-        ("bms.limit_mode", 6) => "vesc.configuration.choice.mc.bms_limit_mode.6",
-        ("bms.limit_mode", 7) => "vesc.configuration.choice.mc.bms_limit_mode.7",
-        ("bms.fwd_can_mode", 0) => "vesc.configuration.choice.mc.bms_fwd_can_mode.0",
-        ("bms.fwd_can_mode", 1) => "vesc.configuration.choice.mc.bms_fwd_can_mode.1",
-        ("bms.fwd_can_mode", 2) => "vesc.configuration.choice.mc.bms_fwd_can_mode.2",
-        ("can_baud_rate", 0) => "vesc.configuration.choice.app.can_baud_rate.0",
-        ("can_baud_rate", 1) => "vesc.configuration.choice.app.can_baud_rate.1",
-        ("can_baud_rate", 2) => "vesc.configuration.choice.app.can_baud_rate.2",
-        ("can_baud_rate", 3) => "vesc.configuration.choice.app.can_baud_rate.3",
-        ("can_baud_rate", 4) => "vesc.configuration.choice.app.can_baud_rate.4",
-        ("can_baud_rate", 5) => "vesc.configuration.choice.app.can_baud_rate.5",
-        ("can_baud_rate", 6) => "vesc.configuration.choice.app.can_baud_rate.6",
-        ("can_baud_rate", 7) => "vesc.configuration.choice.app.can_baud_rate.7",
-        ("can_baud_rate", 8) => "vesc.configuration.choice.app.can_baud_rate.8",
-        ("can_mode", 0) => "vesc.configuration.choice.app.can_mode.0",
-        ("can_mode", 1) => "vesc.configuration.choice.app.can_mode.1",
-        ("can_mode", 2) => "vesc.configuration.choice.app.can_mode.2",
-        ("can_mode", 3) => "vesc.configuration.choice.app.can_mode.3",
-        ("can_mode", 4) => "vesc.configuration.choice.app.can_mode.4",
-        ("app_to_use", 0) => "vesc.configuration.choice.app.app_to_use.0",
-        ("app_to_use", 1) => "vesc.configuration.choice.app.app_to_use.1",
-        ("app_to_use", 2) => "vesc.configuration.choice.app.app_to_use.2",
-        ("app_to_use", 3) => "vesc.configuration.choice.app.app_to_use.3",
-        ("app_to_use", 4) => "vesc.configuration.choice.app.app_to_use.4",
-        ("app_to_use", 5) => "vesc.configuration.choice.app.app_to_use.5",
-        ("app_to_use", 6) => "vesc.configuration.choice.app.app_to_use.6",
-        ("app_to_use", 7) => "vesc.configuration.choice.app.app_to_use.7",
-        ("app_to_use", 8) => "vesc.configuration.choice.app.app_to_use.8",
-        ("app_to_use", 9) => "vesc.configuration.choice.app.app_to_use.9",
-        ("app_to_use", 10) => "vesc.configuration.choice.app.app_to_use.10",
-        ("kill_sw_mode", 0) => "vesc.configuration.choice.app.kill_sw_mode.0",
-        ("kill_sw_mode", 1) => "vesc.configuration.choice.app.kill_sw_mode.1",
-        ("kill_sw_mode", 2) => "vesc.configuration.choice.app.kill_sw_mode.2",
-        ("kill_sw_mode", 3) => "vesc.configuration.choice.app.kill_sw_mode.3",
-        ("kill_sw_mode", 4) => "vesc.configuration.choice.app.kill_sw_mode.4",
-        ("app_ppm_conf.ctrl_type", 0) => "vesc.configuration.choice.app.app_ppm_conf_ctrl_type.0",
-        ("app_ppm_conf.ctrl_type", 1) => "vesc.configuration.choice.app.app_ppm_conf_ctrl_type.1",
-        ("app_ppm_conf.ctrl_type", 2) => "vesc.configuration.choice.app.app_ppm_conf_ctrl_type.2",
-        ("app_ppm_conf.ctrl_type", 3) => "vesc.configuration.choice.app.app_ppm_conf_ctrl_type.3",
-        ("app_ppm_conf.ctrl_type", 4) => "vesc.configuration.choice.app.app_ppm_conf_ctrl_type.4",
-        ("app_ppm_conf.ctrl_type", 5) => "vesc.configuration.choice.app.app_ppm_conf_ctrl_type.5",
-        ("app_ppm_conf.ctrl_type", 6) => "vesc.configuration.choice.app.app_ppm_conf_ctrl_type.6",
-        ("app_ppm_conf.ctrl_type", 7) => "vesc.configuration.choice.app.app_ppm_conf_ctrl_type.7",
-        ("app_ppm_conf.ctrl_type", 8) => "vesc.configuration.choice.app.app_ppm_conf_ctrl_type.8",
-        ("app_ppm_conf.ctrl_type", 9) => "vesc.configuration.choice.app.app_ppm_conf_ctrl_type.9",
-        ("app_ppm_conf.ctrl_type", 10) => "vesc.configuration.choice.app.app_ppm_conf_ctrl_type.10",
-        ("app_ppm_conf.ctrl_type", 11) => "vesc.configuration.choice.app.app_ppm_conf_ctrl_type.11",
-        ("app_ppm_conf.safe_start", 0) => "vesc.configuration.choice.app.app_ppm_conf_safe_start.0",
-        ("app_ppm_conf.safe_start", 1) => "vesc.configuration.choice.app.app_ppm_conf_safe_start.1",
-        ("app_ppm_conf.safe_start", 2) => "vesc.configuration.choice.app.app_ppm_conf_safe_start.2",
-        ("app_adc_conf.ctrl_type", 0) => "vesc.configuration.choice.app.app_adc_conf_ctrl_type.0",
-        ("app_adc_conf.ctrl_type", 1) => "vesc.configuration.choice.app.app_adc_conf_ctrl_type.1",
-        ("app_adc_conf.ctrl_type", 2) => "vesc.configuration.choice.app.app_adc_conf_ctrl_type.2",
-        ("app_adc_conf.ctrl_type", 3) => "vesc.configuration.choice.app.app_adc_conf_ctrl_type.3",
-        ("app_adc_conf.ctrl_type", 4) => "vesc.configuration.choice.app.app_adc_conf_ctrl_type.4",
-        ("app_adc_conf.ctrl_type", 5) => "vesc.configuration.choice.app.app_adc_conf_ctrl_type.5",
-        ("app_adc_conf.ctrl_type", 6) => "vesc.configuration.choice.app.app_adc_conf_ctrl_type.6",
-        ("app_adc_conf.ctrl_type", 7) => "vesc.configuration.choice.app.app_adc_conf_ctrl_type.7",
-        ("app_adc_conf.ctrl_type", 8) => "vesc.configuration.choice.app.app_adc_conf_ctrl_type.8",
-        ("app_adc_conf.ctrl_type", 9) => "vesc.configuration.choice.app.app_adc_conf_ctrl_type.9",
-        ("app_adc_conf.ctrl_type", 10) => "vesc.configuration.choice.app.app_adc_conf_ctrl_type.10",
-        ("app_adc_conf.ctrl_type", 11) => "vesc.configuration.choice.app.app_adc_conf_ctrl_type.11",
-        ("app_adc_conf.ctrl_type", 12) => "vesc.configuration.choice.app.app_adc_conf_ctrl_type.12",
-        ("app_adc_conf.ctrl_type", 13) => "vesc.configuration.choice.app.app_adc_conf_ctrl_type.13",
-        ("app_adc_conf.ctrl_type", 14) => "vesc.configuration.choice.app.app_adc_conf_ctrl_type.14",
-        ("app_adc_conf.safe_start", 0) => "vesc.configuration.choice.app.app_adc_conf_safe_start.0",
-        ("app_adc_conf.safe_start", 1) => "vesc.configuration.choice.app.app_adc_conf_safe_start.1",
-        ("app_adc_conf.safe_start", 2) => "vesc.configuration.choice.app.app_adc_conf_safe_start.2",
-        ("app_chuk_conf.ctrl_type", 0) => "vesc.configuration.choice.app.app_chuk_conf_ctrl_type.0",
-        ("app_chuk_conf.ctrl_type", 1) => "vesc.configuration.choice.app.app_chuk_conf_ctrl_type.1",
-        ("app_chuk_conf.ctrl_type", 2) => "vesc.configuration.choice.app.app_chuk_conf_ctrl_type.2",
-        ("app_chuk_conf.ctrl_type", 3) => "vesc.configuration.choice.app.app_chuk_conf_ctrl_type.3",
-        ("imu_conf.type", 0) => "vesc.configuration.choice.app.imu_conf_type.0",
-        ("imu_conf.type", 1) => "vesc.configuration.choice.app.imu_conf_type.1",
-        ("imu_conf.type", 2) => "vesc.configuration.choice.app.imu_conf_type.2",
-        ("imu_conf.type", 3) => "vesc.configuration.choice.app.imu_conf_type.3",
-        ("imu_conf.type", 4) => "vesc.configuration.choice.app.imu_conf_type.4",
-        ("imu_conf.type", 5) => "vesc.configuration.choice.app.imu_conf_type.5",
-        ("imu_conf.mode", 0) => "vesc.configuration.choice.app.imu_conf_mode.0",
-        ("imu_conf.mode", 1) => "vesc.configuration.choice.app.imu_conf_mode.1",
-        ("imu_conf.mode", 2) => "vesc.configuration.choice.app.imu_conf_mode.2",
-        ("imu_conf.filter", 0) => "vesc.configuration.choice.app.imu_conf_filter.0",
-        ("imu_conf.filter", 1) => "vesc.configuration.choice.app.imu_conf_filter.1",
-        ("imu_conf.filter", 2) => "vesc.configuration.choice.app.imu_conf_filter.2",
-        _ => "vesc.configuration.choice.unknown",
-    }
+    let keys: &[&str] = match key {
+        "si_battery_type" => choice_keys!(mc, si_battery_type, [0, 1, 2]),
+        "bms.type" => choice_keys!(mc, bms_type, [0, 1]),
+        "bms.limit_mode" => choice_keys!(mc, bms_limit_mode, [0, 1, 2, 3, 4, 5, 6, 7]),
+        "bms.fwd_can_mode" => choice_keys!(mc, bms_fwd_can_mode, [0, 1, 2]),
+        "can_baud_rate" => choice_keys!(app, can_baud_rate, [0, 1, 2, 3, 4, 5, 6, 7, 8]),
+        "can_mode" => choice_keys!(app, can_mode, [0, 1, 2, 3, 4]),
+        "app_to_use" => choice_keys!(app, app_to_use, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+        "kill_sw_mode" => choice_keys!(app, kill_sw_mode, [0, 1, 2, 3, 4]),
+        "app_ppm_conf.ctrl_type" => choice_keys!(
+            app,
+            app_ppm_conf_ctrl_type,
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        ),
+        "app_ppm_conf.safe_start" => choice_keys!(app, app_ppm_conf_safe_start, [0, 1, 2]),
+        "app_adc_conf.ctrl_type" => choice_keys!(
+            app,
+            app_adc_conf_ctrl_type,
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+        ),
+        "app_adc_conf.safe_start" => choice_keys!(app, app_adc_conf_safe_start, [0, 1, 2]),
+        "app_chuk_conf.ctrl_type" => choice_keys!(app, app_chuk_conf_ctrl_type, [0, 1, 2, 3]),
+        "imu_conf.type" => choice_keys!(app, imu_conf_type, [0, 1, 2, 3, 4, 5]),
+        "imu_conf.mode" => choice_keys!(app, imu_conf_mode, [0, 1, 2]),
+        "imu_conf.filter" => choice_keys!(app, imu_conf_filter, [0, 1, 2]),
+        _ => &[],
+    };
+    keys.get(index)
+        .copied()
+        .unwrap_or("vesc.configuration.choice.unknown")
 }
 
 fn spec(id: SettingId) -> Option<&'static FieldSpec> {

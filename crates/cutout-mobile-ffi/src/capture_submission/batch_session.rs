@@ -340,16 +340,7 @@ impl MobileCaptureBatchSession {
     }
 }
 
-impl From<MobileCaptureBatchProgressKind> for CaptureBatchProgressKind {
-    fn from(kind: MobileCaptureBatchProgressKind) -> Self {
-        match kind {
-            MobileCaptureBatchProgressKind::Failed => Self::Failed,
-            MobileCaptureBatchProgressKind::Sent => Self::Sent,
-            MobileCaptureBatchProgressKind::Cleaned => Self::Cleaned,
-            MobileCaptureBatchProgressKind::Other => Self::Other,
-        }
-    }
-}
+mirror_unit_enum!(MobileCaptureBatchProgressKind => CaptureBatchProgressKind { Failed, Sent, Cleaned, Other });
 
 fn effect(effect: CaptureBatchEffect) -> MobileCaptureBatchEffect {
     match effect {

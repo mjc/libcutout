@@ -136,35 +136,25 @@ impl JikongFrameReassembler {
     ///
     /// Returns [`JikongFrameError::BadChecksum`] if byte 299 does not match `sum8(&raw[..299])`.
     pub fn feed_byte(&mut self, byte: u8) -> Result<Option<JikongFrame>, JikongFrameError> {
-        let len = self.buffer.len();
-        if len < JIKONG_RX_HEADER.len() {
-            if JIKONG_RX_HEADER.get(len).copied() == Some(byte) {
-                let _ = self.buffer.try_push(byte);
-            } else {
-                self.buffer.clear();
-                if byte == JIKONG_RX_HEADER[0] {
-                    let _ = self.buffer.try_push(byte);
+        crate::protocols::stream::feed_prefix_frame_byte(
+            &mut self.buffer,
+            byte,
+            JIKONG_RX_HEADER.len(),
+            JikongFrameError::BadChecksum,
+            |idx, b| JIKONG_RX_HEADER.get(idx).copied() == Some(b),
+            |_| Some(JIKONG_RX_FRAME_LEN),
+            |buf, _| {
+                if buf.len() != JIKONG_RX_FRAME_LEN {
+                    return None;
                 }
-            }
-            return Ok(None);
-        }
-
-        let _ = self.buffer.try_push(byte);
-        if self.buffer.len() < JIKONG_RX_FRAME_LEN {
-            return Ok(None);
-        }
-
-        let mut raw = [0_u8; JIKONG_RX_FRAME_LEN];
-        raw.copy_from_slice(self.buffer.as_slice());
-        self.buffer.clear();
-
-        if sum8(&raw[..JIKONG_RX_FRAME_LEN - 1]) != raw[JIKONG_RX_FRAME_LEN - 1] {
-            return Err(JikongFrameError::BadChecksum);
-        }
-        Ok(Some(JikongFrame {
-            frame_type: raw[4],
-            raw,
-        }))
+                let mut raw = [0_u8; JIKONG_RX_FRAME_LEN];
+                raw.copy_from_slice(buf);
+                let body = raw.get(..JIKONG_RX_FRAME_LEN - 1)?;
+                let checksum = *raw.get(JIKONG_RX_FRAME_LEN - 1)?;
+                let frame_type = *raw.get(4)?;
+                (sum8(body) == checksum).then_some(JikongFrame { frame_type, raw })
+            },
+        )
     }
 }
 

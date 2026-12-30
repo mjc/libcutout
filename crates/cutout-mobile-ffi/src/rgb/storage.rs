@@ -857,27 +857,11 @@ mod tests {
         assert!(corrupt.store.active_record().is_none());
     }
 
-    fn temp_database_path(label: &str) -> std::path::PathBuf {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock")
-            .as_nanos();
-        std::env::temp_dir().join(format!("cutout-rgb-storage-{label}-{nonce}.sqlite"))
-    }
-
-    fn open_temp_database(path: &std::path::Path) -> Arc<RideDatabaseHandle> {
-        crate::open_ride_database(path.to_string_lossy().into_owned())
-            .expect("open isolated test database")
-    }
-
     #[test]
     fn sqlite_store_round_trips_and_reconciles_legacy_bytes_without_overwriting_existing_row() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let path = temp_database_path("reconcile");
+        let mut temp_db = crate::test_support::TempRideDb::new("cutout-rgb-storage-reconcile");
         {
-            let database = open_temp_database(&path);
+            let database = temp_db.handle();
             assert_eq!(
                 database
                     .rgb_lighting_accessory_store_bytes()
@@ -904,7 +888,7 @@ mod tests {
             );
         }
         {
-            let reopened = open_temp_database(&path);
+            let reopened = temp_db.reopen();
             assert_eq!(
                 reopened
                     .reconcile_rgb_lighting_accessory_store(Some(b"third".to_vec()))
@@ -936,6 +920,5 @@ mod tests {
                 }
             );
         }
-        let _ = std::fs::remove_file(path);
     }
 }

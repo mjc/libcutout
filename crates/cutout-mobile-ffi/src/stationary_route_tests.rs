@@ -260,14 +260,8 @@ fn stale_or_unverified_speed_cannot_release_parked_and_gps_only_stays_independen
 
 #[test]
 fn durable_parked_before_first_gps_blocks_drive_home_after_owner_restart() {
-    let _guard = tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let path = std::env::temp_dir().join(format!(
-        "cutout-stationary-before-gps-{}.sqlite3",
-        Uuid::new_v4()
-    ));
-    let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+    let temp_db = test_support::TempRideDb::new("cutout-stationary-before-gps");
+    let database = temp_db.handle();
     let initial = MobileRideMapCore::with_database(database.clone());
     initial.restore(1_000).unwrap();
     let (session, core, token) = connect_core(initial);
@@ -294,14 +288,8 @@ fn durable_parked_before_first_gps_blocks_drive_home_after_owner_restart() {
 
 #[test]
 fn durable_parked_then_riding_before_gps_preserves_boundary_after_owner_restart() {
-    let _guard = tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let path = std::env::temp_dir().join(format!(
-        "cutout-stationary-moving-before-gps-{}.sqlite3",
-        Uuid::new_v4()
-    ));
-    let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+    let temp_db = test_support::TempRideDb::new("cutout-stationary-moving-before-gps");
+    let database = temp_db.handle();
     let initial = MobileRideMapCore::with_database(database.clone());
     initial.restore(1_000).unwrap();
     let (session, core, token) = connect_core(initial);
@@ -369,9 +357,7 @@ fn retired_wheel_motion_history_cannot_turn_delayed_parked_fixes_into_distance()
 
 #[test]
 fn repeated_parked_frames_keep_transition_time_and_lifecycle_checkpoints_succeed() {
-    let _guard = tests::RIDE_DATABASE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let _guard = test_support::lock_ride_database();
     let path = std::env::temp_dir().join(format!(
         "cutout-stationary-repeated-{}.sqlite3",
         Uuid::new_v4()

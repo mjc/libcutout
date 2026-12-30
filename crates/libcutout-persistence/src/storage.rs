@@ -2015,15 +2015,20 @@ impl std::fmt::Debug for RideDatabase {
     }
 }
 
+/// A queued database command whose durable result can be polled or awaited.
+#[must_use = "poll or wait for the durable database result"]
+#[derive(Debug)]
+pub struct PendingResponse<T> {
+    response: Receiver<Result<T, StorageError>>,
+    consumed: bool,
+}
+
 /// A location write accepted by the bounded database queue but not necessarily committed yet.
 ///
 /// The ticket is deliberately polled rather than awaited so a platform location callback never
 /// has to wait for `SQLite` while holding its recording-state lock.
 #[derive(Debug)]
-pub struct PendingLocationWrite {
-    response: Receiver<Result<LocationWriteResult, StorageError>>,
-    consumed: bool,
-}
+pub struct PendingLocationWrite(PendingResponse<LocationWriteResult>);
 
 /// Queue behavior for one ride-location checkpoint.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2070,28 +2075,13 @@ impl RideLocationCheckpoint {
 }
 
 /// A BMS batch accepted by the bounded database queue but not necessarily committed yet.
-#[must_use = "poll or wait for the durable BMS batch result"]
-#[derive(Debug)]
-pub struct PendingBmsVoltageWrite {
-    response: Receiver<Result<(), StorageError>>,
-    consumed: bool,
-}
+pub type PendingBmsVoltageWrite = PendingResponse<()>;
 
 /// Pollable barrier that completes after every earlier storage command has settled.
-#[must_use = "poll or wait for the ride checkpoint to complete"]
-#[derive(Debug)]
-pub struct PendingRideCheckpoint {
-    response: Receiver<Result<(), StorageError>>,
-    consumed: bool,
-}
+pub type PendingRideCheckpoint = PendingResponse<()>;
 
 /// Pollable durable receipt for one opaque marker replacement or removal.
-#[must_use = "poll or wait for the durable marker mutation"]
-#[derive(Debug)]
-pub struct PendingRideSessionMarkerWrite {
-    response: Receiver<Result<(), StorageError>>,
-    consumed: bool,
-}
+pub type PendingRideSessionMarkerWrite = PendingResponse<()>;
 
 /// Clock-only GPS evidence tied to one unchanged durable route point.
 #[derive(Clone, Copy, Debug)]
@@ -2127,52 +2117,26 @@ pub enum RideLocationObservationCheckpointOutcome {
 }
 
 /// A live music transition accepted by the bounded worker but not yet committed.
-#[must_use = "poll or wait for the durable music event result"]
-#[derive(Debug)]
-pub struct PendingMusicEventWrite {
-    response: Receiver<Result<MusicTimelineRecordResult, StorageError>>,
-    consumed: bool,
-}
+pub type PendingMusicEventWrite = PendingResponse<MusicTimelineRecordResult>;
 
 /// A music-history query accepted by the bounded worker but not yet completed.
-#[must_use = "poll or wait for the music history result"]
-#[derive(Debug)]
-pub struct PendingMusicHistoryRead {
-    response: Receiver<Result<MusicHistory, StorageError>>,
-    consumed: bool,
-}
+pub type PendingMusicHistoryRead = PendingResponse<MusicHistory>;
 
 /// A music-history mutation accepted by the bounded worker but not yet committed.
-#[must_use = "poll or wait for the durable music-history mutation result"]
-#[derive(Debug)]
-pub struct PendingMusicHistoryWrite {
-    response: Receiver<Result<(), StorageError>>,
-    consumed: bool,
-}
+pub type PendingMusicHistoryWrite = PendingResponse<()>;
 
 /// A live ride creation accepted by the bounded database queue but not yet committed.
 #[must_use = "poll or wait for the durable live ride creation result"]
 #[derive(Debug)]
-pub struct PendingLiveRideCreation {
-    response: Receiver<Result<CommittedRideMovingTimeCheckpoint, StorageError>>,
-    consumed: bool,
-}
+pub struct PendingLiveRideCreation(PendingResponse<CommittedRideMovingTimeCheckpoint>);
 
 /// A restore snapshot accepted by the bounded worker but not necessarily loaded yet.
-#[must_use = "poll or wait for the durable ride restore snapshot"]
-#[derive(Debug)]
-pub struct PendingRideRestoreSnapshot {
-    response: Receiver<Result<RideRestoreSnapshot, StorageError>>,
-    consumed: bool,
-}
+pub type PendingRideRestoreSnapshot = PendingResponse<RideRestoreSnapshot>;
 
 /// Lifecycle transition accepted by the bounded SQLite worker but not yet committed.
 #[must_use = "poll or wait for the durable lifecycle transition result"]
 #[derive(Debug)]
-pub struct PendingRideLifecycleTransition {
-    response: Receiver<Result<CommittedRideMovingTimeCheckpoint, StorageError>>,
-    consumed: bool,
-}
+pub struct PendingRideLifecycleTransition(PendingResponse<CommittedRideMovingTimeCheckpoint>);
 
 /// Lifecycle mutation included in an ordered verified-connection admission.
 #[derive(Clone, Debug)]
@@ -2239,12 +2203,7 @@ pub struct VerifiedConnectionAdmissionOutcome {
 }
 
 /// Verified connection admission accepted by the bounded worker but not necessarily committed.
-#[must_use = "poll or wait for the verified connection admission result"]
-#[derive(Debug)]
-pub struct PendingVerifiedConnectionAdmission {
-    response: Receiver<Result<VerifiedConnectionAdmissionOutcome, StorageError>>,
-    consumed: bool,
-}
+pub type PendingVerifiedConnectionAdmission = PendingResponse<VerifiedConnectionAdmissionOutcome>;
 
 /// Durable outcome for one asynchronously appended location.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2724,12 +2683,19 @@ mod spatial_identity_tests {
     }
 }
 
-impl PendingLocationWrite {
-    /// Returns the durable result when the worker has completed the write.
+impl<T> PendingResponse<T> {
+    const fn new(response: Receiver<Result<T, StorageError>>) -> Self {
+        Self {
+            response,
+            consumed: false,
+        }
+    }
+
+    /// Returns the durable result when the worker has completed the command.
     ///
     /// `None` means that the worker is still processing the command. A terminal result is
     /// returned at most once.
-    pub fn try_result(&mut self) -> Option<Result<LocationWriteResult, StorageError>> {
+    pub fn try_result(&mut self) -> Option<Result<T, StorageError>> {
         if self.consumed {
             return None;
         }
@@ -2760,7 +2726,7 @@ impl PendingLocationWrite {
     pub fn wait_result_until(
         &mut self,
         deadline: Instant,
-    ) -> Result<Option<Result<LocationWriteResult, StorageError>>, StorageError> {
+    ) -> Result<Option<Result<T, StorageError>>, StorageError> {
         if self.consumed {
             return Ok(None);
         }
@@ -2778,175 +2744,51 @@ impl PendingLocationWrite {
         }
     }
 
-    /// Waits for this queued write to reach a durable result.
+    /// Waits for this queued command to reach a durable result.
     ///
-    /// This is intended for lifecycle barriers that must settle location writes before changing
-    /// the ride state. The database worker remains the only owner of the `SQLite` connection.
+    /// # Errors
+    ///
+    /// Returns the storage error or [`StorageError::ResponseDropped`] if the worker stops.
+    pub fn wait_result(self) -> Result<T, StorageError> {
+        self.response
+            .recv()
+            .map_err(|_| StorageError::ResponseDropped)?
+    }
+}
+
+impl PendingLocationWrite {
+    /// Returns the durable result when the worker has completed the write.
+    ///
+    /// `None` means that the worker is still processing the command. A terminal result is
+    /// returned at most once.
+    pub fn try_result(&mut self) -> Option<Result<LocationWriteResult, StorageError>> {
+        self.0.try_result()
+    }
+
+    /// Waits for a durable result until a monotonic deadline, consuming a terminal result.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::ResponseDropped`] when the database worker disappears before
+    /// sending a result.
+    pub fn wait_result_until(
+        &mut self,
+        deadline: Instant,
+    ) -> Result<Option<Result<LocationWriteResult, StorageError>>, StorageError> {
+        self.0.wait_result_until(deadline)
+    }
+
+    /// Waits for this queued write to reach a durable result.
     ///
     /// # Errors
     ///
     /// Returns [`StorageError::ResponseDropped`] when the database worker disappears before
     /// sending a result.
     pub fn wait_result(self) -> Result<Result<LocationWriteResult, StorageError>, StorageError> {
-        self.response
+        self.0
+            .response
             .recv()
             .map_err(|_| StorageError::ResponseDropped)
-    }
-}
-
-impl PendingBmsVoltageWrite {
-    /// Returns the durable result when the worker has completed the write.
-    ///
-    /// `None` means that the worker is still processing the batch. A terminal result is returned
-    /// at most once.
-    pub fn try_result(&mut self) -> Option<Result<(), StorageError>> {
-        if self.consumed {
-            return None;
-        }
-        match self.response.try_recv() {
-            Ok(result) => {
-                self.consumed = true;
-                Some(result)
-            }
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.consumed = true;
-                Some(Err(StorageError::ResponseDropped))
-            }
-        }
-    }
-
-    /// Waits for the durable BMS batch result.
-    ///
-    /// Lifecycle barriers may wait for this result; platform callbacks should use
-    /// [`Self::try_result`] instead.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StorageError::ResponseDropped`] when the database worker disappears before
-    /// sending a result.
-    pub fn wait_result(self) -> Result<(), StorageError> {
-        self.response
-            .recv()
-            .map_err(|_| StorageError::ResponseDropped)?
-    }
-}
-
-impl PendingRideCheckpoint {
-    /// Returns the barrier result when all earlier worker commands have settled.
-    ///
-    /// `None` means that the worker has not reached this barrier yet. A terminal result is
-    /// returned at most once.
-    pub fn try_result(&mut self) -> Option<Result<(), StorageError>> {
-        if self.consumed {
-            return None;
-        }
-        match self.response.try_recv() {
-            Ok(result) => {
-                self.consumed = true;
-                Some(result)
-            }
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.consumed = true;
-                Some(Err(StorageError::ResponseDropped))
-            }
-        }
-    }
-
-    /// Waits for all earlier storage commands to settle.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StorageError::ResponseDropped`] if the worker disappears before reaching the
-    /// barrier, or the first error reported by an earlier queued command.
-    pub fn wait_result(self) -> Result<(), StorageError> {
-        self.response
-            .recv()
-            .map_err(|_| StorageError::ResponseDropped)?
-    }
-}
-
-impl PendingRideSessionMarkerWrite {
-    /// Returns the durable result once; `None` means the worker is still busy.
-    pub fn try_result(&mut self) -> Option<Result<(), StorageError>> {
-        if self.consumed {
-            return None;
-        }
-        match self.response.try_recv() {
-            Ok(result) => {
-                self.consumed = true;
-                Some(result)
-            }
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.consumed = true;
-                Some(Err(StorageError::ResponseDropped))
-            }
-        }
-    }
-}
-
-impl PendingMusicEventWrite {
-    /// Returns the durable result when the worker has completed the event.
-    ///
-    /// `None` means that the worker is still processing the command. A terminal result is
-    /// returned at most once.
-    pub fn try_result(&mut self) -> Option<Result<MusicTimelineRecordResult, StorageError>> {
-        if self.consumed {
-            return None;
-        }
-        match self.response.try_recv() {
-            Ok(result) => {
-                self.consumed = true;
-                Some(result)
-            }
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.consumed = true;
-                Some(Err(StorageError::ResponseDropped))
-            }
-        }
-    }
-}
-
-impl PendingMusicHistoryRead {
-    /// Returns the durable history when the worker has completed the query.
-    pub fn try_result(&mut self) -> Option<Result<MusicHistory, StorageError>> {
-        if self.consumed {
-            return None;
-        }
-        match self.response.try_recv() {
-            Ok(result) => {
-                self.consumed = true;
-                Some(result)
-            }
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.consumed = true;
-                Some(Err(StorageError::ResponseDropped))
-            }
-        }
-    }
-}
-
-impl PendingMusicHistoryWrite {
-    /// Returns the durable mutation result when the worker has completed it.
-    pub fn try_result(&mut self) -> Option<Result<(), StorageError>> {
-        if self.consumed {
-            return None;
-        }
-        match self.response.try_recv() {
-            Ok(result) => {
-                self.consumed = true;
-                Some(result)
-            }
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.consumed = true;
-                Some(Err(StorageError::ResponseDropped))
-            }
-        }
     }
 }
 
@@ -2961,20 +2803,7 @@ impl PendingLiveRideCreation {
     pub fn try_committed_result(
         &mut self,
     ) -> Option<Result<CommittedRideMovingTimeCheckpoint, StorageError>> {
-        if self.consumed {
-            return None;
-        }
-        match self.response.try_recv() {
-            Ok(result) => {
-                self.consumed = true;
-                Some(result)
-            }
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.consumed = true;
-                Some(Err(StorageError::ResponseDropped))
-            }
-        }
+        self.0.try_result()
     }
 
     /// Waits for the durable ride-creation result.
@@ -2993,40 +2822,7 @@ impl PendingLiveRideCreation {
     ///
     /// Returns the storage error or [`StorageError::ResponseDropped`] if the worker stops.
     pub fn wait_committed_result(self) -> Result<CommittedRideMovingTimeCheckpoint, StorageError> {
-        self.response
-            .recv()
-            .map_err(|_| StorageError::ResponseDropped)?
-    }
-}
-
-impl PendingRideRestoreSnapshot {
-    /// Returns the restore snapshot when the worker has completed its query.
-    pub fn try_result(&mut self) -> Option<Result<RideRestoreSnapshot, StorageError>> {
-        if self.consumed {
-            return None;
-        }
-        match self.response.try_recv() {
-            Ok(result) => {
-                self.consumed = true;
-                Some(result)
-            }
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.consumed = true;
-                Some(Err(StorageError::ResponseDropped))
-            }
-        }
-    }
-
-    /// Waits for the worker's restore snapshot query to finish.
-    ///
-    /// # Errors
-    ///
-    /// Returns the query error or [`StorageError::ResponseDropped`] if the worker stops.
-    pub fn wait_result(self) -> Result<RideRestoreSnapshot, StorageError> {
-        self.response
-            .recv()
-            .map_err(|_| StorageError::ResponseDropped)?
+        self.0.wait_result()
     }
 }
 
@@ -3041,20 +2837,7 @@ impl PendingRideLifecycleTransition {
     pub fn try_committed_result(
         &mut self,
     ) -> Option<Result<CommittedRideMovingTimeCheckpoint, StorageError>> {
-        if self.consumed {
-            return None;
-        }
-        match self.response.try_recv() {
-            Ok(result) => {
-                self.consumed = true;
-                Some(result)
-            }
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.consumed = true;
-                Some(Err(StorageError::ResponseDropped))
-            }
-        }
+        self.0.try_result()
     }
 
     /// Waits for the committed lifecycle transition result.
@@ -3075,48 +2858,7 @@ impl PendingRideLifecycleTransition {
     ///
     /// Returns the storage error or [`StorageError::ResponseDropped`] if the worker stops.
     pub fn wait_committed_result(self) -> Result<CommittedRideMovingTimeCheckpoint, StorageError> {
-        self.response
-            .recv()
-            .map_err(|_| StorageError::ResponseDropped)?
-    }
-}
-
-impl PendingVerifiedConnectionAdmission {
-    /// Returns the admission result when the worker completes this command.
-    ///
-    /// `None` means that the command is still queued or executing. A terminal result is returned
-    /// at most once.
-    pub fn try_result(
-        &mut self,
-    ) -> Option<Result<VerifiedConnectionAdmissionOutcome, StorageError>> {
-        if self.consumed {
-            return None;
-        }
-        match self.response.try_recv() {
-            Ok(result) => {
-                self.consumed = true;
-                Some(result)
-            }
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.consumed = true;
-                Some(Err(StorageError::ResponseDropped))
-            }
-        }
-    }
-
-    /// Waits for the ordered connection admission result.
-    ///
-    /// Platform callbacks should use [`Self::try_result`] rather than waiting.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StorageError::ResponseDropped`] when the worker exits before replying, or the
-    /// storage error produced by the command.
-    pub fn wait_result(self) -> Result<VerifiedConnectionAdmissionOutcome, StorageError> {
-        self.response
-            .recv()
-            .map_err(|_| StorageError::ResponseDropped)?
+        self.0.wait_result()
     }
 }
 
@@ -3399,10 +3141,7 @@ impl RideDatabase {
             music_history_policy,
             reply,
         })?;
-        Ok(PendingLiveRideCreation {
-            response,
-            consumed: false,
-        })
+        Ok(PendingLiveRideCreation(PendingResponse::new(response)))
     }
 
     /// Queues a barrier behind all work already submitted to the database worker.
@@ -3417,10 +3156,7 @@ impl RideDatabase {
     pub fn queue_ride_checkpoint(&self) -> Result<PendingRideCheckpoint, StorageError> {
         let (reply, response) = response_channel();
         self.enqueue(Command::RideCheckpoint { reply })?;
-        Ok(PendingRideCheckpoint {
-            response,
-            consumed: false,
-        })
+        Ok(PendingResponse::new(response))
     }
 
     /// Waits for capacity and for every preceding worker command to finish.
@@ -3724,10 +3460,7 @@ impl RideDatabase {
     ) -> Result<PendingBmsVoltageWrite, StorageError> {
         let (reply, response) = response_channel();
         self.enqueue(Command::RecordBmsVoltageSamples { samples, reply })?;
-        Ok(PendingBmsVoltageWrite {
-            response,
-            consumed: false,
-        })
+        Ok(PendingResponse::new(response))
     }
 
     /// Queues verified-device history, policy, lifecycle, and metadata as one worker transaction.
@@ -3820,10 +3553,7 @@ impl RideDatabase {
             unselected_metadata,
             reply,
         })?;
-        Ok(PendingVerifiedConnectionAdmission {
-            response,
-            consumed: false,
-        })
+        Ok(PendingResponse::new(response))
     }
 
     /// Stores the selected platform-local device identifier.
@@ -4433,10 +4163,7 @@ impl RideDatabase {
             policy,
             reply,
         })?;
-        Ok(PendingMusicHistoryWrite {
-            response,
-            consumed: false,
-        })
+        Ok(PendingResponse::new(response))
     }
 
     /// Queues a bounded music-history deletion without waiting for SQLite.
@@ -4450,10 +4177,7 @@ impl RideDatabase {
     ) -> Result<PendingMusicHistoryWrite, StorageError> {
         let (reply, response) = response_channel();
         self.enqueue(Command::DeleteMusicHistory { ride_id, reply })?;
-        Ok(PendingMusicHistoryWrite {
-            response,
-            consumed: false,
-        })
+        Ok(PendingResponse::new(response))
     }
 
     /// Atomically admits a live transition using durable privacy, sequence, and observation state.
@@ -4507,10 +4231,7 @@ impl RideDatabase {
             event,
             reply,
         })?;
-        Ok(PendingMusicEventWrite {
-            response,
-            consumed: false,
-        })
+        Ok(PendingResponse::new(response))
     }
 
     /// Queues one music-history query without waiting for the SQLite worker.
@@ -4524,10 +4245,7 @@ impl RideDatabase {
     ) -> Result<PendingMusicHistoryRead, StorageError> {
         let (reply, response) = response_channel();
         self.enqueue(Command::MusicHistory { ride_id, reply })?;
-        Ok(PendingMusicHistoryRead {
-            response,
-            consumed: false,
-        })
+        Ok(PendingResponse::new(response))
     }
 
     /// Loads history status and events together through the canonical worker.
@@ -5123,10 +4841,7 @@ impl RideDatabase {
             mpsc::TrySendError::Disconnected(_) => StorageError::WorkerStopped,
         })?;
         self.maintenance_demand.fetch_add(1, Ordering::AcqRel);
-        Ok(PendingRideSessionMarkerWrite {
-            response,
-            consumed: false,
-        })
+        Ok(PendingResponse::new(response))
     }
 
     pub(crate) fn recover_marker_worker(&self) -> Result<Self, StorageError> {
@@ -5806,10 +5521,9 @@ impl RideDatabase {
             last_telemetry_at_ms,
             reply,
         })?;
-        Ok(PendingRideLifecycleTransition {
+        Ok(PendingRideLifecycleTransition(PendingResponse::new(
             response,
-            consumed: false,
-        })
+        )))
     }
 
     fn transition_blocking_with_timestamp(
@@ -6085,10 +5799,7 @@ impl RideDatabase {
             LocationQueueMode::Bounded => self.enqueue(command)?,
             LocationQueueMode::WaitForCapacity => self.enqueue_blocking(command)?,
         }
-        Ok(PendingLocationWrite {
-            response,
-            consumed: false,
-        })
+        Ok(PendingLocationWrite(PendingResponse::new(response)))
     }
 
     /// Appends one synchronized vehicle/battery observation synchronously through the database worker.
@@ -6136,10 +5847,7 @@ impl RideDatabase {
             release,
             reply,
         })?;
-        Ok(PendingLocationWrite {
-            response,
-            consumed: false,
-        })
+        Ok(PendingLocationWrite(PendingResponse::new(response)))
     }
 
     /// Enqueues a location and deliberately loses its terminal response after worker failure.
@@ -6154,10 +5862,7 @@ impl RideDatabase {
     ) -> Result<PendingLocationWrite, StorageError> {
         let (reply, response) = response_channel();
         self.enqueue(Command::AppendLocationWithWorkerFailure { entered, reply })?;
-        Ok(PendingLocationWrite {
-            response,
-            consumed: false,
-        })
+        Ok(PendingLocationWrite(PendingResponse::new(response)))
     }
 
     /// Loads the durable summary projection for one ride.
@@ -6295,10 +6000,7 @@ impl RideDatabase {
     pub fn queue_restore_snapshot(&self) -> Result<PendingRideRestoreSnapshot, StorageError> {
         let (reply, response) = response_channel();
         self.enqueue(Command::RestoreSnapshot { reply })?;
-        Ok(PendingRideRestoreSnapshot {
-            response,
-            consumed: false,
-        })
+        Ok(PendingResponse::new(response))
     }
 
     /// Lists one bounded page of visible rides in stable newest-first order.
@@ -9136,6 +8838,27 @@ mod sqlite_canonical_pevcap_tests {
     }
 
     #[cfg(unix)]
+    fn wait_for_archive_worker(database_path: &Path, digest: &str) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let completed: bool = Connection::open(database_path)
+                .unwrap()
+                .query_row(
+                    "SELECT artifact_complete AND artifact_digest = ?1
+                     FROM storage_normalization_progress WHERE singleton = 1",
+                    [digest],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            if completed {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    #[cfg(unix)]
     #[test]
     fn legacy_archive_worker_preserves_symlink_and_external_bytes() {
         use cutout_core::{
@@ -9174,8 +8897,8 @@ mod sqlite_canonical_pevcap_tests {
         let receipt = database
             .confirm_pevcap_import(&preview, 1_700_000_000_001)
             .unwrap();
-        let managed_directory = pevcap_import_directory(&canonical_database_path);
-        let legacy_path = managed_directory.join(format!("{}.jsonl", receipt.artifact_digest));
+        let legacy_path = pevcap_import_directory(&canonical_database_path)
+            .join(format!("{}.jsonl", receipt.artifact_digest));
         let external_path = directory.path().join("external.jsonl");
         fs::write(&external_path, b"outside managed storage").unwrap();
         symlink(&external_path, &legacy_path).unwrap();
@@ -9195,7 +8918,6 @@ mod sqlite_canonical_pevcap_tests {
             .unwrap();
         assert_eq!(PathBuf::from(stored_path), legacy_path);
         drop(connection);
-
         let duplicate_preview = database
             .preflight_pevcap(&source_path, PevcapEncoding::Jsonl)
             .unwrap();
@@ -9205,31 +8927,22 @@ mod sqlite_canonical_pevcap_tests {
                 .unwrap()
                 .duplicate
         );
-        let digest = receipt.artifact_digest.clone();
+        let digest = receipt.artifact_digest;
         database.shutdown().unwrap();
         Connection::open(&database_path)
             .unwrap()
-            .execute_batch("DROP TABLE storage_normalization_progress; PRAGMA user_version = 57;")
+            .execute_batch(
+                "UPDATE storage_normalization_progress
+                 SET artifact_digest = NULL, artifact_complete = 0,
+                     compaction_pending = 0, compaction_complete = 0
+                 WHERE singleton = 1;",
+            )
             .unwrap();
         let reopened = RideDatabase::open(&database_path).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let mut completed = false;
-        while Instant::now() < deadline {
-            let connection = Connection::open(&database_path).unwrap();
-            completed = connection
-                .query_row(
-                    "SELECT artifact_complete AND artifact_digest = ?1
-                     FROM storage_normalization_progress WHERE singleton = 1",
-                    [&digest],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            if completed {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(completed, "archive worker advances past the unsafe symlink");
+        assert!(
+            wait_for_archive_worker(&database_path, &digest),
+            "archive worker advances past the unsafe symlink"
+        );
         assert!(
             fs::symlink_metadata(&legacy_path)
                 .unwrap()
@@ -12935,63 +12648,55 @@ fn load_summary_with_duration(
     Ok((ride.summary(), ride.duration_milliseconds()))
 }
 
+const RIDE_SUMMARY_COLUMNS: &str = "rides.point_count, rides.distance_mm,
+    (SELECT COUNT(*) FROM ride_segments WHERE ride_id = rides.id AND point_count > 0),
+    rides.candidate_vehicle, rides.associated_vehicle, rides.associated_at_ms,
+    rides.last_telemetry_at_ms,
+    candidate_device.display_name, associated_device.display_name,
+    (SELECT COUNT(*) FROM ride_segments
+     WHERE ride_id = rides.id AND point_count > 0 AND start_reason = 'background_gap'),
+    rides.last_location_observed_monotonic_ms, rides.last_location_observed_wall_clock_ms,
+    rides.motion_parked, rides.motion_observed_monotonic_ms, rides.stationary_latitude_e7,
+    rides.stationary_longitude_e7, rides.stationary_horizontal_accuracy_mm, rides.last_stationary_motion_monotonic_ms,
+    rides.last_recorded_point_duration_ms,
+    rides.moving_time_revision, rides.moving_time_ms, rides.moving_time_observed_ms,
+    rides.moving_time_unknown_ms, rides.moving_time_cursor_ms,
+    rides.moving_time_phone_speed_mm_s, rides.moving_time_phone_source_ms,
+    rides.moving_time_vehicle_speed_mm_s, rides.moving_time_vehicle_source_ms,
+    rides.moving_time_phone_watermark_ms, rides.moving_time_vehicle_watermark_ms,
+    rides.moving_time_incomplete_history, rides.moving_time_availability,
+    rides.last_recorded_point_moving_time_ms,
+    rides.last_recorded_point_moving_observed_ms,
+    rides.last_recorded_point_moving_unknown_ms,
+    rides.last_recorded_point_moving_availability,
+    rides.elapsed_time_ms, rides.elapsed_time_anchor_ms,
+    rides.elapsed_time_running, rides.elapsed_time_partial,
+    rides.last_recorded_point_elapsed_time_ms,
+    rides.last_recorded_point_elapsed_partial";
+
+fn ride_summary_select(where_clause: &str) -> String {
+    format!(
+        "SELECT rides.id, rides.source, rides.state, rides.created_at_ms,
+                rides.monotonic_created_at_ms, rides.monotonic_last_event_ms,
+                rides.paused_at_ms, rides.paused_duration_ms,
+                rides.completed_duration_ms, rides.updated_at_ms,
+                {RIDE_DURATION_MS_SQL},
+                {RIDE_SUMMARY_COLUMNS}
+         FROM rides
+         LEFT JOIN devices AS associated_device
+             ON associated_device.platform_identifier = rides.associated_vehicle
+         LEFT JOIN devices AS candidate_device
+             ON candidate_device.platform_identifier = rides.candidate_vehicle
+         {where_clause}"
+    )
+}
+
 fn find_ride(connection: &Connection, ride_id: RideId) -> Result<Option<RideRecord>, StorageError> {
     connection
         .query_row(
-            "SELECT id, source, state, created_at_ms, monotonic_created_at_ms,
-                    monotonic_last_event_ms, paused_at_ms, paused_duration_ms,
-                    completed_duration_ms, updated_at_ms,
-                    CASE
-                        WHEN state IN ('stopped', 'interrupted', 'saved', 'discarded', 'imported')
-                            THEN completed_duration_ms
-                        WHEN monotonic_created_at_ms IS NOT NULL
-                            AND monotonic_last_event_ms IS NOT NULL
-                            THEN MAX(0, monotonic_last_event_ms - monotonic_created_at_ms
-                                - paused_duration_ms
-                                - CASE WHEN state = 'paused' AND paused_at_ms IS NOT NULL
-                                    THEN monotonic_last_event_ms - paused_at_ms ELSE 0 END)
-                        WHEN (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id)
-                                 IS NULL
-                            OR (monotonic_created_at_ms IS NOT NULL
-                                AND (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id)
-                                    < monotonic_created_at_ms)
-                            THEN 0
-                        WHEN monotonic_created_at_ms IS NOT NULL
-                            THEN (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id)
-                                 - monotonic_created_at_ms
-                        ELSE (SELECT MAX(monotonic_ms) - MIN(monotonic_ms)
-                              FROM ride_points WHERE ride_id = rides.id)
-                    END,
-                    point_count, distance_mm,
-                    (SELECT COUNT(*) FROM ride_segments
-                     WHERE ride_id = rides.id AND point_count > 0),
-                    candidate_vehicle, associated_vehicle, associated_at_ms, last_telemetry_at_ms,
-                    (SELECT display_name FROM devices
-                     WHERE platform_identifier = rides.candidate_vehicle),
-                    (SELECT display_name FROM devices
-                     WHERE platform_identifier = rides.associated_vehicle),
-                    (SELECT COUNT(*) FROM ride_segments
-                     WHERE ride_id = rides.id AND point_count > 0 AND start_reason = 'background_gap'),
-                    rides.last_location_observed_monotonic_ms, rides.last_location_observed_wall_clock_ms,
-                    rides.motion_parked, rides.motion_observed_monotonic_ms, rides.stationary_latitude_e7,
-                    rides.stationary_longitude_e7, rides.stationary_horizontal_accuracy_mm, rides.last_stationary_motion_monotonic_ms,
-                    rides.last_recorded_point_duration_ms,
-                    rides.moving_time_revision, rides.moving_time_ms, rides.moving_time_observed_ms,
-                    rides.moving_time_unknown_ms, rides.moving_time_cursor_ms,
-                    rides.moving_time_phone_speed_mm_s, rides.moving_time_phone_source_ms,
-                    rides.moving_time_vehicle_speed_mm_s, rides.moving_time_vehicle_source_ms,
-                    rides.moving_time_phone_watermark_ms, rides.moving_time_vehicle_watermark_ms,
-                    rides.moving_time_incomplete_history, rides.moving_time_availability,
-                    rides.last_recorded_point_moving_time_ms,
-                    rides.last_recorded_point_moving_observed_ms,
-                    rides.last_recorded_point_moving_unknown_ms,
-                    rides.last_recorded_point_moving_availability,
-                    rides.elapsed_time_ms, rides.elapsed_time_anchor_ms,
-                    rides.elapsed_time_running, rides.elapsed_time_partial,
-                    rides.last_recorded_point_elapsed_time_ms,
-                    rides.last_recorded_point_elapsed_partial
-             FROM rides
-             WHERE state NOT IN ('draft', 'discarded') AND id = ?1",
+            &ride_summary_select(
+                "WHERE rides.state NOT IN ('draft', 'discarded') AND rides.id = ?1",
+            ),
             params![ride_id.uuid().to_string()],
             ride_record_from_row,
         )
@@ -13084,61 +12789,11 @@ fn history_filter_predicates(
 fn newest_recoverable_ride(connection: &Connection) -> Result<Option<RideRecord>, StorageError> {
     connection
         .query_row(
-            "SELECT id, source, state, created_at_ms, monotonic_created_at_ms,
-                    monotonic_last_event_ms, paused_at_ms, paused_duration_ms,
-                    completed_duration_ms, updated_at_ms,
-                    CASE
-                        WHEN state IN ('stopped', 'interrupted', 'saved', 'discarded')
-                            THEN completed_duration_ms
-                        WHEN monotonic_created_at_ms IS NOT NULL
-                            AND monotonic_last_event_ms IS NOT NULL
-                            THEN MAX(0, monotonic_last_event_ms - monotonic_created_at_ms
-                                - paused_duration_ms
-                                - CASE WHEN state = 'paused' AND paused_at_ms IS NOT NULL
-                                    THEN monotonic_last_event_ms - paused_at_ms ELSE 0 END)
-                        WHEN (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id)
-                                 IS NULL
-                            OR (monotonic_created_at_ms IS NOT NULL
-                                AND (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id)
-                                    < monotonic_created_at_ms)
-                            THEN 0
-                        WHEN monotonic_created_at_ms IS NOT NULL
-                            THEN (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id)
-                                 - monotonic_created_at_ms
-                        ELSE (SELECT MAX(monotonic_ms) - MIN(monotonic_ms)
-                              FROM ride_points WHERE ride_id = rides.id)
-                    END,
-                    point_count, distance_mm,
-                    (SELECT COUNT(*) FROM ride_segments WHERE ride_id = rides.id AND point_count > 0),
-                    candidate_vehicle, associated_vehicle, associated_at_ms, last_telemetry_at_ms,
-                    (SELECT display_name FROM devices
-                     WHERE platform_identifier = rides.candidate_vehicle),
-                    (SELECT display_name FROM devices
-                     WHERE platform_identifier = rides.associated_vehicle),
-                    (SELECT COUNT(*) FROM ride_segments
-                     WHERE ride_id = rides.id AND point_count > 0 AND start_reason = 'background_gap'),
-                    rides.last_location_observed_monotonic_ms, rides.last_location_observed_wall_clock_ms,
-                    rides.motion_parked, rides.motion_observed_monotonic_ms, rides.stationary_latitude_e7,
-                    rides.stationary_longitude_e7, rides.stationary_horizontal_accuracy_mm, rides.last_stationary_motion_monotonic_ms,
-                    rides.last_recorded_point_duration_ms,
-                    rides.moving_time_revision, rides.moving_time_ms, rides.moving_time_observed_ms,
-                    rides.moving_time_unknown_ms, rides.moving_time_cursor_ms,
-                    rides.moving_time_phone_speed_mm_s, rides.moving_time_phone_source_ms,
-                    rides.moving_time_vehicle_speed_mm_s, rides.moving_time_vehicle_source_ms,
-                    rides.moving_time_phone_watermark_ms, rides.moving_time_vehicle_watermark_ms,
-                    rides.moving_time_incomplete_history, rides.moving_time_availability,
-                    rides.last_recorded_point_moving_time_ms,
-                    rides.last_recorded_point_moving_observed_ms,
-                    rides.last_recorded_point_moving_unknown_ms,
-                    rides.last_recorded_point_moving_availability,
-                    rides.elapsed_time_ms, rides.elapsed_time_anchor_ms,
-                    rides.elapsed_time_running, rides.elapsed_time_partial,
-                    rides.last_recorded_point_elapsed_time_ms,
-                    rides.last_recorded_point_elapsed_partial
-             FROM rides
-             WHERE state IN ('active', 'paused', 'interrupted')
-             ORDER BY created_at_ms DESC, id DESC
-             LIMIT 1",
+            &ride_summary_select(
+                "WHERE rides.state IN ('active', 'paused', 'interrupted')
+                 ORDER BY rides.created_at_ms DESC, rides.id DESC
+                 LIMIT 1",
+            ),
             [],
             ride_record_from_row,
         )
@@ -13277,10 +12932,6 @@ fn load_ride_restore_snapshot(
     })
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "bounded SQL projection and cursor handling"
-)]
 fn list_rides(
     connection: &Connection,
     cursor: Option<RideCursor>,
@@ -13289,42 +12940,9 @@ fn list_rides(
 ) -> Result<RidePage, StorageError> {
     let fetch_limit = i64::from(limit.get()) + 1;
     let (filters_sql, mut parameters) = history_filter_predicates(query, 1);
-    let base_sql = format!("SELECT rides.id, rides.source, rides.state, rides.created_at_ms,
-                           rides.monotonic_created_at_ms, rides.monotonic_last_event_ms,
-                           rides.paused_at_ms, rides.paused_duration_ms,
-                           rides.completed_duration_ms, rides.updated_at_ms,
-                           {RIDE_DURATION_MS_SQL},
-                           rides.point_count, rides.distance_mm,
-                           (SELECT COUNT(*) FROM ride_segments WHERE ride_id = rides.id AND point_count > 0),
-                           rides.candidate_vehicle, rides.associated_vehicle, rides.associated_at_ms,
-                           rides.last_telemetry_at_ms,
-                           candidate_device.display_name, associated_device.display_name,
-                           (SELECT COUNT(*) FROM ride_segments
-                            WHERE ride_id = rides.id AND point_count > 0 AND start_reason = 'background_gap'),
-                    rides.last_location_observed_monotonic_ms, rides.last_location_observed_wall_clock_ms,
-                    rides.motion_parked, rides.motion_observed_monotonic_ms, rides.stationary_latitude_e7,
-                    rides.stationary_longitude_e7, rides.stationary_horizontal_accuracy_mm, rides.last_stationary_motion_monotonic_ms,
-                    rides.last_recorded_point_duration_ms,
-                    rides.moving_time_revision, rides.moving_time_ms, rides.moving_time_observed_ms,
-                    rides.moving_time_unknown_ms, rides.moving_time_cursor_ms,
-                    rides.moving_time_phone_speed_mm_s, rides.moving_time_phone_source_ms,
-                    rides.moving_time_vehicle_speed_mm_s, rides.moving_time_vehicle_source_ms,
-                    rides.moving_time_phone_watermark_ms, rides.moving_time_vehicle_watermark_ms,
-                    rides.moving_time_incomplete_history, rides.moving_time_availability,
-                    rides.last_recorded_point_moving_time_ms,
-                    rides.last_recorded_point_moving_observed_ms,
-                    rides.last_recorded_point_moving_unknown_ms,
-                    rides.last_recorded_point_moving_availability,
-                    rides.elapsed_time_ms, rides.elapsed_time_anchor_ms,
-                    rides.elapsed_time_running, rides.elapsed_time_partial,
-                    rides.last_recorded_point_elapsed_time_ms,
-                    rides.last_recorded_point_elapsed_partial
-                    FROM rides
-                    LEFT JOIN devices AS associated_device
-                        ON associated_device.platform_identifier = rides.associated_vehicle
-                    LEFT JOIN devices AS candidate_device
-                        ON candidate_device.platform_identifier = rides.candidate_vehicle
-                    WHERE rides.state NOT IN ('draft', 'discarded'){filters_sql}");
+    let base_sql = ride_summary_select(&format!(
+        "WHERE rides.state NOT IN ('draft', 'discarded'){filters_sql}"
+    ));
     let mut rides = Vec::new();
     if let Some(cursor) = cursor {
         let cursor_created_at_parameter = parameters.len() + 1;

@@ -145,87 +145,32 @@ pub enum MobileRgbLightingRecordError {
     InvalidState,
 }
 
-impl From<CoreRgbLightingRecordError> for MobileRgbLightingRecordError {
-    fn from(error: CoreRgbLightingRecordError) -> Self {
-        match error {
-            CoreRgbLightingRecordError::InvalidEncoding => Self::InvalidEncoding,
-            CoreRgbLightingRecordError::UnsupportedVersion => Self::UnsupportedVersion,
-            CoreRgbLightingRecordError::InvalidText => Self::InvalidText,
-            CoreRgbLightingRecordError::InvalidProfile => Self::InvalidProfile,
-            CoreRgbLightingRecordError::InvalidProfileVersion => Self::InvalidProfileVersion,
-            CoreRgbLightingRecordError::TooManyPresets => Self::TooManyPresets,
-            CoreRgbLightingRecordError::DuplicatePreset => Self::DuplicatePreset,
-            CoreRgbLightingRecordError::InvalidState => Self::InvalidState,
-        }
-    }
-}
+mirror_unit_enum!(CoreRgbLightingRecordError => MobileRgbLightingRecordError { InvalidEncoding, UnsupportedVersion, InvalidText, InvalidProfile, InvalidProfileVersion, TooManyPresets, DuplicatePreset, InvalidState });
 
-impl From<MobileRgbLightingProfileKindDto> for RgbLightingProfileKind {
-    fn from(profile: MobileRgbLightingProfileKindDto) -> Self {
-        match profile {
-            MobileRgbLightingProfileKindDto::MelkOc21 => Self::MelkOc21,
-        }
-    }
-}
+mirror_unit_enum_bi!(
+    MobileRgbLightingProfileKindDto,
+    RgbLightingProfileKind { MelkOc21 }
+);
 
-impl From<RgbLightingProfileKind> for MobileRgbLightingProfileKindDto {
-    fn from(profile: RgbLightingProfileKind) -> Self {
-        match profile {
-            RgbLightingProfileKind::MelkOc21 => Self::MelkOc21,
-        }
+mirror_unit_enum_bi!(
+    MobileRgbLightingConfirmationStateDto,
+    CoreRgbLightingConfirmationState {
+        Unknown,
+        Confirmed,
+        Unconfirmed
     }
-}
+);
 
-impl From<MobileRgbLightingConfirmationStateDto> for CoreRgbLightingConfirmationState {
-    fn from(state: MobileRgbLightingConfirmationStateDto) -> Self {
-        match state {
-            MobileRgbLightingConfirmationStateDto::Unknown => Self::Unknown,
-            MobileRgbLightingConfirmationStateDto::Confirmed => Self::Confirmed,
-            MobileRgbLightingConfirmationStateDto::Unconfirmed => Self::Unconfirmed,
-        }
-    }
-}
+mirror_unit_enum!(MobileRgbLightingPartialStateDto => CoreRgbLightingPartialState { Power, Color, Brightness, EffectSpeed });
 
-impl From<CoreRgbLightingConfirmationState> for MobileRgbLightingConfirmationStateDto {
-    fn from(state: CoreRgbLightingConfirmationState) -> Self {
-        match state {
-            CoreRgbLightingConfirmationState::Unknown => Self::Unknown,
-            CoreRgbLightingConfirmationState::Confirmed => Self::Confirmed,
-            CoreRgbLightingConfirmationState::Unconfirmed => Self::Unconfirmed,
-        }
+mirror_unit_enum_bi!(
+    MobileRgbLightingConnectionStateDto,
+    CoreRgbLightingConnectionState {
+        Unknown,
+        Disconnected,
+        Ready
     }
-}
-
-impl From<MobileRgbLightingPartialStateDto> for CoreRgbLightingPartialState {
-    fn from(state: MobileRgbLightingPartialStateDto) -> Self {
-        match state {
-            MobileRgbLightingPartialStateDto::Power => Self::Power,
-            MobileRgbLightingPartialStateDto::Color => Self::Color,
-            MobileRgbLightingPartialStateDto::Brightness => Self::Brightness,
-            MobileRgbLightingPartialStateDto::EffectSpeed => Self::EffectSpeed,
-        }
-    }
-}
-
-impl From<MobileRgbLightingConnectionStateDto> for CoreRgbLightingConnectionState {
-    fn from(state: MobileRgbLightingConnectionStateDto) -> Self {
-        match state {
-            MobileRgbLightingConnectionStateDto::Unknown => Self::Unknown,
-            MobileRgbLightingConnectionStateDto::Disconnected => Self::Disconnected,
-            MobileRgbLightingConnectionStateDto::Ready => Self::Ready,
-        }
-    }
-}
-
-impl From<CoreRgbLightingConnectionState> for MobileRgbLightingConnectionStateDto {
-    fn from(state: CoreRgbLightingConnectionState) -> Self {
-        match state {
-            CoreRgbLightingConnectionState::Unknown => Self::Unknown,
-            CoreRgbLightingConnectionState::Disconnected => Self::Disconnected,
-            CoreRgbLightingConnectionState::Ready => Self::Ready,
-        }
-    }
-}
+);
 
 impl TryFrom<MobileMelkLightingRestoreStateDto> for RgbLightingRequestedState {
     type Error = MobileRgbLightingRecordError;

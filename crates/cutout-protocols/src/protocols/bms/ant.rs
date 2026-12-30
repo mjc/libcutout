@@ -101,44 +101,18 @@ impl AntFrameReassembler {
     ///
     /// Returns [`AntFrameError::InvalidFrame`] if a completed frame fails length, tail, or CRC validation.
     pub fn feed_byte(&mut self, byte: u8) -> Result<Option<AntFrame>, AntFrameError> {
-        if self.buffer.is_empty() {
-            if byte == ANT_HEAD[0] {
-                let _ = self.buffer.try_push(byte);
-            }
-            return Ok(None);
-        }
-
-        if self.buffer.len() == 1 {
-            if byte == ANT_HEAD[1] {
-                let _ = self.buffer.try_push(byte);
-            } else {
-                self.buffer.clear();
-                if byte == ANT_HEAD[0] {
-                    let _ = self.buffer.try_push(byte);
-                }
-            }
-            return Ok(None);
-        }
-
-        let _ = self.buffer.try_push(byte);
-        let Some(&payload_len) = self.buffer.get(5) else {
-            return Ok(None);
-        };
-        let expected_len = ANT_MIN_LEN.saturating_add(usize::from(payload_len));
-        if expected_len > ANT_MAX_LEN {
-            self.buffer.clear();
-            return Err(AntFrameError::InvalidFrame);
-        }
-        if self.buffer.len() < expected_len {
-            return Ok(None);
-        }
-
-        let parsed = parse_complete_ant_frame(self.buffer.as_slice(), expected_len);
-        self.buffer.clear();
-        match parsed {
-            Some(frame) => Ok(Some(frame)),
-            None => Err(AntFrameError::InvalidFrame),
-        }
+        crate::protocols::stream::feed_prefix_frame_byte(
+            &mut self.buffer,
+            byte,
+            ANT_HEAD.len(),
+            AntFrameError::InvalidFrame,
+            |idx, b| ANT_HEAD.get(idx).copied() == Some(b),
+            |buf| {
+                buf.get(5)
+                    .map(|&len| ANT_MIN_LEN.saturating_add(usize::from(len)))
+            },
+            parse_complete_ant_frame,
+        )
     }
 }
 

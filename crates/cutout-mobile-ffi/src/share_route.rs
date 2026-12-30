@@ -378,26 +378,12 @@ fn start_reason_name(reason: super::MobileRideSegmentStartReasonDto) -> &'static
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::RIDE_DATABASE_TEST_LOCK;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn open_test_database() -> (std::sync::Arc<RideDatabaseHandle>, std::path::PathBuf) {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock")
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!("cutout-share-route-{nonce}.sqlite"));
-        let database = crate::open_ride_database(path.to_string_lossy().into_owned())
-            .expect("open isolated test database");
-        (database, path)
-    }
+    use crate::test_support::TempRideDb;
 
     #[test]
     fn database_owns_route_privacy_radius_and_one_time_legacy_import() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (database, path) = open_test_database();
+        let mut temp_db = TempRideDb::new("cutout-share-route");
+        let database = temp_db.handle();
         assert_eq!(database.share_route_privacy_radius_m().unwrap(), 200);
 
         for radius in [100, 200, 500, 1_000] {
@@ -413,8 +399,7 @@ mod tests {
         assert_eq!(database.share_route_privacy_radius_m().unwrap(), 1_000);
 
         database.shutdown().unwrap();
-        let reopened = crate::open_ride_database(path.to_string_lossy().into_owned())
-            .expect("reopen isolated test database");
+        let reopened = temp_db.reopen();
         assert_eq!(reopened.share_route_privacy_radius_m().unwrap(), 1_000);
         assert_eq!(
             reopened
@@ -423,16 +408,12 @@ mod tests {
             1_000
         );
         assert_eq!(reopened.share_route_privacy_radius_m().unwrap(), 1_000);
-        reopened.shutdown().unwrap();
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]
     fn legacy_route_privacy_radius_is_imported_and_normalized() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (database, path) = open_test_database();
+        let temp_db = TempRideDb::new("cutout-share-route-legacy");
+        let database = temp_db.handle();
         assert_eq!(
             database
                 .import_legacy_share_route_privacy_radius_m(500)
@@ -446,8 +427,6 @@ mod tests {
                 .unwrap(),
             500
         );
-        database.shutdown().unwrap();
-        let _ = std::fs::remove_file(path);
     }
 
     fn point(lon: f64) -> MobileShareRoutePointDto {

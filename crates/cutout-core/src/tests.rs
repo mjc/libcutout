@@ -36,6 +36,72 @@ const fn frame_len(value: usize) -> crate::ParserFrameLen {
     crate::ParserFrameLen::from_bytes(value)
 }
 
+fn speed_delta(at_ms: u64, mm_per_sec: i32) -> TelemetryDelta {
+    TelemetryDelta {
+        at_ms: ms(at_ms),
+        speed: Some(Measured::reported(Speed::from_millimetres_per_second(
+            mm_per_sec,
+        ))),
+        ..TelemetryDelta::empty(ms(at_ms))
+    }
+}
+
+fn queued(kind: crate::CommandKind) -> crate::QueuedRequest {
+    crate::QueuedRequest::new(
+        crate::RequestKey::new(kind),
+        crate::RequestPolicy::default(),
+    )
+}
+
+fn queued_urgent(kind: crate::CommandKind, urgency: crate::RequestUrgency) -> crate::QueuedRequest {
+    crate::QueuedRequest::with_urgency(
+        crate::RequestKey::new(kind),
+        crate::RequestPolicy::default(),
+        urgency,
+    )
+}
+
+fn poll(kind: crate::CommandKind, urgency: crate::RequestUrgency) -> crate::PollRequest {
+    crate::PollRequest::new(kind, crate::RequestPolicy::default(), urgency)
+}
+
+fn catalog_entry(
+    registry: &'static crate::ModelRegistryEntry,
+    parser: Option<&'static str>,
+    session: Option<&'static str>,
+) -> crate::ModelCatalogEntry {
+    crate::ModelCatalogEntry {
+        registry,
+        registration: crate::ModelRuntimeRegistration {
+            parser: parser.map(crate::ParserKey::new),
+            session: session.map(crate::SessionKey::new),
+        },
+    }
+}
+
+fn aero_catalog_entry() -> crate::ModelCatalogEntry {
+    catalog_entry(
+        &STATIC_AERO_REGISTRY_ENTRY,
+        Some("test-parser"),
+        Some("test-session"),
+    )
+}
+
+fn aero_stationary_policy() -> crate::StationarySettingsPolicy {
+    crate::StationarySettingsPolicy {
+        model: "NOSFET Aero",
+        arm_duration: Duration::from_milliseconds(100),
+    }
+}
+
+fn actuation_policy(model: &'static str) -> crate::DangerousActuationPolicy {
+    crate::DangerousActuationPolicy {
+        model,
+        max_current: PhaseCurrent::from_milliamps(5_000),
+        arm_duration: Duration::from_milliseconds(1_000),
+    }
+}
+
 #[test]
 fn exposes_the_expected_name() {
     assert_eq!(crate_name(), "cutout-core");
@@ -1080,12 +1146,7 @@ fn unrelated_telemetry_does_not_clear_a_legacy_ride_warning() {
         ..TelemetrySnapshot::default()
     };
 
-    snapshot.apply_delta(TelemetryDelta {
-        speed: Some(Measured::reported(Speed::from_millimetres_per_second(
-            1_000,
-        ))),
-        ..TelemetryDelta::empty(ms(19))
-    });
+    snapshot.apply_delta(speed_delta(19, 1_000));
 
     assert_eq!(snapshot.ride_warning, Some(RideWarning::Unknown));
 }
@@ -1134,13 +1195,7 @@ fn legacy_ride_warning_survives_first_vesc_source_clear_and_active_transitions()
 #[test]
 fn telemetry_delta_updates_footpad_without_clearing_other_fields() {
     let mut snapshot = TelemetrySnapshot::default();
-    snapshot.apply_delta(TelemetryDelta {
-        at_ms: ms(100),
-        speed: Some(Measured::reported(Speed::from_millimetres_per_second(
-            1_500,
-        ))),
-        ..TelemetryDelta::empty(ms(100))
-    });
+    snapshot.apply_delta(speed_delta(100, 1_500));
     snapshot.apply_delta(TelemetryDelta {
         at_ms: ms(150),
         footpad: Some(FootpadTelemetryPatch {
@@ -1435,11 +1490,7 @@ fn retained_power_keeps_its_own_observation_timestamp() {
     });
     assert_eq!(snapshot.power_observed_at_ms(), Some(ms(0)));
 
-    snapshot.apply_delta(TelemetryDelta {
-        at_ms: ms(2_500),
-        speed: Some(Measured::reported(Speed::from_millimetres_per_second(0))),
-        ..TelemetryDelta::empty(ms(2_500))
-    });
+    snapshot.apply_delta(speed_delta(2_500, 0));
     assert_eq!(snapshot.power_observed_at_ms(), Some(ms(0)));
 }
 
@@ -2073,13 +2124,7 @@ fn model_authoring_emits_static_registry_and_catalog_entries() {
 
 #[test]
 fn catalog_entry_exposes_typed_keys_for_common_model_path() {
-    let catalog = crate::ModelCatalogEntry {
-        registry: &STATIC_AERO_REGISTRY_ENTRY,
-        registration: crate::ModelRuntimeRegistration {
-            parser: Some(crate::ParserKey::new("test-parser")),
-            session: Some(crate::SessionKey::new("test-session")),
-        },
-    };
+    let catalog = aero_catalog_entry();
 
     assert_eq!(catalog.manufacturer_key().as_str(), "NOSFET");
     assert_eq!(catalog.model_key().as_str(), "Aero");
@@ -2092,20 +2137,8 @@ fn catalog_entry_exposes_typed_keys_for_common_model_path() {
 
 #[test]
 fn catalog_validation_rejects_missing_active_registrations() {
-    let missing_parser = crate::ModelCatalogEntry {
-        registry: &STATIC_AERO_REGISTRY_ENTRY,
-        registration: crate::ModelRuntimeRegistration {
-            parser: None,
-            session: Some(crate::SessionKey::new("test-session")),
-        },
-    };
-    let missing_session = crate::ModelCatalogEntry {
-        registry: &STATIC_AERO_REGISTRY_ENTRY,
-        registration: crate::ModelRuntimeRegistration {
-            parser: Some(crate::ParserKey::new("test-parser")),
-            session: None,
-        },
-    };
+    let missing_parser = catalog_entry(&STATIC_AERO_REGISTRY_ENTRY, None, Some("test-session"));
+    let missing_session = catalog_entry(&STATIC_AERO_REGISTRY_ENTRY, Some("test-parser"), None);
 
     assert_eq!(
         crate::validate_model_catalog(&[missing_parser]),
@@ -2119,14 +2152,8 @@ fn catalog_validation_rejects_missing_active_registrations() {
 
 #[test]
 fn catalog_lookup_uses_typed_keys_over_static_entries() {
-    const CATALOG: [crate::ModelCatalogEntry; 1] = [crate::ModelCatalogEntry {
-        registry: &STATIC_AERO_REGISTRY_ENTRY,
-        registration: crate::ModelRuntimeRegistration {
-            parser: Some(crate::ParserKey::new("test-parser")),
-            session: Some(crate::SessionKey::new("test-session")),
-        },
-    }];
-    let catalog = crate::ModelCatalog::new(&CATALOG);
+    let entries = [aero_catalog_entry()];
+    let catalog = crate::ModelCatalog::new(&entries);
 
     assert_eq!(
         catalog
@@ -2149,14 +2176,8 @@ fn catalog_lookup_uses_typed_keys_over_static_entries() {
 
 #[test]
 fn catalog_lookup_finds_registered_parser_and_session_keys() {
-    const CATALOG: [crate::ModelCatalogEntry; 1] = [crate::ModelCatalogEntry {
-        registry: &STATIC_AERO_REGISTRY_ENTRY,
-        registration: crate::ModelRuntimeRegistration {
-            parser: Some(crate::ParserKey::new("test-parser")),
-            session: Some(crate::SessionKey::new("test-session")),
-        },
-    }];
-    let catalog = crate::ModelCatalog::new(&CATALOG);
+    let entries = [aero_catalog_entry()];
+    let catalog = crate::ModelCatalog::new(&entries);
 
     assert_eq!(
         catalog
@@ -2184,13 +2205,7 @@ fn catalog_lookup_finds_registered_parser_and_session_keys() {
 
 #[test]
 fn catalog_resolves_borrowed_display_model_without_allocating_keys() {
-    let entries = [crate::ModelCatalogEntry {
-        registry: &STATIC_AERO_REGISTRY_ENTRY,
-        registration: crate::ModelRuntimeRegistration {
-            parser: Some(crate::ParserKey::new("test-parser")),
-            session: Some(crate::SessionKey::new("test-session")),
-        },
-    }];
+    let entries = [aero_catalog_entry()];
     let catalog = crate::ModelCatalog::new(&entries);
 
     assert_eq!(
@@ -2214,13 +2229,7 @@ fn catalog_resolves_borrowed_display_model_without_allocating_keys() {
 
 #[test]
 fn catalog_resolves_advertised_name_hints_without_allocating_keys() {
-    let entries = [crate::ModelCatalogEntry {
-        registry: &STATIC_AERO_REGISTRY_ENTRY,
-        registration: crate::ModelRuntimeRegistration {
-            parser: Some(crate::ParserKey::new("test-parser")),
-            session: Some(crate::SessionKey::new("test-session")),
-        },
-    }];
+    let entries = [aero_catalog_entry()];
     let catalog = crate::ModelCatalog::new(&entries);
 
     let crate::CatalogModelResolution::Matched(entry) =
@@ -2255,20 +2264,12 @@ fn catalog_display_model_resolution_reports_ambiguity() {
         verification: VerificationStatus::Inferred,
     };
     let entries = [
-        crate::ModelCatalogEntry {
-            registry: &STATIC_AERO_REGISTRY_ENTRY,
-            registration: crate::ModelRuntimeRegistration {
-                parser: Some(crate::ParserKey::new("test-parser")),
-                session: Some(crate::SessionKey::new("test-session")),
-            },
-        },
-        crate::ModelCatalogEntry {
-            registry: &OTHER_AERO_REGISTRY_ENTRY,
-            registration: crate::ModelRuntimeRegistration {
-                parser: Some(crate::ParserKey::new("other-parser")),
-                session: Some(crate::SessionKey::new("other-session")),
-            },
-        },
+        aero_catalog_entry(),
+        catalog_entry(
+            &OTHER_AERO_REGISTRY_ENTRY,
+            Some("other-parser"),
+            Some("other-session"),
+        ),
     ];
     let catalog = crate::ModelCatalog::new(&entries);
 
@@ -2293,20 +2294,12 @@ fn catalog_advertised_name_resolution_reports_ambiguity() {
         verification: VerificationStatus::Inferred,
     };
     let entries = [
-        crate::ModelCatalogEntry {
-            registry: &STATIC_AERO_REGISTRY_ENTRY,
-            registration: crate::ModelRuntimeRegistration {
-                parser: Some(crate::ParserKey::new("test-parser")),
-                session: Some(crate::SessionKey::new("test-session")),
-            },
-        },
-        crate::ModelCatalogEntry {
-            registry: &OTHER_AERO_REGISTRY_ENTRY,
-            registration: crate::ModelRuntimeRegistration {
-                parser: Some(crate::ParserKey::new("other-parser")),
-                session: Some(crate::SessionKey::new("other-session")),
-            },
-        },
+        aero_catalog_entry(),
+        catalog_entry(
+            &OTHER_AERO_REGISTRY_ENTRY,
+            Some("other-parser"),
+            Some("other-session"),
+        ),
     ];
     let catalog = crate::ModelCatalog::new(&entries);
 
@@ -2527,15 +2520,6 @@ fn sample_registry_entry(
     manufacturer: &'static str,
     model: &'static str,
 ) -> crate::ModelRegistryEntry {
-    const SAMPLE_GATT: [crate::GattFingerprint; 1] = [crate::GattFingerprint {
-        service: GattChannel::from_bytes([0x11; 16]),
-        characteristic: GattChannel::from_bytes([0x22; 16]),
-        roles: crate::GattRoles::empty()
-            .with_write_without_response()
-            .with_notify(),
-        verification: VerificationStatus::SourceVerified,
-    }];
-
     crate::ModelRegistryEntry {
         manufacturer: crate::ManufacturerKey::new(manufacturer),
         model: crate::ModelKey::new(model),
@@ -2544,7 +2528,7 @@ fn sample_registry_entry(
         wire_model_id: None,
         battery: None,
         bms: None,
-        gatt: &SAMPLE_GATT,
+        gatt: &STATIC_SAMPLE_GATT,
         capabilities: crate::Capabilities::from_supported_commands([
             crate::CommandKind::RequestIdentity,
             crate::CommandKind::RequestTelemetry,
@@ -2898,10 +2882,7 @@ fn command_safety_classes_match_control_matrix() {
 
 #[test]
 fn stationary_settings_policy_only_arms_stationary_states() {
-    let policy = crate::StationarySettingsPolicy {
-        model: "NOSFET Aero",
-        arm_duration: Duration::from_milliseconds(100),
-    };
+    let policy = aero_stationary_policy();
     let low_speed = crate::CONNECTED_WHEEL_MOVEMENT_THRESHOLD;
     let max_speed = crate::CONNECTED_WHEEL_MOVEMENT_THRESHOLD;
 
@@ -3128,10 +3109,7 @@ fn charge_mode_for_motion_requires_fresh_stationary_speed_to_remain_charging() {
 
 #[test]
 fn stationary_settings_policy_rejects_speed_that_contradicts_stationary_state() {
-    let policy = crate::StationarySettingsPolicy {
-        model: "NOSFET Aero",
-        arm_duration: Duration::from_milliseconds(100),
-    };
+    let policy = aero_stationary_policy();
     for state in [
         crate::RideOperatingState::Parked,
         crate::RideOperatingState::Standing,
@@ -3178,11 +3156,7 @@ fn actuation_commands_are_not_supported_without_capability() {
 
 #[test]
 fn dangerous_actuation_policy_requires_arm_token() {
-    let policy = crate::DangerousActuationPolicy {
-        model: "Begode Falcon",
-        max_current: PhaseCurrent::from_milliamps(5_000),
-        arm_duration: Duration::from_milliseconds(1_000),
-    };
+    let policy = actuation_policy("Begode Falcon");
     let command = DeviceCommand::SetRawMotorCurrent {
         current: PhaseCurrent::from_milliamps(1_000),
     };
@@ -3195,16 +3169,8 @@ fn dangerous_actuation_policy_requires_arm_token() {
 
 #[test]
 fn dangerous_actuation_policy_rejects_expired_or_wrong_model_arms() {
-    let falcon = crate::DangerousActuationPolicy {
-        model: "Begode Falcon",
-        max_current: PhaseCurrent::from_milliamps(5_000),
-        arm_duration: Duration::from_milliseconds(1_000),
-    };
-    let aero = crate::DangerousActuationPolicy {
-        model: "NOSFET Aero",
-        max_current: PhaseCurrent::from_milliamps(5_000),
-        arm_duration: Duration::from_milliseconds(1_000),
-    };
+    let falcon = actuation_policy("Begode Falcon");
+    let aero = actuation_policy("NOSFET Aero");
     let command = DeviceCommand::SetRawMotorCurrent {
         current: PhaseCurrent::from_milliamps(1_000),
     };
@@ -3223,11 +3189,7 @@ fn dangerous_actuation_policy_rejects_expired_or_wrong_model_arms() {
 
 #[test]
 fn dangerous_actuation_policy_rejects_non_actuation_and_over_limit_commands() {
-    let policy = crate::DangerousActuationPolicy {
-        model: "Begode Falcon",
-        max_current: PhaseCurrent::from_milliamps(5_000),
-        arm_duration: Duration::from_milliseconds(1_000),
-    };
+    let policy = actuation_policy("Begode Falcon");
     let arm = policy.arm(ms(10));
 
     assert_eq!(
@@ -3248,11 +3210,7 @@ fn dangerous_actuation_policy_rejects_non_actuation_and_over_limit_commands() {
 
 #[test]
 fn dangerous_actuation_policy_accepts_armed_in_limit_actuation() {
-    let policy = crate::DangerousActuationPolicy {
-        model: "Begode Falcon",
-        max_current: PhaseCurrent::from_milliamps(5_000),
-        arm_duration: Duration::from_milliseconds(1_000),
-    };
+    let policy = actuation_policy("Begode Falcon");
     let command = DeviceCommand::SetRawMotorCurrent {
         current: PhaseCurrent::from_milliamps(-5_000),
     };
@@ -3674,14 +3632,8 @@ fn request_tracker_correlates_can_target_separately_from_local_command() {
 #[test]
 fn request_queue_pops_in_fifo_order() {
     let mut queue = crate::RequestQueue::<3>::new();
-    let telemetry = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-        crate::RequestPolicy::default(),
-    );
-    let identity = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestIdentity),
-        crate::RequestPolicy::default(),
-    );
+    let telemetry = queued(crate::CommandKind::RequestTelemetry);
+    let identity = queued(crate::CommandKind::RequestIdentity);
 
     assert_eq!(queue.enqueue(telemetry), Ok(()));
     assert_eq!(queue.enqueue(identity), Ok(()));
@@ -3694,14 +3646,8 @@ fn request_queue_pops_in_fifo_order() {
 #[test]
 fn request_queue_rejects_overflow() {
     let mut queue = crate::RequestQueue::<1>::new();
-    let telemetry = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-        crate::RequestPolicy::default(),
-    );
-    let identity = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestIdentity),
-        crate::RequestPolicy::default(),
-    );
+    let telemetry = queued(crate::CommandKind::RequestTelemetry);
+    let identity = queued(crate::CommandKind::RequestIdentity);
 
     assert_eq!(queue.enqueue(telemetry), Ok(()));
     assert_eq!(
@@ -3713,23 +3659,19 @@ fn request_queue_rejects_overflow() {
 #[test]
 fn request_queue_rejects_duplicate_keys() {
     let mut queue = crate::RequestQueue::<2>::new();
-    let key = crate::RequestKey::new(crate::CommandKind::RequestTelemetry);
-    let request = crate::QueuedRequest::new(key, crate::RequestPolicy::default());
+    let request = queued(crate::CommandKind::RequestTelemetry);
 
     assert_eq!(queue.enqueue(request), Ok(()));
     assert_eq!(
         queue.enqueue(request),
-        Err(crate::RequestQueueError::DuplicateKey { key })
+        Err(crate::RequestQueueError::DuplicateKey { key: request.key })
     );
 }
 
 #[test]
 fn request_queue_allows_reenqueue_after_dequeue() {
     let mut queue = crate::RequestQueue::<1>::new();
-    let request = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-        crate::RequestPolicy::default(),
-    );
+    let request = queued(crate::CommandKind::RequestTelemetry);
 
     assert_eq!(queue.enqueue(request), Ok(()));
     assert_eq!(queue.pop_next(), Some(request));
@@ -3740,13 +3682,9 @@ fn request_queue_allows_reenqueue_after_dequeue() {
 #[test]
 fn request_queue_inserts_higher_urgency_before_routine_work() {
     let mut queue = crate::RequestQueue::<3>::new();
-    let telemetry = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-        crate::RequestPolicy::default(),
-    );
-    let identity = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestIdentity),
-        crate::RequestPolicy::default(),
+    let telemetry = queued(crate::CommandKind::RequestTelemetry);
+    let identity = queued_urgent(
+        crate::CommandKind::RequestIdentity,
         crate::RequestUrgency::High,
     );
 
@@ -3760,14 +3698,12 @@ fn request_queue_inserts_higher_urgency_before_routine_work() {
 #[test]
 fn request_queue_preserves_fifo_within_same_urgency() {
     let mut queue = crate::RequestQueue::<3>::new();
-    let telemetry = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-        crate::RequestPolicy::default(),
+    let telemetry = queued_urgent(
+        crate::CommandKind::RequestTelemetry,
         crate::RequestUrgency::High,
     );
-    let identity = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestIdentity),
-        crate::RequestPolicy::default(),
+    let identity = queued_urgent(
+        crate::CommandKind::RequestIdentity,
         crate::RequestUrgency::High,
     );
 
@@ -3781,18 +3717,16 @@ fn request_queue_preserves_fifo_within_same_urgency() {
 #[test]
 fn request_queue_refuses_duplicate_before_priority_insertion() {
     let mut queue = crate::RequestQueue::<2>::new();
-    let key = crate::RequestKey::new(crate::CommandKind::RequestTelemetry);
-    let routine = crate::QueuedRequest::new(key, crate::RequestPolicy::default());
-    let urgent = crate::QueuedRequest::with_urgency(
-        key,
-        crate::RequestPolicy::default(),
+    let routine = queued(crate::CommandKind::RequestTelemetry);
+    let urgent = queued_urgent(
+        crate::CommandKind::RequestTelemetry,
         crate::RequestUrgency::Critical,
     );
 
     assert_eq!(queue.enqueue_by_urgency(routine), Ok(()));
     assert_eq!(
         queue.enqueue_by_urgency(urgent),
-        Err(crate::RequestQueueError::DuplicateKey { key })
+        Err(crate::RequestQueueError::DuplicateKey { key: routine.key })
     );
     assert_eq!(queue.pop_next(), Some(routine));
 }
@@ -3800,13 +3734,9 @@ fn request_queue_refuses_duplicate_before_priority_insertion() {
 #[test]
 fn request_queue_refuses_full_before_priority_insertion() {
     let mut queue = crate::RequestQueue::<1>::new();
-    let telemetry = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-        crate::RequestPolicy::default(),
-    );
-    let identity = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestIdentity),
-        crate::RequestPolicy::default(),
+    let telemetry = queued(crate::CommandKind::RequestTelemetry);
+    let identity = queued_urgent(
+        crate::CommandKind::RequestIdentity,
         crate::RequestUrgency::Critical,
     );
 
@@ -3821,18 +3751,13 @@ fn request_queue_refuses_full_before_priority_insertion() {
 #[test]
 fn request_scheduler_counts_enqueue_and_dequeue_by_urgency() {
     let mut scheduler = crate::RequestScheduler::<3>::new();
-    let telemetry = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-        crate::RequestPolicy::default(),
-    );
-    let identity = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestIdentity),
-        crate::RequestPolicy::default(),
+    let telemetry = queued(crate::CommandKind::RequestTelemetry);
+    let identity = queued_urgent(
+        crate::CommandKind::RequestIdentity,
         crate::RequestUrgency::High,
     );
-    let diagnostics = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestDiagnostics),
-        crate::RequestPolicy::default(),
+    let diagnostics = queued_urgent(
+        crate::CommandKind::RequestDiagnostics,
         crate::RequestUrgency::Critical,
     );
 
@@ -3864,14 +3789,12 @@ fn request_scheduler_counts_enqueue_and_dequeue_by_urgency() {
 #[test]
 fn request_scheduler_preserves_fifo_within_same_urgency() {
     let mut scheduler = crate::RequestScheduler::<3>::new();
-    let telemetry = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-        crate::RequestPolicy::default(),
+    let telemetry = queued_urgent(
+        crate::CommandKind::RequestTelemetry,
         crate::RequestUrgency::High,
     );
-    let identity = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestIdentity),
-        crate::RequestPolicy::default(),
+    let identity = queued_urgent(
+        crate::CommandKind::RequestIdentity,
         crate::RequestUrgency::High,
     );
 
@@ -3885,18 +3808,13 @@ fn request_scheduler_preserves_fifo_within_same_urgency() {
 #[test]
 fn request_scheduler_inserts_between_higher_and_lower_urgency_work() {
     let mut scheduler = crate::RequestScheduler::<3>::new();
-    let critical = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestDiagnostics),
-        crate::RequestPolicy::default(),
+    let critical = queued_urgent(
+        crate::CommandKind::RequestDiagnostics,
         crate::RequestUrgency::Critical,
     );
-    let routine = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-        crate::RequestPolicy::default(),
-    );
-    let high = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestIdentity),
-        crate::RequestPolicy::default(),
+    let routine = queued(crate::CommandKind::RequestTelemetry);
+    let high = queued_urgent(
+        crate::CommandKind::RequestIdentity,
         crate::RequestUrgency::High,
     );
 
@@ -3912,14 +3830,8 @@ fn request_scheduler_inserts_between_higher_and_lower_urgency_work() {
 #[test]
 fn request_scheduler_counts_duplicate_and_overflow_refusals() {
     let mut scheduler = crate::RequestScheduler::<1>::new();
-    let telemetry = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-        crate::RequestPolicy::default(),
-    );
-    let identity = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestIdentity),
-        crate::RequestPolicy::default(),
-    );
+    let telemetry = queued(crate::CommandKind::RequestTelemetry);
+    let identity = queued(crate::CommandKind::RequestIdentity);
 
     assert_eq!(scheduler.enqueue(telemetry), Ok(()));
     assert_eq!(
@@ -3946,10 +3858,7 @@ fn request_scheduler_counts_duplicate_and_overflow_refusals() {
 #[test]
 fn request_scheduler_exposes_queue_len_and_empty_state() {
     let mut scheduler = crate::RequestScheduler::<1>::new();
-    let request = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-        crate::RequestPolicy::default(),
-    );
+    let request = queued(crate::CommandKind::RequestTelemetry);
 
     assert!(scheduler.is_empty());
     assert_eq!(scheduler.len(), 0);
@@ -3964,23 +3873,17 @@ fn request_scheduler_exposes_queue_len_and_empty_state() {
 #[test]
 fn request_scheduler_ages_skipped_routine_work_ahead_of_repeated_critical_work() {
     let mut scheduler = crate::RequestScheduler::<3>::new();
-    let routine = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-        crate::RequestPolicy::default(),
-    );
-    let firmware = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestFirmwareInfo),
-        crate::RequestPolicy::default(),
+    let routine = queued(crate::CommandKind::RequestTelemetry);
+    let firmware = queued_urgent(
+        crate::CommandKind::RequestFirmwareInfo,
         crate::RequestUrgency::Critical,
     );
-    let identity = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestIdentity),
-        crate::RequestPolicy::default(),
+    let identity = queued_urgent(
+        crate::CommandKind::RequestIdentity,
         crate::RequestUrgency::Critical,
     );
-    let diagnostics = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestDiagnostics),
-        crate::RequestPolicy::default(),
+    let diagnostics = queued_urgent(
+        crate::CommandKind::RequestDiagnostics,
         crate::RequestUrgency::Critical,
     );
 
@@ -3999,23 +3902,17 @@ fn request_scheduler_ages_skipped_routine_work_ahead_of_repeated_critical_work()
 #[test]
 fn request_scheduler_continues_after_aged_promotion_without_stale_skip_counts() {
     let mut scheduler = crate::RequestScheduler::<3>::new();
-    let routine = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-        crate::RequestPolicy::default(),
-    );
-    let identity = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestIdentity),
-        crate::RequestPolicy::default(),
+    let routine = queued(crate::CommandKind::RequestTelemetry);
+    let identity = queued_urgent(
+        crate::CommandKind::RequestIdentity,
         crate::RequestUrgency::Critical,
     );
-    let firmware = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestFirmwareInfo),
-        crate::RequestPolicy::default(),
+    let firmware = queued_urgent(
+        crate::CommandKind::RequestFirmwareInfo,
         crate::RequestUrgency::Critical,
     );
-    let diagnostics = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestDiagnostics),
-        crate::RequestPolicy::default(),
+    let diagnostics = queued_urgent(
+        crate::CommandKind::RequestDiagnostics,
         crate::RequestUrgency::Critical,
     );
 
@@ -4037,30 +3934,20 @@ fn request_scheduler_continues_after_aged_promotion_without_stale_skip_counts() 
 #[test]
 fn request_scheduler_does_not_age_new_middle_insert_after_promotion() {
     let mut scheduler = crate::RequestScheduler::<4>::new();
-    let routine = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-        crate::RequestPolicy::default(),
-    );
-    let firmware = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestFirmwareInfo),
-        crate::RequestPolicy::default(),
+    let routine = queued(crate::CommandKind::RequestTelemetry);
+    let firmware = queued_urgent(
+        crate::CommandKind::RequestFirmwareInfo,
         crate::RequestUrgency::Critical,
     );
-    let identity = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestIdentity),
-        crate::RequestPolicy::default(),
+    let identity = queued_urgent(
+        crate::CommandKind::RequestIdentity,
         crate::RequestUrgency::Critical,
     );
-    let diagnostics = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::RequestDiagnostics),
-        crate::RequestPolicy::default(),
+    let diagnostics = queued_urgent(
+        crate::CommandKind::RequestDiagnostics,
         crate::RequestUrgency::Critical,
     );
-    let set_lights = crate::QueuedRequest::with_urgency(
-        crate::RequestKey::new(crate::CommandKind::SetLights),
-        crate::RequestPolicy::default(),
-        crate::RequestUrgency::High,
-    );
+    let set_lights = queued_urgent(crate::CommandKind::SetLights, crate::RequestUrgency::High);
 
     assert_eq!(scheduler.enqueue_by_urgency(routine), Ok(()));
     assert_eq!(scheduler.enqueue_by_urgency(firmware), Ok(()));
@@ -4079,14 +3966,8 @@ fn request_scheduler_does_not_age_new_middle_insert_after_promotion() {
 #[test]
 fn request_scheduler_does_not_count_aging_when_fifo_front_is_selected() {
     let mut scheduler = crate::RequestScheduler::<2>::new();
-    let telemetry = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-        crate::RequestPolicy::default(),
-    );
-    let identity = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestIdentity),
-        crate::RequestPolicy::default(),
-    );
+    let telemetry = queued(crate::CommandKind::RequestTelemetry);
+    let identity = queued(crate::CommandKind::RequestIdentity);
 
     assert_eq!(scheduler.enqueue(telemetry), Ok(()));
     assert_eq!(scheduler.enqueue(identity), Ok(()));
@@ -4121,11 +4002,7 @@ fn poll_request_converts_read_only_command_to_queued_request() {
 
 #[test]
 fn poll_request_rejects_non_read_only_command() {
-    let request = crate::PollRequest::new(
-        crate::CommandKind::SetLights,
-        crate::RequestPolicy::default(),
-        crate::RequestUrgency::High,
-    );
+    let request = poll(crate::CommandKind::SetLights, crate::RequestUrgency::High);
 
     assert_eq!(
         request.to_queued_request(),
@@ -4139,14 +4016,12 @@ fn poll_request_rejects_non_read_only_command() {
 #[test]
 fn polling_plan_enqueues_requests_by_urgency() {
     let plan = crate::PollingPlan::new([
-        crate::PollRequest::new(
+        poll(
             crate::CommandKind::RequestTelemetry,
-            crate::RequestPolicy::default(),
             crate::RequestUrgency::Routine,
         ),
-        crate::PollRequest::new(
+        poll(
             crate::CommandKind::RequestIdentity,
-            crate::RequestPolicy::default(),
             crate::RequestUrgency::High,
         ),
     ]);
@@ -4156,32 +4031,26 @@ fn polling_plan_enqueues_requests_by_urgency() {
 
     assert_eq!(
         queue.pop_next(),
-        Some(crate::QueuedRequest::with_urgency(
-            crate::RequestKey::new(crate::CommandKind::RequestIdentity),
-            crate::RequestPolicy::default(),
+        Some(queued_urgent(
+            crate::CommandKind::RequestIdentity,
             crate::RequestUrgency::High
         ))
     );
     assert_eq!(
         queue.pop_next(),
-        Some(crate::QueuedRequest::new(
-            crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-            crate::RequestPolicy::default()
-        ))
+        Some(queued(crate::CommandKind::RequestTelemetry))
     );
 }
 
 #[test]
 fn polling_plan_propagates_duplicate_queue_errors() {
     let plan = crate::PollingPlan::new([
-        crate::PollRequest::new(
+        poll(
             crate::CommandKind::RequestTelemetry,
-            crate::RequestPolicy::default(),
             crate::RequestUrgency::Routine,
         ),
-        crate::PollRequest::new(
+        poll(
             crate::CommandKind::RequestTelemetry,
-            crate::RequestPolicy::default(),
             crate::RequestUrgency::High,
         ),
     ]);
@@ -4200,14 +4069,12 @@ fn polling_plan_propagates_duplicate_queue_errors() {
 #[test]
 fn polling_plan_propagates_capacity_errors() {
     let plan = crate::PollingPlan::new([
-        crate::PollRequest::new(
+        poll(
             crate::CommandKind::RequestTelemetry,
-            crate::RequestPolicy::default(),
             crate::RequestUrgency::Routine,
         ),
-        crate::PollRequest::new(
+        poll(
             crate::CommandKind::RequestIdentity,
-            crate::RequestPolicy::default(),
             crate::RequestUrgency::High,
         ),
     ]);
@@ -4224,10 +4091,7 @@ fn polling_plan_propagates_capacity_errors() {
 #[test]
 fn zero_capacity_request_queue_refuses_enqueue() {
     let mut queue = crate::RequestQueue::<0>::new();
-    let request = crate::QueuedRequest::new(
-        crate::RequestKey::new(crate::CommandKind::RequestTelemetry),
-        crate::RequestPolicy::default(),
-    );
+    let request = queued(crate::CommandKind::RequestTelemetry);
 
     assert_eq!(
         queue.enqueue(request),
@@ -4248,10 +4112,7 @@ proptest! {
             } else {
                 crate::CommandKind::RequestIdentity
             };
-            let request = crate::QueuedRequest::new(
-                crate::RequestKey::new(command),
-                crate::RequestPolicy::default(),
-            );
+            let request = queued(command);
             if expected.iter().any(|queued: &crate::QueuedRequest| queued.key == request.key) {
                 prop_assert_eq!(
                     queue.enqueue(request),
@@ -4288,19 +4149,9 @@ proptest! {
             5 => crate::CommandKind::RequestFaultHistory,
             _ => crate::CommandKind::RequestSettings,
         };
-        let request = crate::PollRequest::new(
-            kind,
-            crate::RequestPolicy::default(),
-            crate::RequestUrgency::Routine,
-        );
+        let request = poll(kind, crate::RequestUrgency::Routine);
 
-        prop_assert_eq!(
-            request.to_queued_request(),
-            Ok(crate::QueuedRequest::new(
-                crate::RequestKey::new(kind),
-                crate::RequestPolicy::default()
-            ))
-        );
+        prop_assert_eq!(request.to_queued_request(), Ok(queued(kind)));
     }
 }
 
@@ -4335,9 +4186,8 @@ proptest! {
         let mut queue = crate::RequestQueue::<3>::new();
 
         for (index, urgency) in urgencies.into_iter().enumerate() {
-            let request = crate::QueuedRequest::with_urgency(
-                crate::RequestKey::new(commands[index]),
-                crate::RequestPolicy::default(),
+            let request = queued_urgent(
+                commands[index],
                 match urgency {
                     0 => crate::RequestUrgency::Routine,
                     1 => crate::RequestUrgency::High,
@@ -4444,13 +4294,7 @@ impl ProtocolSession for StateSession {
         match input {
             SessionInput::Command(DeviceCommand::RequestTelemetry) => {
                 let delta = match self.telemetry_step {
-                    0 => TelemetryDelta {
-                        at_ms: ms(40),
-                        speed: Some(Measured::reported(Speed::from_millimetres_per_second(
-                            1_200,
-                        ))),
-                        ..TelemetryDelta::empty(ms(40))
-                    },
+                    0 => speed_delta(40, 1_200),
                     _ => TelemetryDelta {
                         at_ms: ms(41),
                         voltage: Some(Measured::reported(Voltage::from_millivolts(80_400))),
@@ -4600,15 +4444,9 @@ impl ProtocolSession for FramedCaptureSession {
             SessionInput::Notification { bytes, .. } => {
                 for byte in bytes {
                     if *byte == 0xff {
-                        output.push(SessionOutput::Event(DeviceEvent::Telemetry(
-                            TelemetryDelta {
-                                at_ms: ms(90),
-                                speed: Some(Measured::reported(
-                                    Speed::from_millimetres_per_second(self.sum),
-                                )),
-                                ..TelemetryDelta::empty(ms(90))
-                            },
-                        )));
+                        output.push(SessionOutput::Event(DeviceEvent::Telemetry(speed_delta(
+                            90, self.sum,
+                        ))));
                         self.sum = 0;
                     } else {
                         self.sum += i32::from(*byte);
@@ -4701,11 +4539,7 @@ fn replay_capture_drives_link_tick_command_and_notification_records() {
                 unmatched_replies: diag_count(crate::CommandKind::RequestIdentity as u64),
                 ..crate::ParserDiagnostics::default()
             }),
-            DeviceEvent::Telemetry(TelemetryDelta {
-                at_ms: ms(90),
-                speed: Some(Measured::reported(Speed::from_millimetres_per_second(9),)),
-                ..TelemetryDelta::empty(ms(90))
-            }),
+            DeviceEvent::Telemetry(speed_delta(90, 9)),
             DeviceEvent::LinkDown,
         ]
     );
@@ -4812,15 +4646,10 @@ fn replay_chunk_comparison_reports_semantic_mismatch() {
             else {
                 return;
             };
-            output.push(SessionOutput::Event(DeviceEvent::Telemetry(
-                TelemetryDelta {
-                    at_ms: monotonic_ms,
-                    speed: Some(Measured::reported(Speed::from_millimetres_per_second(
-                        i32::try_from(bytes.len()).unwrap_or(0),
-                    ))),
-                    ..TelemetryDelta::empty(monotonic_ms)
-                },
-            )));
+            output.push(SessionOutput::Event(DeviceEvent::Telemetry(speed_delta(
+                monotonic_ms.get(),
+                i32::try_from(bytes.len()).unwrap_or(0),
+            ))));
         }
     }
 
@@ -5013,11 +4842,7 @@ fn replay_summary_preserves_output_order() {
             SessionOutput::Event(DeviceEvent::Tick {
                 monotonic_ms: ms(1)
             }),
-            SessionOutput::Event(DeviceEvent::Telemetry(TelemetryDelta {
-                at_ms: ms(90),
-                speed: Some(Measured::reported(Speed::from_millimetres_per_second(9),)),
-                ..TelemetryDelta::empty(ms(90))
-            })),
+            SessionOutput::Event(DeviceEvent::Telemetry(speed_delta(90, 9))),
             SessionOutput::Event(DeviceEvent::Tick {
                 monotonic_ms: ms(3)
             }),

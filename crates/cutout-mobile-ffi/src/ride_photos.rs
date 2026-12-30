@@ -101,29 +101,21 @@ impl RideDatabaseHandle {
 
 #[cfg(test)]
 mod tests {
-    use crate::{MobileRideDatabaseError, MobileRideSourceDto, open_ride_database};
+    use crate::test_support::TempRideDb;
+    use crate::{MobileRideDatabaseError, MobileRideSourceDto};
     use uuid::Uuid;
 
     #[test]
     fn ride_photos_are_scoped_to_the_ride_and_removable_after_reopen() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let directory = std::env::temp_dir().join(format!("cutout-photos-{}", Uuid::new_v4()));
-        std::fs::create_dir(&directory).unwrap();
-        let path = directory
-            .join("photos.sqlite")
-            .to_string_lossy()
-            .into_owned();
-        let db = open_ride_database(path.clone()).unwrap();
+        let mut temp_db = TempRideDb::new("cutout-photos");
+        let db = temp_db.handle();
         let ride = db.create_ride(MobileRideSourceDto::Live, 1_000).unwrap();
         let other = db.create_ride(MobileRideSourceDto::Live, 2_000).unwrap();
         let jpeg = vec![0xff, 0xd8, 0xff, 0xd9];
         let id = db.add_ride_photo(&ride, &jpeg).unwrap();
         assert!(Uuid::parse_str(&id).is_ok());
-        db.shutdown().unwrap();
         drop(db);
-        let db = open_ride_database(path).unwrap();
+        let db = temp_db.reopen();
         assert_eq!(db.ride_photos(&other).unwrap().len(), 0);
         assert!(!db.remove_ride_photo(&other, &id).unwrap());
         assert_eq!(
@@ -136,8 +128,5 @@ mod tests {
         assert_eq!(photos[0].jpeg, jpeg);
         assert!(db.remove_ride_photo(&ride, &id).unwrap());
         assert_eq!(db.ride_photos(&ride).unwrap().len(), 0);
-        db.shutdown().unwrap();
-        drop(db);
-        std::fs::remove_dir_all(directory).unwrap();
     }
 }

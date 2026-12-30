@@ -48,29 +48,16 @@ pub enum MobileBatteryEstimatorChemistryDto {
     Unknown,
 }
 
-impl From<BatteryEstimatorChemistry> for MobileBatteryEstimatorChemistryDto {
-    fn from(value: BatteryEstimatorChemistry) -> Self {
-        match value {
-            BatteryEstimatorChemistry::LiIon => Self::LiIon,
-            BatteryEstimatorChemistry::LiPo => Self::LiPo,
-            BatteryEstimatorChemistry::LiFePO4 => Self::LiFePO4,
-            BatteryEstimatorChemistry::LeadAcid => Self::LeadAcid,
-            BatteryEstimatorChemistry::Unknown => Self::Unknown,
-        }
+mirror_unit_enum_bi!(
+    BatteryEstimatorChemistry,
+    MobileBatteryEstimatorChemistryDto {
+        LiIon,
+        LiPo,
+        LiFePO4,
+        LeadAcid,
+        Unknown
     }
-}
-
-impl From<MobileBatteryEstimatorChemistryDto> for BatteryEstimatorChemistry {
-    fn from(value: MobileBatteryEstimatorChemistryDto) -> Self {
-        match value {
-            MobileBatteryEstimatorChemistryDto::LiIon => Self::LiIon,
-            MobileBatteryEstimatorChemistryDto::LiPo => Self::LiPo,
-            MobileBatteryEstimatorChemistryDto::LiFePO4 => Self::LiFePO4,
-            MobileBatteryEstimatorChemistryDto::LeadAcid => Self::LeadAcid,
-            MobileBatteryEstimatorChemistryDto::Unknown => Self::Unknown,
-        }
-    }
-}
+);
 
 /// Output selection mode controlling which `SoC` estimate is surfaced as primary.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, uniffi::Enum)]
@@ -84,45 +71,23 @@ pub enum MobileBatteryEstimatorModeDto {
     Coulomb,
 }
 
-impl From<BatteryEstimatorMode> for MobileBatteryEstimatorModeDto {
-    fn from(value: BatteryEstimatorMode) -> Self {
-        match value {
-            BatteryEstimatorMode::Voltage => Self::Voltage,
-            BatteryEstimatorMode::Esr => Self::Esr,
-            BatteryEstimatorMode::Coulomb => Self::Coulomb,
-        }
+mirror_unit_enum_bi!(
+    BatteryEstimatorMode,
+    MobileBatteryEstimatorModeDto {
+        Voltage,
+        Esr,
+        Coulomb
     }
-}
+);
 
-impl From<MobileBatteryEstimatorModeDto> for BatteryEstimatorMode {
-    fn from(value: MobileBatteryEstimatorModeDto) -> Self {
-        match value {
-            MobileBatteryEstimatorModeDto::Voltage => Self::Voltage,
-            MobileBatteryEstimatorModeDto::Esr => Self::Esr,
-            MobileBatteryEstimatorModeDto::Coulomb => Self::Coulomb,
-        }
+mirror_unit_enum_bi!(
+    PersistedBatteryEstimatorMode,
+    MobileBatteryEstimatorModeDto {
+        Voltage,
+        Esr,
+        Coulomb
     }
-}
-
-impl From<PersistedBatteryEstimatorMode> for MobileBatteryEstimatorModeDto {
-    fn from(value: PersistedBatteryEstimatorMode) -> Self {
-        match value {
-            PersistedBatteryEstimatorMode::Voltage => Self::Voltage,
-            PersistedBatteryEstimatorMode::Esr => Self::Esr,
-            PersistedBatteryEstimatorMode::Coulomb => Self::Coulomb,
-        }
-    }
-}
-
-impl From<MobileBatteryEstimatorModeDto> for PersistedBatteryEstimatorMode {
-    fn from(value: MobileBatteryEstimatorModeDto) -> Self {
-        match value {
-            MobileBatteryEstimatorModeDto::Voltage => Self::Voltage,
-            MobileBatteryEstimatorModeDto::Esr => Self::Esr,
-            MobileBatteryEstimatorModeDto::Coulomb => Self::Coulomb,
-        }
-    }
-}
+);
 
 /// Highest estimator capability tier unlocked by the current pack metadata and settings.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, uniffi::Enum)]
@@ -140,17 +105,7 @@ pub enum MobileBatteryEstimatorTierDto {
     FullHybridWithOcvLearning,
 }
 
-impl From<BatteryEstimatorTier> for MobileBatteryEstimatorTierDto {
-    fn from(value: BatteryEstimatorTier) -> Self {
-        match value {
-            BatteryEstimatorTier::Ineligible => Self::Ineligible,
-            BatteryEstimatorTier::EsrOnly => Self::EsrOnly,
-            BatteryEstimatorTier::EsrAndVoltageSoc => Self::EsrAndVoltageSoc,
-            BatteryEstimatorTier::FullHybrid => Self::FullHybrid,
-            BatteryEstimatorTier::FullHybridWithOcvLearning => Self::FullHybridWithOcvLearning,
-        }
-    }
-}
+mirror_unit_enum!(BatteryEstimatorTier => MobileBatteryEstimatorTierDto { Ineligible, EsrOnly, EsrAndVoltageSoc, FullHybrid, FullHybridWithOcvLearning });
 
 /// Provenance identifying how `selected_soc_percent` was produced.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, uniffi::Enum)]
@@ -170,18 +125,7 @@ pub enum MobileBatteryEstimatedSocSourceDto {
     Unavailable,
 }
 
-impl From<BatteryEstimatedSocSource> for MobileBatteryEstimatedSocSourceDto {
-    fn from(value: BatteryEstimatedSocSource) -> Self {
-        match value {
-            BatteryEstimatedSocSource::Inactive => Self::Inactive,
-            BatteryEstimatedSocSource::VoltageCurve => Self::VoltageCurve,
-            BatteryEstimatedSocSource::EsrCompensatedVoltage => Self::EsrCompensatedVoltage,
-            BatteryEstimatedSocSource::CoulombWithStaticOcv => Self::CoulombWithStaticOcv,
-            BatteryEstimatedSocSource::CoulombWithLearnedOcv => Self::CoulombWithLearnedOcv,
-            BatteryEstimatedSocSource::Unavailable => Self::Unavailable,
-        }
-    }
-}
+mirror_unit_enum!(BatteryEstimatedSocSource => MobileBatteryEstimatedSocSourceDto { Inactive, VoltageCurve, EsrCompensatedVoltage, CoulombWithStaticOcv, CoulombWithLearnedOcv, Unavailable });
 
 /// Provenance describing how the current Coulomb `SoC` anchor was established.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, uniffi::Enum)]
@@ -201,18 +145,7 @@ pub enum MobileBatterySocAnchorSourceDto {
     Persisted,
 }
 
-impl From<BatterySocAnchorSource> for MobileBatterySocAnchorSourceDto {
-    fn from(value: BatterySocAnchorSource) -> Self {
-        match value {
-            BatterySocAnchorSource::Unanchored => Self::Unanchored,
-            BatterySocAnchorSource::BootOcv => Self::BootOcv,
-            BatterySocAnchorSource::RestedOcv => Self::RestedOcv,
-            BatterySocAnchorSource::ExternalCharge => Self::ExternalCharge,
-            BatterySocAnchorSource::FullCharge => Self::FullCharge,
-            BatterySocAnchorSource::Persisted => Self::Persisted,
-        }
-    }
-}
+mirror_unit_enum!(BatterySocAnchorSource => MobileBatterySocAnchorSourceDto { Unanchored, BootOcv, RestedOcv, ExternalCharge, FullCharge, Persisted });
 
 /// Reason why Coulomb `SoC` could not produce a fresh estimate.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, uniffi::Enum)]
@@ -231,18 +164,7 @@ pub enum MobileBatterySocUnavailableReasonDto {
     StaleOrGap,
 }
 
-impl From<BatterySocUnavailableReason> for MobileBatterySocUnavailableReasonDto {
-    fn from(value: BatterySocUnavailableReason) -> Self {
-        match value {
-            BatterySocUnavailableReason::UnsupportedChemistry => Self::UnsupportedChemistry,
-            BatterySocUnavailableReason::InvalidCells => Self::InvalidCells,
-            BatterySocUnavailableReason::MissingCapacity => Self::MissingCapacity,
-            BatterySocUnavailableReason::SettlingAtBoot => Self::SettlingAtBoot,
-            BatterySocUnavailableReason::InvalidVoltage => Self::InvalidVoltage,
-            BatterySocUnavailableReason::StaleOrGap => Self::StaleOrGap,
-        }
-    }
-}
+mirror_unit_enum!(BatterySocUnavailableReason => MobileBatterySocUnavailableReasonDto { UnsupportedChemistry, InvalidCells, MissingCapacity, SettlingAtBoot, InvalidVoltage, StaleOrGap });
 
 /// Selection provenance for `safety_effective_resistance_milliohms`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -257,16 +179,7 @@ pub enum MobileResistanceProvenanceDto {
     Unavailable,
 }
 
-impl From<ResistanceProvenance> for MobileResistanceProvenanceDto {
-    fn from(value: ResistanceProvenance) -> Self {
-        match value {
-            ResistanceProvenance::Baseline => Self::Baseline,
-            ResistanceProvenance::Learned => Self::Learned,
-            ResistanceProvenance::ConservativeBaselineFloor => Self::ConservativeBaselineFloor,
-            ResistanceProvenance::Unavailable => Self::Unavailable,
-        }
-    }
-}
+mirror_unit_enum!(ResistanceProvenance => MobileResistanceProvenanceDto { Baseline, Learned, ConservativeBaselineFloor, Unavailable });
 
 /// Outcome returned when restoring persisted battery estimator state into a session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -348,15 +261,9 @@ pub struct MobileBatteryEstimatorMissingInputsDto {
     pub rated_capacity: bool,
 }
 
-impl From<BatteryEstimatorMissingInputs> for MobileBatteryEstimatorMissingInputsDto {
-    fn from(value: BatteryEstimatorMissingInputs) -> Self {
-        Self {
-            series_cells: value.series_cells,
-            chemistry: value.chemistry,
-            rated_capacity: value.rated_capacity,
-        }
-    }
-}
+mirror_struct_from!(BatteryEstimatorMissingInputs => MobileBatteryEstimatorMissingInputsDto {
+    series_cells, chemistry, rated_capacity,
+});
 
 /// Rust-owned capability and settings-visibility projection for the battery estimator.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Record)]
@@ -375,18 +282,9 @@ pub struct MobileBatteryEstimatorEligibilityDto {
     pub supports_ocv_learning: bool,
 }
 
-impl From<BatteryEstimatorEligibility> for MobileBatteryEstimatorEligibilityDto {
-    fn from(value: BatteryEstimatorEligibility) -> Self {
-        Self {
-            show_in_settings: value.show_in_settings,
-            max_supported_tier: value.max_supported_tier.into(),
-            resolved_chemistry: value.resolved_chemistry.into(),
-            missing_for_voltage_soc: value.missing_for_voltage_soc.into(),
-            missing_for_coulomb: value.missing_for_coulomb.into(),
-            supports_ocv_learning: value.supports_ocv_learning,
-        }
-    }
-}
+mirror_struct_from!(BatteryEstimatorEligibility => MobileBatteryEstimatorEligibilityDto {
+    show_in_settings, max_supported_tier: into, resolved_chemistry: into, missing_for_voltage_soc: into, missing_for_coulomb: into, supports_ocv_learning,
+});
 
 /// Per-device opt-in preferences for the battery estimator.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
@@ -418,31 +316,17 @@ impl Default for MobileBatteryEstimatorPreferencesDto {
     }
 }
 
-impl From<PersistedBatteryEstimatorPreferences> for MobileBatteryEstimatorPreferencesDto {
-    fn from(value: PersistedBatteryEstimatorPreferences) -> Self {
-        Self {
-            enabled: value.enabled,
-            mode: value.mode.into(),
-            chemistry_override: value.chemistry_override.map(Into::into),
-            esr_override_milliohms: value.esr_override_milliohms,
-            ocv_learning_enabled: value.ocv_learning_enabled,
-            updated_at_ms: value.updated_at_ms,
-        }
+mirror_struct_bi!(
+    PersistedBatteryEstimatorPreferences,
+    MobileBatteryEstimatorPreferencesDto {
+        enabled,
+        mode: into,
+        chemistry_override: opt_into,
+        esr_override_milliohms,
+        ocv_learning_enabled,
+        updated_at_ms,
     }
-}
-
-impl From<MobileBatteryEstimatorPreferencesDto> for PersistedBatteryEstimatorPreferences {
-    fn from(value: MobileBatteryEstimatorPreferencesDto) -> Self {
-        Self {
-            enabled: value.enabled,
-            mode: value.mode.into(),
-            chemistry_override: value.chemistry_override.map(Into::into),
-            esr_override_milliohms: value.esr_override_milliohms,
-            ocv_learning_enabled: value.ocv_learning_enabled,
-            updated_at_ms: value.updated_at_ms,
-        }
-    }
-}
+);
 
 impl From<BatteryEstimatorSettings> for MobileBatteryEstimatorPreferencesDto {
     fn from(value: BatteryEstimatorSettings) -> Self {
@@ -457,17 +341,9 @@ impl From<BatteryEstimatorSettings> for MobileBatteryEstimatorPreferencesDto {
     }
 }
 
-impl From<MobileBatteryEstimatorPreferencesDto> for BatteryEstimatorSettings {
-    fn from(value: MobileBatteryEstimatorPreferencesDto) -> Self {
-        Self {
-            enabled: value.enabled,
-            mode: value.mode.into(),
-            chemistry_override: value.chemistry_override.map(Into::into),
-            esr_override_milliohms: value.esr_override_milliohms,
-            ocv_learning_enabled: value.ocv_learning_enabled,
-        }
-    }
-}
+mirror_struct_from!(MobileBatteryEstimatorPreferencesDto => BatteryEstimatorSettings {
+    enabled, mode: into, chemistry_override: opt_into, esr_override_milliohms, ocv_learning_enabled,
+});
 
 /// Unified battery estimator output projection separating raw, `ESR`, voltage-`SoC`, and Coulomb
 /// signals alongside Rust-derived subsystem readiness statuses.
@@ -612,50 +488,13 @@ pub struct MobileBatteryEstimatorDetailsDto {
     pub safety_resistance_provenance: MobileResistanceProvenanceDto,
 }
 
-impl From<BatteryEstimatorProjectionView> for MobileBatteryEstimatorSummaryDto {
-    fn from(value: BatteryEstimatorProjectionView) -> Self {
-        Self {
-            enabled: value.enabled,
-            active: value.active,
-            eligibility: value.eligibility,
-            active_mode: value.active_mode,
-            needs_pack_review: value.needs_pack_review,
-            esr_status: value.esr_status,
-            coulomb_status: value.coulomb_status,
-            ocv_status: value.ocv_status,
-            reported_soc_percent: value.reported_soc_percent,
-            selected_soc_percent: value.selected_soc_percent,
-            selected_soc_source: value.selected_soc_source,
-        }
-    }
-}
+mirror_struct_from!(BatteryEstimatorProjectionView => MobileBatteryEstimatorSummaryDto {
+    enabled, active, eligibility, active_mode, needs_pack_review, esr_status, coulomb_status, ocv_status, reported_soc_percent, selected_soc_percent, selected_soc_source,
+});
 
-impl From<BatteryEstimatorProjectionView> for MobileBatteryEstimatorDetailsDto {
-    fn from(value: BatteryEstimatorProjectionView) -> Self {
-        Self {
-            esr_status: value.esr_status,
-            coulomb_status: value.coulomb_status,
-            ocv_status: value.ocv_status,
-            observed_voltage_mv: value.observed_voltage_mv,
-            compensated_voltage_mv: value.compensated_voltage_mv,
-            learned_esr_milliohms: value.learned_esr_milliohms,
-            esr_r_squared_permille: value.esr_r_squared_permille,
-            esr_fit_age_ms: value.esr_fit_age_ms,
-            esr_status_flags: value.esr_status_flags,
-            esr_voltage_soc_percent: value.esr_voltage_soc_percent,
-            coulomb_soc_percent: value.coulomb_soc_percent,
-            coulomb_ah_remaining_milliamp_hours: value.coulomb_ah_remaining_milliamp_hours,
-            coulomb_wh_remaining_milliwatt_hours: value.coulomb_wh_remaining_milliwatt_hours,
-            coulomb_anchor: value.coulomb_anchor,
-            coulomb_unavailable: value.coulomb_unavailable,
-            ocv_coverage_permille: value.ocv_coverage_permille,
-            ocv_curve_active: value.ocv_curve_active,
-            ocv_update_count: value.ocv_update_count,
-            safety_effective_resistance_milliohms: value.safety_effective_resistance_milliohms,
-            safety_resistance_provenance: value.safety_resistance_provenance,
-        }
-    }
-}
+mirror_struct_from!(BatteryEstimatorProjectionView => MobileBatteryEstimatorDetailsDto {
+    esr_status, coulomb_status, ocv_status, observed_voltage_mv, compensated_voltage_mv, learned_esr_milliohms, esr_r_squared_permille, esr_fit_age_ms, esr_status_flags, esr_voltage_soc_percent, coulomb_soc_percent, coulomb_ah_remaining_milliamp_hours, coulomb_wh_remaining_milliwatt_hours, coulomb_anchor, coulomb_unavailable, ocv_coverage_permille, ocv_curve_active, ocv_update_count, safety_effective_resistance_milliohms, safety_resistance_provenance,
+});
 
 /// One revisioned battery estimator snapshot for the current Rust-owned connection.
 ///
@@ -2538,9 +2377,7 @@ mod tests {
 
     #[test]
     fn ride_database_handle_preferences_and_state_clear_round_trip() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = crate::test_support::lock_ride_database();
         let dir = TempDatabaseDir::new("db-prefs");
         let db = crate::open_ride_database(dir.db_path()).unwrap();
         let device = "ble:wheel-alpha";
@@ -2722,9 +2559,7 @@ mod tests {
 
     #[test]
     fn session_handle_sync_and_persist_round_trip() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = crate::test_support::lock_ride_database();
         let dir = TempDatabaseDir::new("session-sync");
         let db = crate::open_ride_database(dir.db_path()).unwrap();
         let session = CutoutSessionStateHandle::with_database(Arc::clone(&db));
@@ -2942,9 +2777,7 @@ mod tests {
 
     #[test]
     fn save_device_battery_estimator_preferences_is_atomic_and_handles_detached_sessions() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = crate::test_support::lock_ride_database();
         let dir = TempDatabaseDir::new("session-save-atomic");
         let db = crate::open_ride_database(dir.db_path()).unwrap();
         let session = CutoutSessionStateHandle::with_database(Arc::clone(&db));

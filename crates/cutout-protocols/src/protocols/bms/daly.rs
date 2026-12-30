@@ -127,45 +127,22 @@ impl DalyFrameReassembler {
     ///
     /// Returns [`DalyFrameError::InvalidFrame`] if a completed frame fails length or CRC-16/MODBUS validation.
     pub fn feed_byte(&mut self, byte: u8) -> Result<Option<DalyFrame>, DalyFrameError> {
-        if self.buffer.is_empty() {
-            if byte == 0xd2 || byte == 0x51 {
-                let _ = self.buffer.try_push(byte);
-            }
-            return Ok(None);
-        }
-
-        if self.buffer.len() == 1 {
-            if byte == DALY_FUNC_READ {
-                let _ = self.buffer.try_push(byte);
-            } else {
-                self.buffer.clear();
-                if byte == 0xd2 || byte == 0x51 {
-                    let _ = self.buffer.try_push(byte);
-                }
-            }
-            return Ok(None);
-        }
-
-        let _ = self.buffer.try_push(byte);
-
-        let Some(&byte_count) = self.buffer.get(2) else {
-            return Ok(None);
-        };
-        let expected_len = 5_usize.saturating_add(usize::from(byte_count));
-        if expected_len > DALY_MAX_FRAME_LEN {
-            self.buffer.clear();
-            return Err(DalyFrameError::InvalidFrame);
-        }
-        if self.buffer.len() < expected_len {
-            return Ok(None);
-        }
-
-        let parsed = parse_complete_daly_frame(self.buffer.as_slice(), expected_len);
-        self.buffer.clear();
-        match parsed {
-            Some(frame) => Ok(Some(frame)),
-            None => Err(DalyFrameError::InvalidFrame),
-        }
+        crate::protocols::stream::feed_prefix_frame_byte(
+            &mut self.buffer,
+            byte,
+            2,
+            DalyFrameError::InvalidFrame,
+            |idx, b| match idx {
+                0 => b == 0xd2 || b == 0x51,
+                1 => b == DALY_FUNC_READ,
+                _ => false,
+            },
+            |buf| {
+                buf.get(2)
+                    .map(|&len| 5_usize.saturating_add(usize::from(len)))
+            },
+            parse_complete_daly_frame,
+        )
     }
 }
 

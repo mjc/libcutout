@@ -61,17 +61,7 @@ pub enum MobileRideSpeedEvidenceDto {
     GpsCorroborated,
 }
 
-impl From<SpeedPeakEvidence> for MobileRideSpeedEvidenceDto {
-    fn from(value: SpeedPeakEvidence) -> Self {
-        match value {
-            SpeedPeakEvidence::NoSpeed => Self::NoSpeed,
-            SpeedPeakEvidence::GpsMissing => Self::GpsMissing,
-            SpeedPeakEvidence::WheelSpin => Self::WheelSpin,
-            SpeedPeakEvidence::GpsDisagreement => Self::GpsDisagreement,
-            SpeedPeakEvidence::GpsCorroborated => Self::GpsCorroborated,
-        }
-    }
-}
+mirror_unit_enum!(SpeedPeakEvidence => MobileRideSpeedEvidenceDto { NoSpeed, GpsMissing, WheelSpin, GpsDisagreement, GpsCorroborated });
 
 /// A plugged-in interval. One observation may establish a stop without establishing energy.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]

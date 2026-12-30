@@ -99,56 +99,27 @@ impl JbdFrameReassembler {
     ///
     /// Returns [`JbdFrameError::InvalidFrame`] if a completed frame fails tail or checksum validation.
     pub fn feed_byte(&mut self, byte: u8) -> Result<Option<JbdFrame>, JbdFrameError> {
-        if self.buffer.is_empty() {
-            if byte == JBD_HEAD {
-                let _ = self.buffer.try_push(byte);
-            }
-            return Ok(None);
-        }
-
-        if self.buffer.len() == 1 {
-            if byte == JBD_CMD_BASIC_INFO
-                || byte == JBD_CMD_CELL_VOLTAGES
-                || byte == JBD_CMD_HARDWARE_VERSION
-            {
-                let _ = self.buffer.try_push(byte);
-            } else {
-                self.buffer.clear();
-                if byte == JBD_HEAD {
-                    let _ = self.buffer.try_push(byte);
+        crate::protocols::stream::feed_prefix_frame_byte(
+            &mut self.buffer,
+            byte,
+            3,
+            JbdFrameError::InvalidFrame,
+            |idx, b| match idx {
+                0 => b == JBD_HEAD,
+                1 => {
+                    b == JBD_CMD_BASIC_INFO
+                        || b == JBD_CMD_CELL_VOLTAGES
+                        || b == JBD_CMD_HARDWARE_VERSION
                 }
-            }
-            return Ok(None);
-        }
-
-        if self.buffer.len() == 2 {
-            if byte == 0x00 || byte == 0x80 {
-                let _ = self.buffer.try_push(byte);
-            } else {
-                self.buffer.clear();
-                if byte == JBD_HEAD {
-                    let _ = self.buffer.try_push(byte);
-                }
-            }
-            return Ok(None);
-        }
-
-        let _ = self.buffer.try_push(byte);
-
-        let Some(&payload_len_byte) = self.buffer.get(3) else {
-            return Ok(None);
-        };
-        let expected_len = JBD_MIN_FRAME_LEN.saturating_add(usize::from(payload_len_byte));
-        if self.buffer.len() < expected_len {
-            return Ok(None);
-        }
-
-        let result = parse_complete_jbd_frame(self.buffer.as_slice(), expected_len);
-        self.buffer.clear();
-        match result {
-            Some(frame) => Ok(Some(frame)),
-            None => Err(JbdFrameError::InvalidFrame),
-        }
+                2 => b == 0x00 || b == 0x80,
+                _ => false,
+            },
+            |buf| {
+                buf.get(3)
+                    .map(|&len| JBD_MIN_FRAME_LEN.saturating_add(usize::from(len)))
+            },
+            parse_complete_jbd_frame,
+        )
     }
 }
 

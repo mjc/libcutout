@@ -5,24 +5,6 @@ use cutout_core::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
-pub(super) const SCHEMA_V51: &str = "CREATE TABLE IF NOT EXISTS device_vesc_drivetrains (
- platform_identifier TEXT PRIMARY KEY NOT NULL CHECK(length(platform_identifier) BETWEEN 1 AND 512),
- diameter_micrometres INTEGER NOT NULL CHECK(diameter_micrometres BETWEEN 160 AND 4294967295),
- pole_pairs INTEGER NOT NULL CHECK(pole_pairs BETWEEN 1 AND 255),
- ratio_milli INTEGER NOT NULL CHECK(ratio_milli BETWEEN 1 AND 4294967295),
- updated_at_ms INTEGER NOT NULL CHECK(updated_at_ms >= 0)
-);";
-
-#[cfg(test)]
-pub(super) const SCHEMA_V52: &str = "CREATE TABLE IF NOT EXISTS device_vesc_drivetrains (
- platform_identifier TEXT PRIMARY KEY NOT NULL CHECK(length(platform_identifier) BETWEEN 1 AND 512),
- diameter_micrometres INTEGER NOT NULL CHECK(diameter_micrometres BETWEEN 160 AND 4294967295),
- pole_pairs INTEGER NOT NULL CHECK(pole_pairs BETWEEN 1 AND 255),
- ratio_milli INTEGER NOT NULL CHECK(ratio_milli BETWEEN 1 AND 4294967295),
- updated_at_ms INTEGER NOT NULL CHECK(updated_at_ms >= 0),
- revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0)
-);";
-
 pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS device_vesc_drivetrains (
  platform_identifier TEXT NOT NULL CHECK(length(platform_identifier) BETWEEN 1 AND 512),
  diameter_micrometres INTEGER NOT NULL CHECK(diameter_micrometres BETWEEN 160 AND 4294967295),
@@ -233,57 +215,6 @@ fn load_target(
 }
 
 pub(super) fn verify_schema(connection: &Connection) -> Result<(), StorageError> {
-    verify_columns(connection, &[DrivetrainSchema::Targeted])
-}
-pub(super) fn verify_v52_schema(connection: &Connection) -> Result<(), StorageError> {
-    verify_columns(connection, &[DrivetrainSchema::Revisioned])
-}
-pub(super) fn verify_migration_schema(connection: &Connection) -> Result<(), StorageError> {
-    verify_columns(
-        connection,
-        &[
-            DrivetrainSchema::Legacy,
-            DrivetrainSchema::Revisioned,
-            DrivetrainSchema::Targeted,
-        ],
-    )
-}
-
-#[derive(Clone, Copy)]
-enum DrivetrainSchema {
-    Legacy,
-    Revisioned,
-    Targeted,
-}
-
-impl DrivetrainSchema {
-    fn columns(self) -> Vec<(String, String, i64, i64)> {
-        let mut columns = [
-            ("platform_identifier", "TEXT", 1, 1),
-            ("diameter_micrometres", "INTEGER", 1, 0),
-            ("pole_pairs", "INTEGER", 1, 0),
-            ("ratio_milli", "INTEGER", 1, 0),
-            ("updated_at_ms", "INTEGER", 1, 0),
-        ]
-        .map(|(name, kind, required, key)| (name.to_owned(), kind.to_owned(), required, key))
-        .to_vec();
-        match self {
-            Self::Legacy => {}
-            Self::Revisioned | Self::Targeted => {
-                columns.push(("revision".to_owned(), "INTEGER".to_owned(), 1, 0));
-            }
-        }
-        if let Self::Targeted = self {
-            columns.push(("target_key".to_owned(), "TEXT".to_owned(), 1, 2));
-        }
-        columns
-    }
-}
-
-fn verify_columns(
-    connection: &Connection,
-    accepted: &[DrivetrainSchema],
-) -> Result<(), StorageError> {
     let mut statement = connection.prepare("PRAGMA table_info(device_vesc_drivetrains)")?;
     let columns = statement
         .query_map([], |row| {
@@ -295,7 +226,18 @@ fn verify_columns(
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    if !accepted.iter().any(|schema| columns == schema.columns()) {
+    let expected = [
+        ("platform_identifier", "TEXT", 1, 1),
+        ("diameter_micrometres", "INTEGER", 1, 0),
+        ("pole_pairs", "INTEGER", 1, 0),
+        ("ratio_milli", "INTEGER", 1, 0),
+        ("updated_at_ms", "INTEGER", 1, 0),
+        ("revision", "INTEGER", 1, 0),
+        ("target_key", "TEXT", 1, 2),
+    ]
+    .map(|(name, kind, required, key)| (name.to_owned(), kind.to_owned(), required, key))
+    .to_vec();
+    if columns != expected {
         return Err(StorageError::InvalidDatabaseIdentity);
     }
     Ok(())
@@ -304,48 +246,6 @@ fn verify_columns(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn controller_drivetrain_v52_migration_retains_local_revision_and_unknown_can() {
-        use cutout_core::{VescControllerId, VescDrivetrainTarget};
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("ride.sqlite");
-        RideDatabase::open(&path).unwrap().shutdown().unwrap();
-        let connection = Connection::open(&path).unwrap();
-        connection
-            .execute_batch("DROP TABLE device_vesc_drivetrains;")
-            .unwrap();
-        connection.execute_batch(SCHEMA_V52).unwrap();
-        connection.execute_batch("INSERT INTO device_vesc_drivetrains VALUES ('scooter',250000,15,2500,17,9); PRAGMA user_version=52;").unwrap();
-        drop(connection);
-        let database = RideDatabase::open(&path).unwrap();
-        let local = database.user_vesc_drivetrain("scooter").unwrap().unwrap();
-        assert_eq!(local.target(), VescDrivetrainTarget::LOCAL);
-        assert_eq!(local.revision().get(), 9);
-        assert_eq!(
-            local.value(),
-            VescDrivetrain::parse("250", "15", "2.5").unwrap()
-        );
-        let can = VescDrivetrainTarget::can(VescControllerId::new(7), [1; 12]).unwrap();
-        assert_eq!(
-            database
-                .user_vesc_controller_drivetrain("scooter", can)
-                .unwrap(),
-            None
-        );
-        database.shutdown().unwrap();
-        let connection = Connection::open(path).unwrap();
-        assert_eq!(
-            connection
-                .query_row(
-                    "SELECT updated_at_ms FROM device_vesc_drivetrains",
-                    [],
-                    |row| row.get::<_, u64>(0)
-                )
-                .unwrap(),
-            17
-        );
-    }
 
     #[test]
     fn controller_drivetrain_storage_is_target_and_installation_scoped() {
@@ -468,178 +368,6 @@ mod tests {
             Some(saved)
         );
         reopened.shutdown().unwrap();
-    }
-
-    #[test]
-    fn user_drivetrain_revision_migration_from_51_keeps_existing_geometry() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("ride.sqlite");
-        RideDatabase::open(&path).unwrap().shutdown().unwrap();
-        let connection = Connection::open(&path).unwrap();
-        connection
-            .execute_batch("DROP TABLE device_vesc_drivetrains;")
-            .unwrap();
-        connection.execute_batch(SCHEMA_V51).unwrap();
-        connection
-            .execute(
-                "INSERT INTO device_vesc_drivetrains VALUES (?1,?2,?3,?4,?5)",
-                params!["controller-a", 90_000, 7, 2_500, 17],
-            )
-            .unwrap();
-        connection.pragma_update(None, "user_version", 51).unwrap();
-        drop(connection);
-        let migrated = RideDatabase::open(&path).unwrap();
-        let profile = migrated
-            .user_vesc_drivetrain("controller-a")
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            profile.value(),
-            VescDrivetrain::parse("90", "7", "2.5").unwrap()
-        );
-        assert_eq!(profile.revision().get(), 1);
-        migrated.shutdown().unwrap();
-        let connection = Connection::open(&path).unwrap();
-        assert_eq!(
-            connection
-                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-                .unwrap(),
-            super::super::migrations::CURRENT_SCHEMA_VERSION
-        );
-        assert_eq!(
-            connection
-                .query_row(
-                    "SELECT updated_at_ms FROM device_vesc_drivetrains",
-                    [],
-                    |row| row.get::<_, i64>(0)
-                )
-                .unwrap(),
-            17
-        );
-    }
-
-    #[test]
-    fn main_v50_migration_adds_vehicle_and_drivetrain_without_changing_capture_schema() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("ride.sqlite");
-        let database = RideDatabase::open(&path).unwrap();
-        database
-            .remember_selected_device("controller-a", Some("My board"), 1)
-            .unwrap();
-        database.shutdown().unwrap();
-        let connection = Connection::open(&path).unwrap();
-        connection
-            .execute_batch(
-                "DROP TABLE device_vehicle_classifications;
-                 DROP TABLE device_vesc_drivetrains;
-                 PRAGMA user_version = 50;",
-            )
-            .unwrap();
-        let capture_schema: String = connection
-            .query_row(
-                "SELECT sql FROM sqlite_master WHERE name = 'capture_submissions'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(capture_schema.contains("evidence_json"));
-        drop(connection);
-
-        let database = RideDatabase::open(&path).unwrap();
-        assert_eq!(
-            database.selected_device().unwrap().as_deref(),
-            Some("controller-a")
-        );
-        assert_eq!(
-            database.device_name("controller-a").unwrap().as_deref(),
-            Some("My board")
-        );
-        assert_eq!(
-            database
-                .device_vehicle_classification("controller-a")
-                .unwrap(),
-            None
-        );
-        let geometry = VescDrivetrain::parse("90", "7", "2.5").unwrap();
-        database
-            .save_user_vehicle_kind("controller-a", cutout_core::VehicleKind::Eskate, 2)
-            .unwrap();
-        database
-            .save_user_vesc_drivetrain("controller-a", geometry, 3)
-            .unwrap();
-        database.shutdown().unwrap();
-
-        let database = RideDatabase::open(&path).unwrap();
-        assert_eq!(
-            database
-                .device_vehicle_classification("controller-a")
-                .unwrap()
-                .unwrap()
-                .kind(),
-            cutout_core::VehicleKind::Eskate
-        );
-        assert_eq!(
-            database
-                .user_vesc_drivetrain("controller-a")
-                .unwrap()
-                .unwrap()
-                .value(),
-            geometry
-        );
-        database.shutdown().unwrap();
-        let connection = Connection::open(&path).unwrap();
-        let retained_schema: String = connection
-            .query_row(
-                "SELECT sql FROM sqlite_master WHERE name = 'capture_submissions'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(retained_schema, capture_schema);
-        assert_eq!(
-            connection
-                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-                .unwrap(),
-            super::super::migrations::CURRENT_SCHEMA_VERSION
-        );
-    }
-
-    #[test]
-    fn user_drivetrain_migration_from_50_preserves_device_classification() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("ride.sqlite");
-        let database = RideDatabase::open(&path).unwrap();
-        database
-            .save_user_vehicle_kind("controller-a", cutout_core::VehicleKind::Eskate, 1)
-            .unwrap();
-        database.shutdown().unwrap();
-        let connection = Connection::open(&path).unwrap();
-        connection
-            .execute_batch("DROP TABLE device_vesc_drivetrains; PRAGMA user_version=50;")
-            .unwrap();
-        drop(connection);
-        let migrated = RideDatabase::open(&path).unwrap();
-        assert_eq!(
-            migrated
-                .device_vehicle_classification("controller-a")
-                .unwrap()
-                .unwrap()
-                .kind(),
-            cutout_core::VehicleKind::Eskate
-        );
-        assert_eq!(migrated.user_vesc_drivetrain("controller-a").unwrap(), None);
-        let value = VescDrivetrain::parse("90", "7", "2.5").unwrap();
-        migrated
-            .save_user_vesc_drivetrain("controller-a", value, 2)
-            .unwrap();
-        migrated.shutdown().unwrap();
-        let connection = Connection::open(path).unwrap();
-        assert_eq!(
-            connection
-                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-                .unwrap(),
-            super::super::migrations::CURRENT_SCHEMA_VERSION
-        );
     }
 
     #[test]

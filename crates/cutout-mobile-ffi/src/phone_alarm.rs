@@ -306,77 +306,39 @@ impl From<PhoneAlarmEvent> for MobilePhoneAlarmEventDto {
     }
 }
 
-impl From<MobileVescRideWarningDto> for RideWarning {
-    fn from(warning: MobileVescRideWarningDto) -> Self {
-        match warning {
-            MobileVescRideWarningDto::None => Self::None,
-            MobileVescRideWarningDto::LowVoltage => Self::LowVoltage,
-            MobileVescRideWarningDto::HighVoltage => Self::HighVoltage,
-            MobileVescRideWarningDto::MosfetTemperature => Self::MosfetTemperature,
-            MobileVescRideWarningDto::MotorTemperature => Self::MotorTemperature,
-            MobileVescRideWarningDto::Current => Self::Current,
-            MobileVescRideWarningDto::DutyPushback => Self::DutyPushback,
-            MobileVescRideWarningDto::SpeedPushback => Self::SpeedPushback,
-            MobileVescRideWarningDto::TemperaturePushback => Self::TemperaturePushback,
-            MobileVescRideWarningDto::Wheelslip => Self::Wheelslip,
-            MobileVescRideWarningDto::Sensors => Self::Sensors,
-            MobileVescRideWarningDto::LowBattery => Self::LowBattery,
-            MobileVescRideWarningDto::Error => Self::Error,
-            MobileVescRideWarningDto::BmsConnection => Self::BmsConnection,
-            MobileVescRideWarningDto::Unknown => Self::Unknown,
-        }
+mirror_unit_enum_bi!(
+    MobileVescRideWarningDto,
+    RideWarning {
+        None,
+        LowVoltage,
+        HighVoltage,
+        MosfetTemperature,
+        MotorTemperature,
+        Current,
+        DutyPushback,
+        SpeedPushback,
+        TemperaturePushback,
+        Wheelslip,
+        Sensors,
+        LowBattery,
+        Error,
+        BmsConnection,
+        Unknown
     }
-}
+);
 
-impl From<RideWarning> for MobileVescRideWarningDto {
-    fn from(warning: RideWarning) -> Self {
-        match warning {
-            RideWarning::None => Self::None,
-            RideWarning::LowVoltage => Self::LowVoltage,
-            RideWarning::HighVoltage => Self::HighVoltage,
-            RideWarning::MosfetTemperature => Self::MosfetTemperature,
-            RideWarning::MotorTemperature => Self::MotorTemperature,
-            RideWarning::Current => Self::Current,
-            RideWarning::DutyPushback => Self::DutyPushback,
-            RideWarning::SpeedPushback => Self::SpeedPushback,
-            RideWarning::TemperaturePushback => Self::TemperaturePushback,
-            RideWarning::Wheelslip => Self::Wheelslip,
-            RideWarning::Sensors => Self::Sensors,
-            RideWarning::LowBattery => Self::LowBattery,
-            RideWarning::Error => Self::Error,
-            RideWarning::BmsConnection => Self::BmsConnection,
-            RideWarning::Unknown => Self::Unknown,
-        }
+mirror_unit_enum_bi!(
+    MobileVescRideStopReasonDto,
+    RideStopReason {
+        None,
+        Pitch,
+        Roll,
+        SwitchHalf,
+        SwitchFull,
+        Reverse,
+        QuickStop
     }
-}
-
-impl From<MobileVescRideStopReasonDto> for RideStopReason {
-    fn from(reason: MobileVescRideStopReasonDto) -> Self {
-        match reason {
-            MobileVescRideStopReasonDto::None => Self::None,
-            MobileVescRideStopReasonDto::Pitch => Self::Pitch,
-            MobileVescRideStopReasonDto::Roll => Self::Roll,
-            MobileVescRideStopReasonDto::SwitchHalf => Self::SwitchHalf,
-            MobileVescRideStopReasonDto::SwitchFull => Self::SwitchFull,
-            MobileVescRideStopReasonDto::Reverse => Self::Reverse,
-            MobileVescRideStopReasonDto::QuickStop => Self::QuickStop,
-        }
-    }
-}
-
-impl From<RideStopReason> for MobileVescRideStopReasonDto {
-    fn from(reason: RideStopReason) -> Self {
-        match reason {
-            RideStopReason::None => Self::None,
-            RideStopReason::Pitch => Self::Pitch,
-            RideStopReason::Roll => Self::Roll,
-            RideStopReason::SwitchHalf => Self::SwitchHalf,
-            RideStopReason::SwitchFull => Self::SwitchFull,
-            RideStopReason::Reverse => Self::Reverse,
-            RideStopReason::QuickStop => Self::QuickStop,
-        }
-    }
-}
+);
 
 #[cfg(test)]
 mod target_tests {

@@ -12,6 +12,8 @@ mod cli;
 mod commands;
 mod dashboard;
 mod logging;
+#[cfg(test)]
+mod test_support;
 mod validation;
 
 pub use cli::Cli;

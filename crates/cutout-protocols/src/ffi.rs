@@ -82,6 +82,153 @@ pub enum ConcreteFalconProfileDto {
     Unsupported,
 }
 
+macro_rules! impl_host_session_methods {
+    ($ty:ident) => {
+        impl $ty {
+            pub(crate) fn next_tick_at(&self) -> Option<MonotonicTimestamp> {
+                self.host.protocol_session().next_tick_at()
+            }
+
+            /// Drives one DTO input and returns owned outputs plus any stable error DTO.
+            #[must_use]
+            pub fn ingest_checked(
+                &mut self,
+                input: &SessionInputDto,
+            ) -> ConcreteSessionStepResultDto {
+                self.ingest_typed(input).into()
+            }
+
+            /// Drains owned output DTOs accumulated since the previous drain.
+            #[must_use]
+            pub fn drain_outputs(&mut self) -> Vec<SessionOutputDto> {
+                drain_host_outputs(&mut self.host)
+            }
+
+            /// Returns the latest telemetry snapshot as an owned DTO.
+            #[must_use]
+            pub fn current_snapshot(&self) -> TelemetrySnapshotDto {
+                self.host.current_snapshot().into()
+            }
+
+            /// Returns accumulated parser diagnostics as an owned DTO.
+            #[must_use]
+            pub fn diagnostics(&self) -> ParserDiagnosticsDto {
+                self.host.diagnostics().into()
+            }
+        }
+
+        impl Default for $ty {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+    };
+}
+
+macro_rules! impl_benign_control_session {
+    ($ty:ident, $model:ty) => {
+        impl_host_session_methods!($ty);
+
+        impl $ty {
+            pub(crate) fn setting_authorization_expires_at(
+                &self,
+                authorization: crate::session::SettingWriteAuthorization,
+            ) -> MonotonicTimestamp {
+                self.host
+                    .protocol_session()
+                    .setting_authorization_expires_at(authorization)
+            }
+
+            pub(crate) fn bind_setting_operation(
+                &mut self,
+                id: cutout_core::TransportOperationId,
+            ) -> (Option<crate::session::SettingWriteAuthorization>, usize) {
+                self.host.session_mut().bind_setting_operation(id)
+            }
+
+            pub(crate) fn setting_write_is_current(
+                &self,
+                authorization: crate::session::SettingWriteAuthorization,
+                at: MonotonicTimestamp,
+            ) -> bool {
+                self.host
+                    .protocol_session()
+                    .setting_write_is_current(authorization, at)
+            }
+
+            /// Creates a telemetry session wrapper with allow-listed headlight control.
+            #[must_use]
+            pub fn new() -> Self {
+                Self {
+                    host: HostSession::new(StationarySettingsWriteSession::<$model>::default()),
+                    last_telemetry_ms: None,
+                }
+            }
+
+            /// Arms stationary settings writes from current, explicitly classified ride state.
+            pub fn arm_settings_writes(
+                &mut self,
+                state: RideOperatingStateDto,
+                speed_mm_per_second: Option<i32>,
+                monotonic_ms: u64,
+            ) -> bool {
+                if (match state {
+                    RideOperatingStateDto::Standing | RideOperatingStateDto::Riding => true,
+                    _ => false,
+                }) && self
+                    .last_telemetry_ms
+                    .is_some_and(|observed| monotonic_ms.saturating_sub(observed) > 5_000)
+                {
+                    return false;
+                }
+                arm_stationary_settings::<$model>(
+                    &mut self.host,
+                    state,
+                    speed_mm_per_second,
+                    monotonic_ms,
+                )
+            }
+
+            /// Drives one owned DTO input through the wrapped protocol reactor.
+            pub fn ingest(&mut self, input: &SessionInputDto) {
+                ingest_timestamped_command(&mut self.host, input);
+            }
+
+            /// Sets the host timestamp before a command input that carries no core timestamp.
+            pub fn set_monotonic(&mut self, monotonic_ms: u64) {
+                self.host
+                    .session_mut()
+                    .set_monotonic(MonotonicTimestamp::new(monotonic_ms));
+            }
+
+            /// Drains original domain outputs before conversion for shared state owners.
+            pub(crate) fn ingest_typed(
+                &mut self,
+                input: &SessionInputDto,
+            ) -> crate::DeviceSessionStep {
+                self.ingest(input);
+                let result = crate::DeviceSessionStep::drain(
+                    &mut self.host,
+                    input,
+                    StationarySettingsWriteSession::<$model>::capabilities(),
+                );
+                if match input {
+                    SessionInputDto::LinkUp { .. } | SessionInputDto::LinkDown => true,
+                    _ => false,
+                } {
+                    self.last_telemetry_ms = None;
+                }
+                if let SessionInputDto::Notification { monotonic_ms, .. } = input
+                    && result.outputs.iter().any(output_is_telemetry)
+                {
+                    self.last_telemetry_ms = Some(monotonic_ms.milliseconds);
+                }
+                result
+            }
+        }
+    };
+}
+
 /// Concrete NOSFET Aero telemetry wrapper with allow-listed headlight control.
 #[derive(Clone, Debug)]
 pub struct ConcreteAeroBenignControlSession {
@@ -89,18 +236,9 @@ pub struct ConcreteAeroBenignControlSession {
     last_telemetry_ms: Option<u64>,
 }
 
+impl_benign_control_session!(ConcreteAeroBenignControlSession, NosfetAeroModel);
+
 impl ConcreteAeroBenignControlSession {
-    pub(crate) fn next_tick_at(&self) -> Option<MonotonicTimestamp> {
-        self.host.protocol_session().next_tick_at()
-    }
-    pub(crate) fn setting_authorization_expires_at(
-        &self,
-        authorization: crate::session::SettingWriteAuthorization,
-    ) -> MonotonicTimestamp {
-        self.host
-            .protocol_session()
-            .setting_authorization_expires_at(authorization)
-    }
     pub(crate) fn notification_buffer_state(&self) -> crate::NotificationBufferState {
         self.host.protocol_session().notification_buffer_state()
     }
@@ -109,120 +247,6 @@ impl ConcreteAeroBenignControlSession {
     #[must_use]
     pub fn raw_settings_pages(&self) -> &[crate::RawSettingsPage] {
         self.host.protocol_session().raw_settings_pages()
-    }
-
-    pub(crate) fn bind_setting_operation(
-        &mut self,
-        id: cutout_core::TransportOperationId,
-    ) -> (Option<crate::session::SettingWriteAuthorization>, usize) {
-        self.host.session_mut().bind_setting_operation(id)
-    }
-
-    pub(crate) fn setting_write_is_current(
-        &self,
-        authorization: crate::session::SettingWriteAuthorization,
-        at: MonotonicTimestamp,
-    ) -> bool {
-        self.host
-            .protocol_session()
-            .setting_write_is_current(authorization, at)
-    }
-
-    /// Creates a telemetry session wrapper with allow-listed headlight control.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            host: HostSession::new(StationarySettingsWriteSession::<NosfetAeroModel>::default()),
-            last_telemetry_ms: None,
-        }
-    }
-
-    /// Arms stationary settings writes from current, explicitly classified ride state.
-    pub fn arm_settings_writes(
-        &mut self,
-        state: RideOperatingStateDto,
-        speed_mm_per_second: Option<i32>,
-        monotonic_ms: u64,
-    ) -> bool {
-        if (match state {
-            RideOperatingStateDto::Standing | RideOperatingStateDto::Riding => true,
-            _ => false,
-        }) && self
-            .last_telemetry_ms
-            .is_some_and(|observed| monotonic_ms.saturating_sub(observed) > 5_000)
-        {
-            return false;
-        }
-        arm_stationary_settings::<NosfetAeroModel>(
-            &mut self.host,
-            state,
-            speed_mm_per_second,
-            monotonic_ms,
-        )
-    }
-
-    /// Drives one owned DTO input through the wrapped protocol reactor.
-    pub fn ingest(&mut self, input: &SessionInputDto) {
-        ingest_timestamped_command(&mut self.host, input);
-    }
-
-    /// Sets the host timestamp before a command input that carries no core timestamp.
-    pub fn set_monotonic(&mut self, monotonic_ms: u64) {
-        self.host
-            .session_mut()
-            .set_monotonic(MonotonicTimestamp::new(monotonic_ms));
-    }
-
-    /// Drives one DTO input and returns owned outputs plus any stable error DTO.
-    #[must_use]
-    pub fn ingest_checked(&mut self, input: &SessionInputDto) -> ConcreteSessionStepResultDto {
-        self.ingest_typed(input).into()
-    }
-
-    /// Drains original domain outputs before conversion for shared state owners.
-    pub(crate) fn ingest_typed(&mut self, input: &SessionInputDto) -> crate::DeviceSessionStep {
-        self.ingest(input);
-        let result = crate::DeviceSessionStep::drain(
-            &mut self.host,
-            input,
-            StationarySettingsWriteSession::<NosfetAeroModel>::capabilities(),
-        );
-        if match input {
-            SessionInputDto::LinkUp { .. } | SessionInputDto::LinkDown => true,
-            _ => false,
-        } {
-            self.last_telemetry_ms = None;
-        }
-        if let SessionInputDto::Notification { monotonic_ms, .. } = input
-            && result.outputs.iter().any(output_is_telemetry)
-        {
-            self.last_telemetry_ms = Some(monotonic_ms.milliseconds);
-        }
-        result
-    }
-
-    /// Drains owned output DTOs accumulated since the previous drain.
-    #[must_use]
-    pub fn drain_outputs(&mut self) -> Vec<SessionOutputDto> {
-        drain_host_outputs(&mut self.host)
-    }
-
-    /// Returns the latest telemetry snapshot as an owned DTO.
-    #[must_use]
-    pub fn current_snapshot(&self) -> TelemetrySnapshotDto {
-        self.host.current_snapshot().into()
-    }
-
-    /// Returns accumulated parser diagnostics as an owned DTO.
-    #[must_use]
-    pub fn diagnostics(&self) -> ParserDiagnosticsDto {
-        self.host.diagnostics().into()
-    }
-}
-
-impl Default for ConcreteAeroBenignControlSession {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -233,68 +257,9 @@ pub struct ConcreteFalconBenignControlSession {
     last_telemetry_ms: Option<u64>,
 }
 
+impl_benign_control_session!(ConcreteFalconBenignControlSession, BegodeFalconModel);
+
 impl ConcreteFalconBenignControlSession {
-    pub(crate) fn next_tick_at(&self) -> Option<MonotonicTimestamp> {
-        self.host.protocol_session().next_tick_at()
-    }
-    pub(crate) fn setting_authorization_expires_at(
-        &self,
-        authorization: crate::session::SettingWriteAuthorization,
-    ) -> MonotonicTimestamp {
-        self.host
-            .protocol_session()
-            .setting_authorization_expires_at(authorization)
-    }
-    pub(crate) fn bind_setting_operation(
-        &mut self,
-        id: cutout_core::TransportOperationId,
-    ) -> (Option<crate::session::SettingWriteAuthorization>, usize) {
-        self.host.session_mut().bind_setting_operation(id)
-    }
-
-    pub(crate) fn setting_write_is_current(
-        &self,
-        authorization: crate::session::SettingWriteAuthorization,
-        at: MonotonicTimestamp,
-    ) -> bool {
-        self.host
-            .protocol_session()
-            .setting_write_is_current(authorization, at)
-    }
-
-    /// Creates a telemetry session wrapper with allow-listed headlight control.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            host: HostSession::new(StationarySettingsWriteSession::<BegodeFalconModel>::default()),
-            last_telemetry_ms: None,
-        }
-    }
-
-    /// Arms stationary settings writes from current, explicitly classified ride state.
-    pub fn arm_settings_writes(
-        &mut self,
-        state: RideOperatingStateDto,
-        speed_mm_per_second: Option<i32>,
-        monotonic_ms: u64,
-    ) -> bool {
-        if (match state {
-            RideOperatingStateDto::Standing | RideOperatingStateDto::Riding => true,
-            _ => false,
-        }) && self
-            .last_telemetry_ms
-            .is_some_and(|observed| monotonic_ms.saturating_sub(observed) > 5_000)
-        {
-            return false;
-        }
-        arm_stationary_settings::<BegodeFalconModel>(
-            &mut self.host,
-            state,
-            speed_mm_per_second,
-            monotonic_ms,
-        )
-    }
-
     /// Creates a telemetry and headlight-control session for a selected Falcon profile.
     ///
     /// # Errors
@@ -309,70 +274,6 @@ impl ConcreteFalconBenignControlSession {
             }
         }
     }
-
-    /// Drives one owned DTO input through the wrapped protocol reactor.
-    pub fn ingest(&mut self, input: &SessionInputDto) {
-        ingest_timestamped_command(&mut self.host, input);
-    }
-
-    /// Sets the host timestamp before a command input that carries no core timestamp.
-    pub fn set_monotonic(&mut self, monotonic_ms: u64) {
-        self.host
-            .session_mut()
-            .set_monotonic(MonotonicTimestamp::new(monotonic_ms));
-    }
-
-    /// Drives one DTO input and returns owned outputs plus any stable error DTO.
-    #[must_use]
-    pub fn ingest_checked(&mut self, input: &SessionInputDto) -> ConcreteSessionStepResultDto {
-        self.ingest_typed(input).into()
-    }
-
-    /// Drains original domain outputs before conversion for shared state owners.
-    pub(crate) fn ingest_typed(&mut self, input: &SessionInputDto) -> crate::DeviceSessionStep {
-        self.ingest(input);
-        let result = crate::DeviceSessionStep::drain(
-            &mut self.host,
-            input,
-            StationarySettingsWriteSession::<BegodeFalconModel>::capabilities(),
-        );
-        if match input {
-            SessionInputDto::LinkUp { .. } | SessionInputDto::LinkDown => true,
-            _ => false,
-        } {
-            self.last_telemetry_ms = None;
-        }
-        if let SessionInputDto::Notification { monotonic_ms, .. } = input
-            && result.outputs.iter().any(output_is_telemetry)
-        {
-            self.last_telemetry_ms = Some(monotonic_ms.milliseconds);
-        }
-        result
-    }
-
-    /// Drains owned output DTOs accumulated since the previous drain.
-    #[must_use]
-    pub fn drain_outputs(&mut self) -> Vec<SessionOutputDto> {
-        drain_host_outputs(&mut self.host)
-    }
-
-    /// Returns the latest telemetry snapshot as an owned DTO.
-    #[must_use]
-    pub fn current_snapshot(&self) -> TelemetrySnapshotDto {
-        self.host.current_snapshot().into()
-    }
-
-    /// Returns accumulated parser diagnostics as an owned DTO.
-    #[must_use]
-    pub fn diagnostics(&self) -> ParserDiagnosticsDto {
-        self.host.diagnostics().into()
-    }
-}
-
-impl Default for ConcreteFalconBenignControlSession {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 /// Concrete mobile-binding read-only session wrapper for generic VESC telemetry.
@@ -380,6 +281,8 @@ impl Default for ConcreteFalconBenignControlSession {
 pub struct VescReadOnlySession {
     host: VescReadOnlyHost,
 }
+
+impl_host_session_methods!(VescReadOnlySession);
 
 impl VescReadOnlySession {
     pub(crate) fn current_step(&self) -> crate::DeviceSessionStep {
@@ -455,9 +358,7 @@ impl VescReadOnlySession {
     pub(crate) fn settings_evidence(&self) -> crate::vesc_settings_session::VescSettingsEvidence {
         self.host.protocol_session().settings_evidence()
     }
-    pub(crate) fn next_tick_at(&self) -> Option<MonotonicTimestamp> {
-        self.host.protocol_session().next_tick_at()
-    }
+
     /// Creates a read-only session wrapper.
     #[must_use]
     pub fn new() -> Self {
@@ -489,12 +390,6 @@ impl VescReadOnlySession {
         }
     }
 
-    /// Drives one DTO input and returns owned outputs plus any stable error DTO.
-    #[must_use]
-    pub fn ingest_checked(&mut self, input: &SessionInputDto) -> ConcreteSessionStepResultDto {
-        self.ingest_typed(input).into()
-    }
-
     /// Drains original domain outputs before conversion for shared state owners.
     pub(crate) fn ingest_typed(&mut self, input: &SessionInputDto) -> crate::DeviceSessionStep {
         self.ingest(input);
@@ -503,48 +398,6 @@ impl VescReadOnlySession {
             input,
             ReadOnlySession::<VescGenericModel>::capabilities(),
         )
-    }
-
-    /// Drains owned output DTOs accumulated since the previous drain.
-    #[must_use]
-    pub fn drain_outputs(&mut self) -> Vec<SessionOutputDto> {
-        drain_host_outputs(&mut self.host)
-    }
-
-    /// Returns the latest telemetry snapshot as an owned DTO.
-    #[must_use]
-    pub fn current_snapshot(&self) -> TelemetrySnapshotDto {
-        self.host.current_snapshot().into()
-    }
-
-    /// Returns accumulated parser diagnostics as an owned DTO.
-    #[must_use]
-    pub fn diagnostics(&self) -> ParserDiagnosticsDto {
-        self.host.diagnostics().into()
-    }
-}
-
-impl Default for VescReadOnlySession {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Creates the NOSFET Aero telemetry wrapper with allow-listed headlight control.
-#[must_use]
-pub fn new_nosfet_aero_benign_control_session() -> ConcreteAeroBenignControlSession {
-    ConcreteAeroBenignControlSession {
-        host: HostSession::new(StationarySettingsWriteSession::<NosfetAeroModel>::default()),
-        last_telemetry_ms: None,
-    }
-}
-
-/// Creates the Begode Falcon telemetry wrapper with allow-listed headlight control.
-#[must_use]
-pub fn new_begode_falcon_benign_control_session() -> ConcreteFalconBenignControlSession {
-    ConcreteFalconBenignControlSession {
-        host: HostSession::new(StationarySettingsWriteSession::<BegodeFalconModel>::default()),
-        last_telemetry_ms: None,
     }
 }
 
@@ -593,24 +446,6 @@ fn arm_stationary_settings<
     };
     host.session_mut().arm(arm);
     true
-}
-
-/// Creates the Begode Falcon telemetry wrapper for a selected profile.
-///
-/// # Errors
-///
-/// Returns [`ConcreteSessionErrorDto::UnsupportedFalconProfile`] when the
-/// selected profile is not supported by the concrete wrapper.
-pub fn try_new_begode_falcon_benign_control_session(
-    profile: ConcreteFalconProfileDto,
-) -> Result<ConcreteFalconBenignControlSession, ConcreteSessionErrorDto> {
-    ConcreteFalconBenignControlSession::try_new(profile)
-}
-
-/// Creates a generic VESC read-only session wrapper.
-#[must_use]
-pub fn new_vesc_read_only_session() -> VescReadOnlySession {
-    VescReadOnlySession::new()
 }
 
 fn ingest_timestamped_command<S>(host: &mut HostSession<S>, input: &SessionInputDto)
@@ -695,9 +530,8 @@ mod tests {
     use crate::{BEGODE_DATA_CHANNEL, VESC_NOTIFY_CHANNEL, VETERAN_DATA_CHANNEL};
 
     use super::{
-        ConcreteFalconProfileDto, ConcreteSessionErrorDto,
-        new_begode_falcon_benign_control_session, new_nosfet_aero_benign_control_session,
-        new_vesc_read_only_session, try_new_begode_falcon_benign_control_session,
+        ConcreteAeroBenignControlSession, ConcreteFalconBenignControlSession,
+        ConcreteFalconProfileDto, ConcreteSessionErrorDto, VescReadOnlySession,
     };
 
     const fn ms(value: u64) -> MonotonicMillisDto {
@@ -735,7 +569,7 @@ mod tests {
         zero_current[declared_len..declared_len + 4].copy_from_slice(&crc.to_be_bytes());
 
         for typed in [false, true] {
-            let mut session = new_nosfet_aero_benign_control_session();
+            let mut session = ConcreteAeroBenignControlSession::new();
             session.ingest(&SessionInputDto::LinkUp {
                 monotonic_ms: ms(1),
                 max_write_len: Some(write_len_dto(185)),
@@ -1089,7 +923,7 @@ mod tests {
 
     #[test]
     fn concrete_aero_session_drives_link_up_and_drains_owned_outputs() {
-        let mut session = new_nosfet_aero_benign_control_session();
+        let mut session = ConcreteAeroBenignControlSession::new();
 
         session.ingest(&SessionInputDto::LinkUp {
             monotonic_ms: ms(1),
@@ -1105,7 +939,7 @@ mod tests {
 
     #[test]
     fn concrete_falcon_session_maps_command_dto_to_write_output() {
-        let mut session = new_begode_falcon_benign_control_session();
+        let mut session = ConcreteFalconBenignControlSession::new();
         session.ingest(&SessionInputDto::LinkUp {
             monotonic_ms: ms(1),
             max_write_len: Some(write_len_dto(185)),
@@ -1123,7 +957,7 @@ mod tests {
 
     #[test]
     fn concrete_aero_session_refuses_generic_lights_without_a_verified_frame() {
-        let mut session = new_nosfet_aero_benign_control_session();
+        let mut session = ConcreteAeroBenignControlSession::new();
 
         let result = session.ingest_checked(&SessionInputDto::Command(
             DeviceCommandDto::SetLights(cutout_core::LightStateDto::On),
@@ -1139,7 +973,7 @@ mod tests {
 
     #[test]
     fn failed_rearm_revokes_the_previous_stationary_write_authorization() {
-        let mut session = new_nosfet_aero_benign_control_session();
+        let mut session = ConcreteAeroBenignControlSession::new();
         ingest_stationary_aero(&mut session, 10);
         assert!(session.arm_settings_writes(RideOperatingStateDto::Parked, Some(0), 10));
         assert!(!session.arm_settings_writes(RideOperatingStateDto::Riding, Some(501), 11));
@@ -1189,7 +1023,7 @@ mod tests {
 
     #[test]
     fn concrete_settings_arm_requires_fresh_observed_speed() {
-        let mut session = new_nosfet_aero_benign_control_session();
+        let mut session = ConcreteAeroBenignControlSession::new();
         assert!(!session.arm_settings_writes(RideOperatingStateDto::Parked, Some(0), 10));
         ingest_stationary_aero(&mut session, 20);
         assert!(session.arm_settings_writes(RideOperatingStateDto::Parked, Some(0), 20));
@@ -1212,7 +1046,7 @@ mod tests {
 
     #[test]
     fn aero_settings_arm_accepts_fresh_charging_evidence_without_moving() {
-        let mut session = new_nosfet_aero_benign_control_session();
+        let mut session = ConcreteAeroBenignControlSession::new();
         let _ = session.ingest_checked(&SessionInputDto::LinkUp {
             monotonic_ms: ms(10),
             max_write_len: Some(write_len_dto(185)),
@@ -1242,7 +1076,7 @@ mod tests {
 
     #[test]
     fn bms_refresh_does_not_renew_settings_speed_evidence() {
-        let mut session = new_begode_falcon_benign_control_session();
+        let mut session = ConcreteFalconBenignControlSession::new();
         let _ = session.ingest_checked(&SessionInputDto::LinkUp {
             monotonic_ms: ms(10),
             max_write_len: Some(write_len_dto(185)),
@@ -1268,7 +1102,7 @@ mod tests {
 
     #[test]
     fn concrete_falcon_session_maps_set_lights_to_control_write() {
-        let mut session = new_begode_falcon_benign_control_session();
+        let mut session = ConcreteFalconBenignControlSession::new();
 
         let result = session.ingest_checked(&SessionInputDto::Command(
             DeviceCommandDto::SetLights(cutout_core::LightStateDto::Off),
@@ -1384,7 +1218,7 @@ mod tests {
 
     #[test]
     fn vesc_read_only_session_subscribes_on_link_up() {
-        let mut session = new_vesc_read_only_session();
+        let mut session = VescReadOnlySession::new();
 
         let result = session.ingest_checked(&SessionInputDto::LinkUp {
             monotonic_ms: ms(1),
@@ -1401,7 +1235,7 @@ mod tests {
 
     #[test]
     fn checked_ingest_surfaces_unsupported_command_as_error_dto() {
-        let mut session = new_begode_falcon_benign_control_session();
+        let mut session = ConcreteFalconBenignControlSession::new();
         session.ingest(&SessionInputDto::LinkUp {
             monotonic_ms: ms(1),
             max_write_len: Some(write_len_dto(185)),
@@ -1430,7 +1264,7 @@ mod tests {
     #[test]
     fn falcon_profile_constructor_rejects_unsupported_profile_with_error_dto() {
         assert_eq!(
-            try_new_begode_falcon_benign_control_session(ConcreteFalconProfileDto::Unsupported)
+            ConcreteFalconBenignControlSession::try_new(ConcreteFalconProfileDto::Unsupported)
                 .expect_err("unsupported profile should return typed error"),
             ConcreteSessionErrorDto::UnsupportedFalconProfile {
                 profile: ConcreteFalconProfileDto::Unsupported
@@ -1441,7 +1275,7 @@ mod tests {
     #[test]
     fn falcon_profile_constructor_accepts_default_profile() {
         let mut session =
-            try_new_begode_falcon_benign_control_session(ConcreteFalconProfileDto::Default)
+            ConcreteFalconBenignControlSession::try_new(ConcreteFalconProfileDto::Default)
                 .expect("default Falcon profile should construct");
 
         let result = session.ingest_checked(&SessionInputDto::LinkUp {
@@ -1459,7 +1293,7 @@ mod tests {
 
     #[test]
     fn concrete_session_exposes_snapshot_and_diagnostics_dtos() {
-        let mut session = new_begode_falcon_benign_control_session();
+        let mut session = ConcreteFalconBenignControlSession::new();
         let channel = BEGODE_DATA_CHANNEL.as_bytes();
         let mut malformed = hex_literal::hex!("55aa17750538007602eefb64f4941481000900185a5a5a5a");
         malformed[20] = 0;
@@ -1492,7 +1326,7 @@ mod tests {
 
     #[test]
     fn concrete_falcon_does_not_project_placeholder_bms_temperature() {
-        let mut session = new_begode_falcon_benign_control_session();
+        let mut session = ConcreteFalconBenignControlSession::new();
         session.ingest(&SessionInputDto::LinkUp {
             monotonic_ms: ms(1),
             max_write_len: Some(write_len_dto(185)),
@@ -1526,7 +1360,7 @@ mod tests {
 
     #[test]
     fn concrete_session_accepts_core_link_info_roundtrip_inputs() {
-        let mut session = new_begode_falcon_benign_control_session();
+        let mut session = ConcreteFalconBenignControlSession::new();
         let link = LinkInfo {
             monotonic_ms: MonotonicTimestamp::new(7),
             max_write_len: Some(write_len(20)),

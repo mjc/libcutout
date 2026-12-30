@@ -2,6 +2,8 @@
 
 //! Concrete `UniFFI` mobile binding surface for Cutout.
 
+#[macro_use]
+mod dto_macros;
 mod android_tls;
 mod battery_estimator;
 pub use battery_estimator::*;
@@ -42,6 +44,8 @@ pub use capture_research::*;
 #[cfg(test)]
 mod capture_finalization_tests;
 mod capture_lifecycle;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub use capture_lifecycle::*;
 mod capture_completion;
 pub use capture_completion::*;
@@ -179,8 +183,8 @@ use cutout_protocols::{
     PendingProbe, ProtocolFamilyClassification, ProtocolFamilyState, ProtocolModelIdentityEvidence,
     RtspError, RtspPreviewSession, StagedIdentityInput, StagedIdentityOutcome,
     VescBatteryType as CoreVescBatteryType, VescBoardProfile as CoreVescBoardProfile,
-    VescReadOnlySession as CoreVescReadOnlySession, VideoClockRate, VideoConfiguration, VideoFrame,
-    closest_known_model, identify_known_model, is_r3_pro_firmware, parse_read_only_snapshot,
+    VideoClockRate, VideoConfiguration, VideoFrame, closest_known_model, identify_known_model,
+    is_r3_pro_firmware, parse_read_only_snapshot,
 };
 use cutout_ride_maps as ride_maps;
 use libcutout_persistence as persistence;
@@ -493,18 +497,7 @@ impl From<CoreCameraPreviewState> for MobileCameraPreviewStateDto {
     }
 }
 
-impl From<MobileCameraPreviewStateDto> for CoreCameraPreviewState {
-    fn from(state: MobileCameraPreviewStateDto) -> Self {
-        match state {
-            MobileCameraPreviewStateDto::Stopped => Self::Stopped,
-            MobileCameraPreviewStateDto::Buffering => Self::Buffering,
-            MobileCameraPreviewStateDto::Live => Self::Live,
-            MobileCameraPreviewStateDto::Stale => Self::Stale,
-            MobileCameraPreviewStateDto::Interrupted => Self::Interrupted,
-            MobileCameraPreviewStateDto::Unavailable => Self::Unavailable,
-        }
-    }
-}
+mirror_unit_enum!(MobileCameraPreviewStateDto => CoreCameraPreviewState { Stopped, Buffering, Live, Stale, Interrupted, Unavailable });
 
 impl From<CoreCameraOnboardRecordingState> for MobileCameraOnboardRecordingStateDto {
     fn from(state: CoreCameraOnboardRecordingState) -> Self {
@@ -516,15 +509,7 @@ impl From<CoreCameraOnboardRecordingState> for MobileCameraOnboardRecordingState
     }
 }
 
-impl From<MobileCameraOnboardRecordingStateDto> for CoreCameraOnboardRecordingState {
-    fn from(state: MobileCameraOnboardRecordingStateDto) -> Self {
-        match state {
-            MobileCameraOnboardRecordingStateDto::Unknown => Self::Unknown,
-            MobileCameraOnboardRecordingStateDto::Stopped => Self::Stopped,
-            MobileCameraOnboardRecordingStateDto::Recording => Self::Recording,
-        }
-    }
-}
+mirror_unit_enum!(MobileCameraOnboardRecordingStateDto => CoreCameraOnboardRecordingState { Unknown, Stopped, Recording });
 
 impl From<cutout_core::CameraSessionState> for MobileCameraSnapshotDto {
     fn from(state: cutout_core::CameraSessionState) -> Self {
@@ -535,25 +520,14 @@ impl From<cutout_core::CameraSessionState> for MobileCameraSnapshotDto {
     }
 }
 
-impl From<MobileCameraSourceKindDto> for CoreCameraSourceKind {
-    fn from(source: MobileCameraSourceKindDto) -> Self {
-        match source {
-            MobileCameraSourceKindDto::NovatekR3Pro => Self::NovatekR3Pro,
-            MobileCameraSourceKindDto::Rtsp => Self::Rtsp,
-            MobileCameraSourceKindDto::Fixture => Self::Fixture,
-        }
+mirror_unit_enum_bi!(
+    MobileCameraSourceKindDto,
+    CoreCameraSourceKind {
+        NovatekR3Pro,
+        Rtsp,
+        Fixture
     }
-}
-
-impl From<CoreCameraSourceKind> for MobileCameraSourceKindDto {
-    fn from(source: CoreCameraSourceKind) -> Self {
-        match source {
-            CoreCameraSourceKind::NovatekR3Pro => Self::NovatekR3Pro,
-            CoreCameraSourceKind::Rtsp => Self::Rtsp,
-            CoreCameraSourceKind::Fixture => Self::Fixture,
-        }
-    }
-}
+);
 
 impl From<MobileCameraClockUncertaintyDto> for CoreCameraClockUncertainty {
     fn from(uncertainty: MobileCameraClockUncertaintyDto) -> Self {
@@ -875,18 +849,7 @@ pub enum MobileNovatekReadCommandDto {
     StoragePresent,
 }
 
-impl From<MobileNovatekReadCommandDto> for NovatekReadCommand {
-    fn from(command: MobileNovatekReadCommandDto) -> Self {
-        match command {
-            MobileNovatekReadCommandDto::Command2016 => Self::Command2016,
-            MobileNovatekReadCommandDto::LiveViewFormat => Self::LiveViewFormat,
-            MobileNovatekReadCommandDto::FirmwareVersion => Self::FirmwareVersion,
-            MobileNovatekReadCommandDto::Configuration => Self::Configuration,
-            MobileNovatekReadCommandDto::MediaList => Self::MediaList,
-            MobileNovatekReadCommandDto::StoragePresent => Self::StoragePresent,
-        }
-    }
-}
+mirror_unit_enum!(MobileNovatekReadCommandDto => NovatekReadCommand { Command2016, LiveViewFormat, FirmwareVersion, Configuration, MediaList, StoragePresent });
 
 /// Explicit Novatek mutation authorized by retained R3V1 capability evidence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -1096,14 +1059,7 @@ pub enum MobileNovatekProfileError {
     ConfigurationMalformed,
 }
 
-impl From<NovatekProfileError> for MobileNovatekProfileError {
-    fn from(error: NovatekProfileError) -> Self {
-        match error {
-            NovatekProfileError::UnsupportedFirmware => Self::UnsupportedFirmware,
-            NovatekProfileError::FirmwareVersionTooLong => Self::FirmwareVersionTooLong,
-        }
-    }
-}
+mirror_unit_enum!(NovatekProfileError => MobileNovatekProfileError { UnsupportedFirmware, FirmwareVersionTooLong });
 
 impl From<NovatekCapabilityError> for MobileNovatekProfileError {
     fn from(_: NovatekCapabilityError) -> Self {
@@ -1879,15 +1835,7 @@ pub enum MobileRideSessionMarkerError {
     InvalidIdentity,
 }
 
-impl From<CoreRideSessionMarkerError> for MobileRideSessionMarkerError {
-    fn from(error: CoreRideSessionMarkerError) -> Self {
-        match error {
-            CoreRideSessionMarkerError::InvalidEncoding => Self::InvalidEncoding,
-            CoreRideSessionMarkerError::UnsupportedVersion => Self::UnsupportedVersion,
-            CoreRideSessionMarkerError::InvalidIdentity => Self::InvalidIdentity,
-        }
-    }
-}
+mirror_unit_enum!(CoreRideSessionMarkerError => MobileRideSessionMarkerError { InvalidEncoding, UnsupportedVersion, InvalidIdentity });
 
 impl From<&CoreRideSessionIdentity> for MobileRideSessionIdentityDto {
     fn from(identity: &CoreRideSessionIdentity) -> Self {
@@ -2084,15 +2032,7 @@ pub enum DeviceConnectionIntentDto {
     RecordOnly,
 }
 
-impl From<DeviceConnectionIntentDto> for CoreDeviceConnectionIntent {
-    fn from(intent: DeviceConnectionIntentDto) -> Self {
-        match intent {
-            DeviceConnectionIntentDto::Use => Self::Use,
-            DeviceConnectionIntentDto::Reconnect => Self::Reconnect,
-            DeviceConnectionIntentDto::RecordOnly => Self::RecordOnly,
-        }
-    }
-}
+mirror_unit_enum!(DeviceConnectionIntentDto => CoreDeviceConnectionIntent { Use, Reconnect, RecordOnly });
 
 /// Mobile-facing Rust-owned `CutOut` session state handle.
 #[derive(Debug, uniffi::Object)]
@@ -2163,6 +2103,7 @@ impl NovatekCameraSessionState {
             .map(Into::into)
             .map_err(Into::into)
     }
+    #[cfg(test)]
     fn media_is_current(&self, path: &str, size: u64) -> bool {
         self.inner.media_is_current(path, size)
     }
@@ -2217,22 +2158,10 @@ impl NovatekCameraSessionState {
     }
 }
 
-impl From<cutout_application::camera::CameraHttpOrigin> for MobileNovatekHttpOriginDto {
-    fn from(value: cutout_application::camera::CameraHttpOrigin) -> Self {
-        Self {
-            address: value.address,
-            port: value.port,
-        }
-    }
-}
-impl From<MobileNovatekHttpOriginDto> for cutout_application::camera::CameraHttpOrigin {
-    fn from(value: MobileNovatekHttpOriginDto) -> Self {
-        Self {
-            address: value.address,
-            port: value.port,
-        }
-    }
-}
+mirror_struct_bi!(
+    cutout_application::camera::CameraHttpOrigin,
+    MobileNovatekHttpOriginDto { address, port }
+);
 impl From<cutout_application::camera::CameraCommandRequest> for MobileNovatekCommandRequestDto {
     fn from(value: cutout_application::camera::CameraCommandRequest) -> Self {
         Self {
@@ -2244,57 +2173,23 @@ impl From<cutout_application::camera::CameraCommandRequest> for MobileNovatekCom
         }
     }
 }
-impl From<MobileNovatekCommandRequestDto> for cutout_application::camera::CameraCommandRequest {
-    fn from(value: MobileNovatekCommandRequestDto) -> Self {
-        Self {
-            origin: value.origin.into(),
-            target: value.target,
-            command: value.command.into(),
-            session_generation: value.session_generation,
-        }
+mirror_struct_from!(MobileNovatekCommandRequestDto => cutout_application::camera::CameraCommandRequest {
+    origin: into, target, command: into, session_generation,
+});
+mirror_struct_from!(cutout_application::camera::CameraMediaEntry => MobileNovatekMediaEntryDto {
+    name, path, size_bytes, timecode, time, attributes,
+});
+mirror_struct_from!(cutout_application::camera::CameraMediaDownloadRequest => MobileNovatekMediaDownloadRequestDto {
+    operation_id, target, size_bytes,
+});
+mirror_unit_enum_bi!(
+    cutout_application::camera::CameraCommand,
+    MobileNovatekCommandDto {
+        StartRecording,
+        StopRecording,
+        StillCapture
     }
-}
-impl From<cutout_application::camera::CameraMediaEntry> for MobileNovatekMediaEntryDto {
-    fn from(value: cutout_application::camera::CameraMediaEntry) -> Self {
-        Self {
-            name: value.name,
-            path: value.path,
-            size_bytes: value.size_bytes,
-            timecode: value.timecode,
-            time: value.time,
-            attributes: value.attributes,
-        }
-    }
-}
-impl From<cutout_application::camera::CameraMediaDownloadRequest>
-    for MobileNovatekMediaDownloadRequestDto
-{
-    fn from(value: cutout_application::camera::CameraMediaDownloadRequest) -> Self {
-        Self {
-            operation_id: value.operation_id,
-            target: value.target,
-            size_bytes: value.size_bytes,
-        }
-    }
-}
-impl From<cutout_application::camera::CameraCommand> for MobileNovatekCommandDto {
-    fn from(value: cutout_application::camera::CameraCommand) -> Self {
-        match value {
-            cutout_application::camera::CameraCommand::StartRecording => Self::StartRecording,
-            cutout_application::camera::CameraCommand::StopRecording => Self::StopRecording,
-            cutout_application::camera::CameraCommand::StillCapture => Self::StillCapture,
-        }
-    }
-}
-impl From<MobileNovatekCommandDto> for cutout_application::camera::CameraCommand {
-    fn from(value: MobileNovatekCommandDto) -> Self {
-        match value {
-            MobileNovatekCommandDto::StartRecording => Self::StartRecording,
-            MobileNovatekCommandDto::StopRecording => Self::StopRecording,
-            MobileNovatekCommandDto::StillCapture => Self::StillCapture,
-        }
-    }
-}
+);
 impl From<cutout_application::camera::CameraCommandAuthorizationError>
     for MobileNovatekCommandAuthorizationError
 {
@@ -2320,39 +2215,14 @@ impl From<cutout_application::camera::CameraCommandCompletionError>
         }
     }
 }
-impl From<cutout_application::camera::CameraCommandOutcome> for MobileNovatekCommandOutcomeDto {
-    fn from(value: cutout_application::camera::CameraCommandOutcome) -> Self {
-        match value {
-            cutout_application::camera::CameraCommandOutcome::Acknowledged => Self::Acknowledged,
-            cutout_application::camera::CameraCommandOutcome::Refused => Self::Refused,
-            cutout_application::camera::CameraCommandOutcome::Unknown => Self::Unknown,
-        }
-    }
-}
-impl From<cutout_application::camera::CameraMediaDownloadAuthorizationError>
-    for MobileNovatekMediaDownloadAuthorizationError
-{
-    fn from(value: cutout_application::camera::CameraMediaDownloadAuthorizationError) -> Self {
-        match value {
-        cutout_application::camera::CameraMediaDownloadAuthorizationError::SessionUnavailable => Self::SessionUnavailable,
-        cutout_application::camera::CameraMediaDownloadAuthorizationError::MediaNotRetained => Self::MediaNotRetained,
-        cutout_application::camera::CameraMediaDownloadAuthorizationError::InvalidPath => Self::InvalidPath,
-        cutout_application::camera::CameraMediaDownloadAuthorizationError::OperationIdExhausted => Self::OperationIdExhausted,
-    }
-    }
-}
-impl From<cutout_application::camera::CameraMediaDownloadCompletionError>
-    for MobileNovatekMediaDownloadCompletionError
-{
-    fn from(value: cutout_application::camera::CameraMediaDownloadCompletionError) -> Self {
-        match value {
-        cutout_application::camera::CameraMediaDownloadCompletionError::StaleOperation => Self::StaleOperation,
-        cutout_application::camera::CameraMediaDownloadCompletionError::SizeMismatch { expected, actual } => Self::SizeMismatch { expected, actual },
-        cutout_application::camera::CameraMediaDownloadCompletionError::StaleCaptureGeneration => Self::StaleCaptureGeneration,
-        cutout_application::camera::CameraMediaDownloadCompletionError::InvalidProvenance => Self::InvalidProvenance,
-    }
-    }
-}
+mirror_unit_enum!(cutout_application::camera::CameraCommandOutcome => MobileNovatekCommandOutcomeDto { Acknowledged, Refused, Unknown });
+mirror_unit_enum!(cutout_application::camera::CameraMediaDownloadAuthorizationError => MobileNovatekMediaDownloadAuthorizationError { SessionUnavailable, MediaNotRetained, InvalidPath, OperationIdExhausted });
+mirror_enum!(cutout_application::camera::CameraMediaDownloadCompletionError => MobileNovatekMediaDownloadCompletionError {
+    StaleOperation,
+    SizeMismatch { expected, actual },
+    StaleCaptureGeneration,
+    InvalidProvenance,
+});
 impl From<cutout_application::camera::CameraThumbnailTargetError>
     for MobileNovatekThumbnailTargetError
 {
@@ -2525,41 +2395,11 @@ impl From<DiscoveryCandidateSnapshot> for DiscoveryCandidate {
     }
 }
 
-impl From<CoreDiscoveryElectricUnicycleModel> for DiscoveryElectricUnicycleModel {
-    fn from(model: CoreDiscoveryElectricUnicycleModel) -> Self {
-        match model {
-            CoreDiscoveryElectricUnicycleModel::Aero => Self::Aero,
-            CoreDiscoveryElectricUnicycleModel::Falcon => Self::Falcon,
-        }
-    }
-}
+mirror_unit_enum!(CoreDiscoveryElectricUnicycleModel => DiscoveryElectricUnicycleModel { Aero, Falcon });
 
-impl From<CoreDiscoveryConnectionRoute> for DiscoveryConnectionRoute {
-    fn from(route: CoreDiscoveryConnectionRoute) -> Self {
-        match route {
-            CoreDiscoveryConnectionRoute::ElectricUnicycle => Self::ElectricUnicycle,
-            CoreDiscoveryConnectionRoute::Onewheel => Self::Onewheel,
-            CoreDiscoveryConnectionRoute::Eskate => Self::Eskate,
-            CoreDiscoveryConnectionRoute::Scooter => Self::Scooter,
-        }
-    }
-}
+mirror_unit_enum!(CoreDiscoveryConnectionRoute => DiscoveryConnectionRoute { ElectricUnicycle, Onewheel, Eskate, Scooter });
 
-impl From<CoreDiscoveryCandidateSupport> for DiscoveryCandidateSupport {
-    fn from(support: CoreDiscoveryCandidateSupport) -> Self {
-        match support {
-            CoreDiscoveryCandidateSupport::Supported => Self::Supported,
-            CoreDiscoveryCandidateSupport::ProbeRecommended => Self::ProbeRecommended,
-            CoreDiscoveryCandidateSupport::UnknownRecordable => Self::UnknownRecordable,
-            CoreDiscoveryCandidateSupport::KnownUnsupported => Self::KnownUnsupported,
-            CoreDiscoveryCandidateSupport::Ambiguous => Self::Ambiguous,
-            CoreDiscoveryCandidateSupport::Conflicting => Self::Conflicting,
-            CoreDiscoveryCandidateSupport::RejectedNoise => Self::RejectedNoise,
-            CoreDiscoveryCandidateSupport::ManualPlaceholder => Self::ManualPlaceholder,
-            CoreDiscoveryCandidateSupport::Unsupported => Self::Unsupported,
-        }
-    }
-}
+mirror_unit_enum!(CoreDiscoveryCandidateSupport => DiscoveryCandidateSupport { Supported, ProbeRecommended, UnknownRecordable, KnownUnsupported, Ambiguous, Conflicting, RejectedNoise, ManualPlaceholder, Unsupported });
 
 impl CutoutSessionStateHandle {
     pub(crate) fn new_demo_in_memory() -> Arc<Self> {
@@ -2733,10 +2573,6 @@ impl CutoutSessionStateHandle {
     pub fn reset_device_detection(&self) {
         let mut state = self.lock_inner();
         state.reset_device_identity_and_detector_unscoped();
-    }
-    pub fn reset_device_detection_link(&self) {
-        let mut state = self.lock_inner();
-        state.reset_link_probes_unscoped();
     }
 
     /// Allows discovery-only evidence before a connection attempt is admitted.
@@ -3005,16 +2841,6 @@ impl CutoutSessionStateHandle {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
-    }
-
-    /// Returns whether Rust-retained media evidence matches one camera record.
-    #[must_use]
-    #[allow(clippy::needless_pass_by_value)]
-    pub fn novatek_media_is_current(&self, path: String, size_bytes: u64) -> bool {
-        self.novatek_session
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .media_is_current(&path, size_bytes)
     }
 
     /// Authorizes a download only for an exact retained command `3015` entry.
@@ -3492,6 +3318,24 @@ impl CutoutSessionStateHandle {
                 cancel_request_ids,
             });
         phone_alarm_effects_to_dto(state.actions.drain())
+    }
+}
+
+#[cfg(test)]
+impl CutoutSessionStateHandle {
+    fn reset_device_detection_link(&self) {
+        let mut state = self.lock_inner();
+        state.reset_link_probes_unscoped();
+    }
+
+    /// Returns whether Rust-retained media evidence matches one camera record.
+    #[must_use]
+    #[allow(clippy::needless_pass_by_value)]
+    fn novatek_media_is_current(&self, path: String, size_bytes: u64) -> bool {
+        self.novatek_session
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .media_is_current(&path, size_bytes)
     }
 }
 
@@ -4971,11 +4815,9 @@ impl MobileTransportWriteLimitDto {
     }
 }
 
-impl From<TransportWriteLimitDto> for MobileTransportWriteLimitDto {
-    fn from(value: TransportWriteLimitDto) -> Self {
-        Self { bytes: value.bytes }
-    }
-}
+mirror_struct_from!(TransportWriteLimitDto => MobileTransportWriteLimitDto {
+    bytes,
+});
 
 macro_rules! mobile_scalar_record {
     (
@@ -5380,16 +5222,7 @@ pub struct MobileSessionStepResultDto {
     pub error: Option<MobileSessionStepErrorDto>,
 }
 
-impl From<CoreSettingValueSource> for MobileSettingValueSourceDto {
-    fn from(source: CoreSettingValueSource) -> Self {
-        match source {
-            CoreSettingValueSource::LiveReadback => Self::LiveReadback,
-            CoreSettingValueSource::CaptureReplay => Self::CaptureReplay,
-            CoreSettingValueSource::UserRequest => Self::UserRequest,
-            CoreSettingValueSource::Unknown => Self::Unknown,
-        }
-    }
-}
+mirror_unit_enum!(CoreSettingValueSource => MobileSettingValueSourceDto { LiveReadback, CaptureReplay, UserRequest, Unknown });
 
 /// Physical domain represented by a power measurement.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Enum, serde::Serialize)]
@@ -5405,27 +5238,15 @@ pub enum MobilePowerMeasurementDomainDto {
     Rider,
 }
 
-impl From<cutout_core::PowerMeasurementDomain> for MobilePowerMeasurementDomainDto {
-    fn from(domain: cutout_core::PowerMeasurementDomain) -> Self {
-        match domain {
-            cutout_core::PowerMeasurementDomain::Unknown => Self::Unknown,
-            cutout_core::PowerMeasurementDomain::BatteryPack => Self::BatteryPack,
-            cutout_core::PowerMeasurementDomain::Motor => Self::Motor,
-            cutout_core::PowerMeasurementDomain::Rider => Self::Rider,
-        }
+mirror_unit_enum_bi!(
+    cutout_core::PowerMeasurementDomain,
+    MobilePowerMeasurementDomainDto {
+        Unknown,
+        BatteryPack,
+        Motor,
+        Rider
     }
-}
-
-impl From<MobilePowerMeasurementDomainDto> for cutout_core::PowerMeasurementDomain {
-    fn from(domain: MobilePowerMeasurementDomainDto) -> Self {
-        match domain {
-            MobilePowerMeasurementDomainDto::Unknown => Self::Unknown,
-            MobilePowerMeasurementDomainDto::BatteryPack => Self::BatteryPack,
-            MobilePowerMeasurementDomainDto::Motor => Self::Motor,
-            MobilePowerMeasurementDomainDto::Rider => Self::Rider,
-        }
-    }
-}
+);
 
 /// Mobile telemetry snapshot DTO.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record, serde::Serialize)]
@@ -5783,41 +5604,22 @@ pub struct MobilePhoneLocationSampleDto {
     pub course_accuracy_degrees: Option<f64>,
 }
 
-impl From<MobilePhoneLocationSampleDto> for cutout_application::location::PhoneLocationSample {
-    fn from(value: MobilePhoneLocationSampleDto) -> Self {
-        Self {
-            wall_clock_unix_ms: value.wall_clock_unix_ms,
-            source_timestamp_unix_seconds: value.source_timestamp_unix_seconds,
-            latitude_degrees: value.latitude_degrees,
-            longitude_degrees: value.longitude_degrees,
-            altitude_meters: value.altitude_meters,
-            horizontal_accuracy_meters: value.horizontal_accuracy_meters,
-            vertical_accuracy_meters: value.vertical_accuracy_meters,
-            speed_meters_per_second: value.speed_meters_per_second,
-            speed_accuracy_meters_per_second: value.speed_accuracy_meters_per_second,
-            course_degrees: value.course_degrees,
-            course_accuracy_degrees: value.course_accuracy_degrees,
-        }
+mirror_struct_bi!(
+    MobilePhoneLocationSampleDto,
+    cutout_application::location::PhoneLocationSample {
+        wall_clock_unix_ms,
+        source_timestamp_unix_seconds,
+        latitude_degrees,
+        longitude_degrees,
+        altitude_meters,
+        horizontal_accuracy_meters,
+        vertical_accuracy_meters,
+        speed_meters_per_second,
+        speed_accuracy_meters_per_second,
+        course_degrees,
+        course_accuracy_degrees,
     }
-}
-
-impl From<cutout_application::location::PhoneLocationSample> for MobilePhoneLocationSampleDto {
-    fn from(value: cutout_application::location::PhoneLocationSample) -> Self {
-        Self {
-            wall_clock_unix_ms: value.wall_clock_unix_ms,
-            source_timestamp_unix_seconds: value.source_timestamp_unix_seconds,
-            latitude_degrees: value.latitude_degrees,
-            longitude_degrees: value.longitude_degrees,
-            altitude_meters: value.altitude_meters,
-            horizontal_accuracy_meters: value.horizontal_accuracy_meters,
-            vertical_accuracy_meters: value.vertical_accuracy_meters,
-            speed_meters_per_second: value.speed_meters_per_second,
-            speed_accuracy_meters_per_second: value.speed_accuracy_meters_per_second,
-            course_degrees: value.course_degrees,
-            course_accuracy_degrees: value.course_accuracy_degrees,
-        }
-    }
-}
+);
 
 impl MobilePhoneLocationSampleDto {
     fn canonical(self) -> Option<Self> {
@@ -5985,17 +5787,7 @@ pub enum MobileMusicHistoryStateDto {
     Deleted,
 }
 
-impl From<CoreMusicHistoryState> for MobileMusicHistoryStateDto {
-    fn from(state: CoreMusicHistoryState) -> Self {
-        match state {
-            CoreMusicHistoryState::Missing => Self::Missing,
-            CoreMusicHistoryState::Disabled => Self::Disabled,
-            CoreMusicHistoryState::Redacted => Self::Redacted,
-            CoreMusicHistoryState::HumanReadable => Self::HumanReadable,
-            CoreMusicHistoryState::Deleted => Self::Deleted,
-        }
-    }
-}
+mirror_unit_enum!(CoreMusicHistoryState => MobileMusicHistoryStateDto { Missing, Disabled, Redacted, HumanReadable, Deleted });
 
 /// Low-rate transition retained with an opted-in ride.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -6109,69 +5901,31 @@ pub struct MobileMusicRideEventDto {
     pub clock_uncertainty_ms: u64,
 }
 
-impl From<MobileMusicProviderDto> for CoreMusicProvider {
-    fn from(provider: MobileMusicProviderDto) -> Self {
-        match provider {
-            MobileMusicProviderDto::AppleMusic => Self::AppleMusic,
-            MobileMusicProviderDto::Spotify => Self::Spotify,
-            MobileMusicProviderDto::SoundCloud => Self::SoundCloud,
-        }
+mirror_unit_enum_bi!(
+    MobileMusicProviderDto,
+    CoreMusicProvider {
+        AppleMusic,
+        Spotify,
+        SoundCloud
     }
-}
+);
 
-impl From<CoreMusicProvider> for MobileMusicProviderDto {
-    fn from(provider: CoreMusicProvider) -> Self {
-        match provider {
-            CoreMusicProvider::AppleMusic => Self::AppleMusic,
-            CoreMusicProvider::Spotify => Self::Spotify,
-            CoreMusicProvider::SoundCloud => Self::SoundCloud,
-        }
+mirror_unit_enum_bi!(
+    MobileMusicPlaybackStateDto,
+    CoreMusicPlaybackState {
+        Playing,
+        Paused,
+        Stopped,
+        Buffering,
+        Interrupted,
+        Unauthorized,
+        Unavailable,
+        Disconnected,
+        Stale
     }
-}
+);
 
-impl From<MobileMusicPlaybackStateDto> for CoreMusicPlaybackState {
-    fn from(state: MobileMusicPlaybackStateDto) -> Self {
-        match state {
-            MobileMusicPlaybackStateDto::Playing => Self::Playing,
-            MobileMusicPlaybackStateDto::Paused => Self::Paused,
-            MobileMusicPlaybackStateDto::Stopped => Self::Stopped,
-            MobileMusicPlaybackStateDto::Buffering => Self::Buffering,
-            MobileMusicPlaybackStateDto::Interrupted => Self::Interrupted,
-            MobileMusicPlaybackStateDto::Unauthorized => Self::Unauthorized,
-            MobileMusicPlaybackStateDto::Unavailable => Self::Unavailable,
-            MobileMusicPlaybackStateDto::Disconnected => Self::Disconnected,
-            MobileMusicPlaybackStateDto::Stale => Self::Stale,
-        }
-    }
-}
-
-impl From<CoreMusicPlaybackState> for MobileMusicPlaybackStateDto {
-    fn from(state: CoreMusicPlaybackState) -> Self {
-        match state {
-            CoreMusicPlaybackState::Playing => Self::Playing,
-            CoreMusicPlaybackState::Paused => Self::Paused,
-            CoreMusicPlaybackState::Stopped => Self::Stopped,
-            CoreMusicPlaybackState::Buffering => Self::Buffering,
-            CoreMusicPlaybackState::Interrupted => Self::Interrupted,
-            CoreMusicPlaybackState::Unauthorized => Self::Unauthorized,
-            CoreMusicPlaybackState::Unavailable => Self::Unavailable,
-            CoreMusicPlaybackState::Disconnected => Self::Disconnected,
-            CoreMusicPlaybackState::Stale => Self::Stale,
-        }
-    }
-}
-
-impl From<MobileMusicCommandDto> for CoreMusicCommand {
-    fn from(command: MobileMusicCommandDto) -> Self {
-        match command {
-            MobileMusicCommandDto::Previous => Self::Previous,
-            MobileMusicCommandDto::Play => Self::Play,
-            MobileMusicCommandDto::Pause => Self::Pause,
-            MobileMusicCommandDto::Next => Self::Next,
-            MobileMusicCommandDto::OpenProvider => Self::OpenProvider,
-        }
-    }
-}
+mirror_unit_enum!(MobileMusicCommandDto => CoreMusicCommand { Previous, Play, Pause, Next, OpenProvider });
 
 impl From<MobileMusicCapabilitiesDto> for CoreMusicCapabilities {
     fn from(capabilities: MobileMusicCapabilitiesDto) -> Self {
@@ -6194,63 +5948,28 @@ impl From<MobileMusicCapabilitiesDto> for CoreMusicCapabilities {
     }
 }
 
-impl From<MobileMusicHistoryPolicyDto> for CoreMusicHistoryPolicy {
-    fn from(policy: MobileMusicHistoryPolicyDto) -> Self {
-        match policy {
-            MobileMusicHistoryPolicyDto::Disabled => Self::Disabled,
-            MobileMusicHistoryPolicyDto::OpaqueItem => Self::OpaqueItem,
-            MobileMusicHistoryPolicyDto::HumanReadable => Self::HumanReadable,
-        }
+mirror_unit_enum_bi!(
+    MobileMusicHistoryPolicyDto,
+    CoreMusicHistoryPolicy {
+        Disabled,
+        OpaqueItem,
+        HumanReadable
     }
-}
+);
 
-impl From<CoreMusicHistoryPolicy> for MobileMusicHistoryPolicyDto {
-    fn from(policy: CoreMusicHistoryPolicy) -> Self {
-        match policy {
-            CoreMusicHistoryPolicy::Disabled => Self::Disabled,
-            CoreMusicHistoryPolicy::OpaqueItem => Self::OpaqueItem,
-            CoreMusicHistoryPolicy::HumanReadable => Self::HumanReadable,
-        }
+mirror_unit_enum_bi!(
+    MobileMusicRideEventKindDto,
+    CoreMusicRideEventKind {
+        Play,
+        Pause,
+        Skip,
+        ItemChanged,
+        Stopped,
+        ProviderDisconnected
     }
-}
+);
 
-impl From<MobileMusicRideEventKindDto> for CoreMusicRideEventKind {
-    fn from(kind: MobileMusicRideEventKindDto) -> Self {
-        match kind {
-            MobileMusicRideEventKindDto::Play => Self::Play,
-            MobileMusicRideEventKindDto::Pause => Self::Pause,
-            MobileMusicRideEventKindDto::Skip => Self::Skip,
-            MobileMusicRideEventKindDto::ItemChanged => Self::ItemChanged,
-            MobileMusicRideEventKindDto::Stopped => Self::Stopped,
-            MobileMusicRideEventKindDto::ProviderDisconnected => Self::ProviderDisconnected,
-        }
-    }
-}
-
-impl From<CoreMusicRideEventKind> for MobileMusicRideEventKindDto {
-    fn from(kind: CoreMusicRideEventKind) -> Self {
-        match kind {
-            CoreMusicRideEventKind::Play => Self::Play,
-            CoreMusicRideEventKind::Pause => Self::Pause,
-            CoreMusicRideEventKind::Skip => Self::Skip,
-            CoreMusicRideEventKind::ItemChanged => Self::ItemChanged,
-            CoreMusicRideEventKind::Stopped => Self::Stopped,
-            CoreMusicRideEventKind::ProviderDisconnected => Self::ProviderDisconnected,
-        }
-    }
-}
-
-impl From<CoreMusicTimelineOutcome> for MobileMusicTimelineOutcomeDto {
-    fn from(outcome: CoreMusicTimelineOutcome) -> Self {
-        match outcome {
-            CoreMusicTimelineOutcome::Recorded => Self::Recorded,
-            CoreMusicTimelineOutcome::Duplicate => Self::Duplicate,
-            CoreMusicTimelineOutcome::OutOfOrder => Self::OutOfOrder,
-            CoreMusicTimelineOutcome::Disabled => Self::Disabled,
-            CoreMusicTimelineOutcome::Full => Self::Full,
-        }
-    }
-}
+mirror_unit_enum!(CoreMusicTimelineOutcome => MobileMusicTimelineOutcomeDto { Recorded, Duplicate, OutOfOrder, Disabled, Full });
 
 /// Validation failure when converting a mobile music snapshot DTO into core music types.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -6381,23 +6100,10 @@ pub enum MobileRideSourceDto {
     PevcapImport,
 }
 
-impl From<MobileRideSourceDto> for persistence::RideSource {
-    fn from(source: MobileRideSourceDto) -> Self {
-        match source {
-            MobileRideSourceDto::Live => Self::Live,
-            MobileRideSourceDto::PevcapImport => Self::PevcapImport,
-        }
-    }
-}
-
-impl From<persistence::RideSource> for MobileRideSourceDto {
-    fn from(source: persistence::RideSource) -> Self {
-        match source {
-            persistence::RideSource::Live => Self::Live,
-            persistence::RideSource::PevcapImport => Self::PevcapImport,
-        }
-    }
-}
+mirror_unit_enum_bi!(
+    MobileRideSourceDto,
+    persistence::RideSource { Live, PevcapImport }
+);
 
 /// Lifecycle state of a canonical ride.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -6429,20 +6135,7 @@ pub enum MobileRideMapAutomaticRecordingPolicyDto {
     StartAndResume,
 }
 
-impl From<ride_maps::RideLifecycleState> for MobileRideLifecycleStateDto {
-    fn from(state: ride_maps::RideLifecycleState) -> Self {
-        match state {
-            ride_maps::RideLifecycleState::Draft => Self::Draft,
-            ride_maps::RideLifecycleState::Active => Self::Active,
-            ride_maps::RideLifecycleState::Paused => Self::Paused,
-            ride_maps::RideLifecycleState::Stopped => Self::Stopped,
-            ride_maps::RideLifecycleState::Interrupted => Self::Interrupted,
-            ride_maps::RideLifecycleState::Discarded => Self::Discarded,
-            ride_maps::RideLifecycleState::Saved => Self::Saved,
-            ride_maps::RideLifecycleState::Imported => Self::Imported,
-        }
-    }
-}
+mirror_unit_enum!(ride_maps::RideLifecycleState => MobileRideLifecycleStateDto { Draft, Active, Paused, Stopped, Interrupted, Discarded, Saved, Imported });
 
 /// Lifecycle event applied to a canonical ride.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -6465,35 +6158,19 @@ pub enum MobileRideEventDto {
     Import,
 }
 
-impl From<MobileRideEventDto> for ride_maps::RideEvent {
-    fn from(event: MobileRideEventDto) -> Self {
-        match event {
-            MobileRideEventDto::Start => Self::Start,
-            MobileRideEventDto::Pause => Self::Pause,
-            MobileRideEventDto::Resume => Self::Resume,
-            MobileRideEventDto::Stop => Self::Stop,
-            MobileRideEventDto::Interrupt => Self::Interrupt,
-            MobileRideEventDto::Discard => Self::Discard,
-            MobileRideEventDto::Save => Self::Save,
-            MobileRideEventDto::Import => Self::Import,
-        }
+mirror_unit_enum_bi!(
+    MobileRideEventDto,
+    ride_maps::RideEvent {
+        Start,
+        Pause,
+        Resume,
+        Stop,
+        Interrupt,
+        Discard,
+        Save,
+        Import
     }
-}
-
-impl From<ride_maps::RideEvent> for MobileRideEventDto {
-    fn from(event: ride_maps::RideEvent) -> Self {
-        match event {
-            ride_maps::RideEvent::Start => Self::Start,
-            ride_maps::RideEvent::Pause => Self::Pause,
-            ride_maps::RideEvent::Resume => Self::Resume,
-            ride_maps::RideEvent::Stop => Self::Stop,
-            ride_maps::RideEvent::Interrupt => Self::Interrupt,
-            ride_maps::RideEvent::Discard => Self::Discard,
-            ride_maps::RideEvent::Save => Self::Save,
-            ride_maps::RideEvent::Import => Self::Import,
-        }
-    }
-}
+);
 
 /// Location sample accepted by the Rust-owned ride database.
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
@@ -6537,17 +6214,7 @@ pub enum MobileRideLocationAdmissionDto {
     UnrealisticJump,
 }
 
-impl From<ride_maps::LocationAdmission> for MobileRideLocationAdmissionDto {
-    fn from(admission: ride_maps::LocationAdmission) -> Self {
-        match admission {
-            ride_maps::LocationAdmission::Accepted => Self::Accepted,
-            ride_maps::LocationAdmission::Duplicate => Self::Duplicate,
-            ride_maps::LocationAdmission::OutOfOrder => Self::OutOfOrder,
-            ride_maps::LocationAdmission::AccuracyTooLow => Self::AccuracyTooLow,
-            ride_maps::LocationAdmission::UnrealisticJump => Self::UnrealisticJump,
-        }
-    }
-}
+mirror_unit_enum!(ride_maps::LocationAdmission => MobileRideLocationAdmissionDto { Accepted, Duplicate, OutOfOrder, AccuracyTooLow, UnrealisticJump });
 
 /// Error returned by the Rust-owned live map recording core.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error, uniffi::Error)]
@@ -6904,15 +6571,9 @@ pub struct MobileRideMapSnapshotLocationAcquisitionDto {
     pub recovery_action: MobileRideMapLocationRecoveryActionDto,
 }
 
-impl From<MobileRideMapLocationAcquisitionDto> for MobileRideMapSnapshotLocationAcquisitionDto {
-    fn from(acquisition: MobileRideMapLocationAcquisitionDto) -> Self {
-        Self {
-            availability: acquisition.availability,
-            demand: acquisition.demand,
-            recovery_action: acquisition.recovery_action,
-        }
-    }
-}
+mirror_struct_from!(MobileRideMapLocationAcquisitionDto => MobileRideMapSnapshotLocationAcquisitionDto {
+    availability, demand, recovery_action,
+});
 
 /// Location availability projected by the Rust recording owner.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -7589,23 +7250,10 @@ pub enum MobilePevcapEncodingDto {
     Binary,
 }
 
-impl From<MobilePevcapEncodingDto> for CorePevcapEncoding {
-    fn from(encoding: MobilePevcapEncodingDto) -> Self {
-        match encoding {
-            MobilePevcapEncodingDto::Jsonl => Self::Jsonl,
-            MobilePevcapEncodingDto::Binary => Self::Binary,
-        }
-    }
-}
-
-impl From<CorePevcapEncoding> for MobilePevcapEncodingDto {
-    fn from(encoding: CorePevcapEncoding) -> Self {
-        match encoding {
-            CorePevcapEncoding::Jsonl => Self::Jsonl,
-            CorePevcapEncoding::Binary => Self::Binary,
-        }
-    }
-}
+mirror_unit_enum_bi!(
+    MobilePevcapEncodingDto,
+    CorePevcapEncoding { Jsonl, Binary }
+);
 
 /// Durable outcome selected by PEVCAP preflight.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -7618,15 +7266,7 @@ pub enum MobilePevcapImportOutcomeDto {
     AlreadyImported,
 }
 
-impl From<persistence::PevcapImportOutcome> for MobilePevcapImportOutcomeDto {
-    fn from(outcome: persistence::PevcapImportOutcome) -> Self {
-        match outcome {
-            persistence::PevcapImportOutcome::RideAndCapture => Self::RideAndCapture,
-            persistence::PevcapImportOutcome::CaptureOnly => Self::CaptureOnly,
-            persistence::PevcapImportOutcome::AlreadyImported => Self::AlreadyImported,
-        }
-    }
-}
+mirror_unit_enum!(persistence::PevcapImportOutcome => MobilePevcapImportOutcomeDto { RideAndCapture, CaptureOnly, AlreadyImported });
 
 /// Non-fatal PEVCAP preflight warning.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -8627,21 +8267,6 @@ impl RideDatabaseHandle {
         self.inner.service_id().to_string()
     }
 
-    /// Returns the bounded startup recovery state captured while acquiring this service.
-    #[must_use]
-    pub fn bootstrap_snapshot(&self) -> MobileBootstrapSnapshotDto {
-        MobileBootstrapSnapshotDto {
-            recovered_rides: self
-                .inner
-                .bootstrap()
-                .recovered_rides()
-                .iter()
-                .copied()
-                .map(mobile_ride_id)
-                .collect(),
-        }
-    }
-
     /// Queues one bounded BMS batch without waiting for SQLite completion.
     ///
     /// The returned request ID can be matched with a terminal outcome from
@@ -8692,29 +8317,6 @@ impl RideDatabaseHandle {
                 error: outcome.result.err().map(map_ride_database_error),
             })
             .collect()
-    }
-
-    /// Lists one bounded page of ride history in stable newest-first order.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed database error when the cursor, limit, worker, or stored page is invalid.
-    pub fn list_rides(
-        &self,
-        cursor: Option<MobileRideCursorDto>,
-        limit: u32,
-    ) -> Result<MobileRidePageDto, MobileRideDatabaseError> {
-        self.list_rides_filtered(
-            cursor,
-            MobileRideHistoryFilterDto {
-                created_after_milliseconds: None,
-                created_before_exclusive_milliseconds: None,
-                vehicle_identity: None,
-                search_text: None,
-                include_short_rides: true,
-            },
-            limit,
-        )
     }
 
     /// Lists one bounded page of ride history using Rust-owned filters.
@@ -9692,6 +9294,48 @@ impl RideDatabaseHandle {
 }
 
 impl RideDatabaseHandle {
+    /// Returns the bounded startup recovery state captured while acquiring this service.
+    ///
+    /// Kept Rust-only (not exported via `UniFFI`) for existing integration tests.
+    #[must_use]
+    pub fn bootstrap_snapshot(&self) -> MobileBootstrapSnapshotDto {
+        MobileBootstrapSnapshotDto {
+            recovered_rides: self
+                .inner
+                .bootstrap()
+                .recovered_rides()
+                .iter()
+                .copied()
+                .map(mobile_ride_id)
+                .collect(),
+        }
+    }
+
+    /// Lists one bounded page of ride history in stable newest-first order.
+    ///
+    /// Kept Rust-only (not exported via `UniFFI`) for existing integration tests.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed database error when the cursor, limit, worker, or stored page is invalid.
+    pub fn list_rides(
+        &self,
+        cursor: Option<MobileRideCursorDto>,
+        limit: u32,
+    ) -> Result<MobileRidePageDto, MobileRideDatabaseError> {
+        self.list_rides_filtered(
+            cursor,
+            MobileRideHistoryFilterDto {
+                created_after_milliseconds: None,
+                created_before_exclusive_milliseconds: None,
+                vehicle_identity: None,
+                search_text: None,
+                include_short_rides: true,
+            },
+            limit,
+        )
+    }
+
     /// Stores raw BMS voltage samples independently of ride lifecycle.
     ///
     /// Kept Rust-only (not exported via UniFFI) for existing integration tests.
@@ -12405,26 +12049,6 @@ impl MobileRideMapCore {
             })
     }
 
-    /// Returns the bounded stored music timeline for one ride.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed map-core error when the ride identifier or durable storage is invalid.
-    #[allow(clippy::needless_pass_by_value)]
-    pub fn stored_music_events(
-        &self,
-        ride_id: MobileRideIdDto,
-    ) -> Result<Vec<MobileMusicRideEventDto>, MobileRideMapCoreErrorDto> {
-        let ride_id = parse_mobile_ride_id(&ride_id).map_err(map_core_error)?;
-        self.inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .recording
-            .stored_music_history(ride_id)
-            .map(|history| mobile_music_event_dtos(history.events))
-            .map_err(map_ride_music_error)
-    }
-
     /// Permanently deletes stored music metadata for one ride.
     ///
     /// # Errors
@@ -12552,45 +12176,6 @@ impl MobileRideMapCore {
                 None,
             )
             .map(|(decision, _, _)| decision)
-    }
-
-    /// Forwards a complete Core Location callback while keeping timestamp admission in Rust.
-    ///
-    /// The callback supplies receipt anchors once; Rust derives monotonic timestamps from each
-    /// source timestamp, rejects future/invalid samples, and runs the canonical admission policy.
-    /// No platform-side queue or per-sample timestamp state is required.
-    /// Run on a background recording executor: material points are queued, while clock-only
-    /// observation checkpoints wait for durable confirmation before advancing the route baseline.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when durable persistence rejects an admitted sample.
-    pub fn ingest_location_batch(
-        &self,
-        recording: Option<MobileRideMapRecordingTokenDto>,
-        receipt_monotonic_ms: u64,
-        receipt_wall_clock_unix_ms: u64,
-        samples: Vec<MobilePhoneLocationSampleDto>,
-    ) -> Result<Vec<MobileRideMapCoreDecisionDto>, MobileRideMapCoreErrorDto> {
-        if samples.len() > MAX_LOCATION_BATCH_SIZE {
-            return Err(MobileRideMapCoreErrorDto::LocationBatchTooLarge);
-        }
-        let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        state.require_ready()?;
-        state
-            .ingest_location_batch(
-                recording,
-                receipt_monotonic_ms,
-                receipt_wall_clock_unix_ms,
-                samples,
-                LocationWriteSubmission::Nonblocking,
-            )
-            .map(|outcomes| {
-                outcomes
-                    .into_iter()
-                    .map(|outcome| outcome.decision)
-                    .collect()
-            })
     }
 
     /// Forwards one callback and returns each decision with its matching Rust snapshot.
@@ -12844,6 +12429,52 @@ impl MobileRideMapCore {
         cancellation: Arc<MobileLiveRouteProjectionCancellation>,
     ) -> Result<MobileRideMapRouteProjectionDto, MobileRideMapCoreErrorDto> {
         project_live_route_points(self, &options, || cancellation.is_cancelled())
+    }
+}
+
+#[cfg(test)]
+impl MobileRideMapCore {
+    #[allow(clippy::needless_pass_by_value)]
+    fn stored_music_events(
+        &self,
+        ride_id: MobileRideIdDto,
+    ) -> Result<Vec<MobileMusicRideEventDto>, MobileRideMapCoreErrorDto> {
+        let ride_id = parse_mobile_ride_id(&ride_id).map_err(map_core_error)?;
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recording
+            .stored_music_history(ride_id)
+            .map(|history| mobile_music_event_dtos(history.events))
+            .map_err(map_ride_music_error)
+    }
+
+    fn ingest_location_batch(
+        &self,
+        recording: Option<MobileRideMapRecordingTokenDto>,
+        receipt_monotonic_ms: u64,
+        receipt_wall_clock_unix_ms: u64,
+        samples: Vec<MobilePhoneLocationSampleDto>,
+    ) -> Result<Vec<MobileRideMapCoreDecisionDto>, MobileRideMapCoreErrorDto> {
+        if samples.len() > MAX_LOCATION_BATCH_SIZE {
+            return Err(MobileRideMapCoreErrorDto::LocationBatchTooLarge);
+        }
+        let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        state.require_ready()?;
+        state
+            .ingest_location_batch(
+                recording,
+                receipt_monotonic_ms,
+                receipt_wall_clock_unix_ms,
+                samples,
+                LocationWriteSubmission::Nonblocking,
+            )
+            .map(|outcomes| {
+                outcomes
+                    .into_iter()
+                    .map(|outcome| outcome.decision)
+                    .collect()
+            })
     }
 }
 
@@ -13322,14 +12953,9 @@ fn is_unknown_recording_storage_outcome(
     }
 }
 
-impl From<cutout_application::location::PhoneLocationSnapshot> for MobilePhoneLocationSnapshotDto {
-    fn from(value: cutout_application::location::PhoneLocationSnapshot) -> Self {
-        Self {
-            latest_sample: value.latest_sample.map(Into::into),
-            gps_speed: value.gps_speed.map(Into::into),
-        }
-    }
-}
+mirror_struct_from!(cutout_application::location::PhoneLocationSnapshot => MobilePhoneLocationSnapshotDto {
+    latest_sample: opt_into, gps_speed: opt_into,
+});
 
 #[uniffi::export]
 impl MobilePhoneLocationState {
@@ -13411,17 +13037,7 @@ pub enum MobileVescRideOperatingModeDto {
     Flywheel,
 }
 
-impl From<RideOperatingModeDto> for MobileVescRideOperatingModeDto {
-    fn from(mode: RideOperatingModeDto) -> Self {
-        match mode {
-            RideOperatingModeDto::Unknown => Self::Unknown,
-            RideOperatingModeDto::Normal => Self::Normal,
-            RideOperatingModeDto::Darkride => Self::Darkride,
-            RideOperatingModeDto::Handtest => Self::Handtest,
-            RideOperatingModeDto::Flywheel => Self::Flywheel,
-        }
-    }
-}
+mirror_unit_enum!(RideOperatingModeDto => MobileVescRideOperatingModeDto { Unknown, Normal, Darkride, Handtest, Flywheel });
 
 /// VESC ride warning state for mobile UI.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum, serde::Serialize)]
@@ -13481,41 +13097,9 @@ pub enum MobileVescRideStopReasonDto {
     QuickStop,
 }
 
-impl From<RideStopReasonDto> for MobileVescRideStopReasonDto {
-    fn from(reason: RideStopReasonDto) -> Self {
-        match reason {
-            RideStopReasonDto::None => Self::None,
-            RideStopReasonDto::Pitch => Self::Pitch,
-            RideStopReasonDto::Roll => Self::Roll,
-            RideStopReasonDto::SwitchHalf => Self::SwitchHalf,
-            RideStopReasonDto::SwitchFull => Self::SwitchFull,
-            RideStopReasonDto::Reverse => Self::Reverse,
-            RideStopReasonDto::QuickStop => Self::QuickStop,
-        }
-    }
-}
+mirror_unit_enum!(RideStopReasonDto => MobileVescRideStopReasonDto { None, Pitch, Roll, SwitchHalf, SwitchFull, Reverse, QuickStop });
 
-impl From<RideWarningDto> for MobileVescRideWarningDto {
-    fn from(warning: RideWarningDto) -> Self {
-        match warning {
-            RideWarningDto::None => Self::None,
-            RideWarningDto::LowVoltage => Self::LowVoltage,
-            RideWarningDto::HighVoltage => Self::HighVoltage,
-            RideWarningDto::MosfetTemperature => Self::MosfetTemperature,
-            RideWarningDto::MotorTemperature => Self::MotorTemperature,
-            RideWarningDto::Current => Self::Current,
-            RideWarningDto::DutyPushback => Self::DutyPushback,
-            RideWarningDto::SpeedPushback => Self::SpeedPushback,
-            RideWarningDto::TemperaturePushback => Self::TemperaturePushback,
-            RideWarningDto::Wheelslip => Self::Wheelslip,
-            RideWarningDto::Sensors => Self::Sensors,
-            RideWarningDto::LowBattery => Self::LowBattery,
-            RideWarningDto::Error => Self::Error,
-            RideWarningDto::BmsConnection => Self::BmsConnection,
-            RideWarningDto::Unknown => Self::Unknown,
-        }
-    }
-}
+mirror_unit_enum!(RideWarningDto => MobileVescRideWarningDto { None, LowVoltage, HighVoltage, MosfetTemperature, MotorTemperature, Current, DutyPushback, SpeedPushback, TemperaturePushback, Wheelslip, Sensors, LowBattery, Error, BmsConnection, Unknown });
 
 /// Confidence level for BMS topology mapping.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -14452,15 +14036,7 @@ const fn mobile_protocol_family_from_detection(
     }
 }
 
-impl From<PendingProbe> for MobilePendingProbeDto {
-    fn from(probe: PendingProbe) -> Self {
-        match probe {
-            PendingProbe::BegodeName => Self::BegodeName,
-            PendingProbe::BegodeFirmware => Self::BegodeFirmware,
-            PendingProbe::BegodeImu => Self::BegodeImu,
-        }
-    }
-}
+mirror_unit_enum!(PendingProbe => MobilePendingProbeDto { BegodeName, BegodeFirmware, BegodeImu });
 
 /// Rust-owned status for the bounded capture writer queue.
 #[derive(Clone, Debug, Default, Eq, PartialEq, uniffi::Record)]
@@ -14639,19 +14215,9 @@ impl From<CaptureWriteOutcome> for MobileCaptureWriteOutcomeDto {
     }
 }
 
-impl From<CaptureWriterStatus> for MobileCaptureWriterStatusDto {
-    fn from(status: CaptureWriterStatus) -> Self {
-        Self {
-            queued_messages: status.queued_messages,
-            peak_queued_messages: status.peak_queued_messages,
-            dropped_messages: status.dropped_messages,
-            bytes_written: status.bytes_written,
-            physical_bytes_written: status.physical_bytes_written,
-            failed: status.failed,
-            last_error: status.last_error,
-        }
-    }
-}
+mirror_struct_from!(CaptureWriterStatus => MobileCaptureWriterStatusDto {
+    queued_messages, peak_queued_messages, dropped_messages, bytes_written, physical_bytes_written, failed, last_error,
+});
 
 /// Native transport disposition captured without implying wheel acknowledgement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -14666,16 +14232,7 @@ pub enum MobilePevcapWriteDispositionDto {
     Cancelled,
 }
 
-impl From<MobilePevcapWriteDispositionDto> for cutout_core::PevcapWriteDisposition {
-    fn from(disposition: MobilePevcapWriteDispositionDto) -> Self {
-        match disposition {
-            MobilePevcapWriteDispositionDto::Queued => Self::Queued,
-            MobilePevcapWriteDispositionDto::Submitted => Self::Submitted,
-            MobilePevcapWriteDispositionDto::Rejected => Self::Rejected,
-            MobilePevcapWriteDispositionDto::Cancelled => Self::Cancelled,
-        }
-    }
-}
+mirror_unit_enum!(MobilePevcapWriteDispositionDto => cutout_core::PevcapWriteDisposition { Queued, Submitted, Rejected, Cancelled });
 
 /// Mobile-facing builder for a PEVCAP capture export.
 ///
@@ -14953,12 +14510,6 @@ impl MobilePevcapCaptureBuilder {
         self.writer.start(PathBuf::from(path))
     }
 
-    /// Sets recording semantics before the immutable writer is started.
-    #[must_use]
-    pub fn set_recording_origin(&self, origin: MobileCaptureOriginDto) -> bool {
-        self.writer.set_origin(origin.into())
-    }
-
     /// Routes active capture events through the existing Rust-owned database worker.
     #[allow(
         clippy::needless_pass_by_value,
@@ -15059,27 +14610,6 @@ impl MobilePevcapCaptureBuilder {
             Err(outcome) => return outcome,
         };
         self.send_record(PevcapRecord::link_down(monotonic_ms))
-    }
-
-    /// Records outbound write-without-response bytes.
-    #[allow(clippy::needless_pass_by_value)]
-    #[must_use]
-    pub fn record_write_without_response(
-        &self,
-        monotonic_ms: MobileMonotonicMillisDto,
-        characteristic: Vec<u8>,
-        bytes: Vec<u8>,
-    ) -> MobileCaptureWriteOutcomeDto {
-        let monotonic_ms = match capture_relative_timestamp(self, monotonic_ms) {
-            Ok(timestamp) => timestamp,
-            Err(outcome) => return outcome,
-        };
-        self.send_record(PevcapRecord::outbound_write(
-            monotonic_ms,
-            mobile_gatt_channel(&characteristic),
-            WriteMode::WithoutResponse,
-            bytes,
-        ))
     }
 
     /// Records a native write receipt through the bounded capture writer queue.
@@ -15339,6 +14869,35 @@ impl MobilePevcapCaptureBuilder {
 }
 
 impl MobilePevcapCaptureBuilder {
+    /// Sets recording semantics before the immutable writer is started.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn set_recording_origin(&self, origin: MobileCaptureOriginDto) -> bool {
+        self.writer.set_origin(origin.into())
+    }
+
+    /// Records outbound write-without-response bytes.
+    #[cfg(test)]
+    #[allow(clippy::needless_pass_by_value)]
+    #[must_use]
+    fn record_write_without_response(
+        &self,
+        monotonic_ms: MobileMonotonicMillisDto,
+        characteristic: Vec<u8>,
+        bytes: Vec<u8>,
+    ) -> MobileCaptureWriteOutcomeDto {
+        let monotonic_ms = match capture_relative_timestamp(self, monotonic_ms) {
+            Ok(timestamp) => timestamp,
+            Err(outcome) => return outcome,
+        };
+        self.send_record(PevcapRecord::outbound_write(
+            monotonic_ms,
+            mobile_gatt_channel(&characteristic),
+            WriteMode::WithoutResponse,
+            bytes,
+        ))
+    }
+
     #[cfg(test)]
     #[allow(clippy::needless_pass_by_value)]
     fn record_notification_with_context(
@@ -15414,67 +14973,17 @@ impl From<ProtocolFamilyDto> for MobileProtocolFamilyDto {
     }
 }
 
-impl From<ValueSourceDto> for MobileValueSourceDto {
-    fn from(source: ValueSourceDto) -> Self {
-        match source {
-            ValueSourceDto::Reported => Self::Reported,
-            ValueSourceDto::Calculated => Self::Calculated,
-            ValueSourceDto::Estimated => Self::Estimated,
-        }
-    }
-}
+mirror_unit_enum!(ValueSourceDto => MobileValueSourceDto { Reported, Calculated, Estimated });
 
-impl From<ValueSource> for MobileValueSourceDto {
-    fn from(source: ValueSource) -> Self {
-        match source {
-            ValueSource::Reported => Self::Reported,
-            ValueSource::Calculated => Self::Calculated,
-            ValueSource::Estimated => Self::Estimated,
-        }
-    }
-}
+mirror_unit_enum!(ValueSource => MobileValueSourceDto { Reported, Calculated, Estimated });
 
-impl From<ValueQualityDto> for MobileValueQualityDto {
-    fn from(quality: ValueQualityDto) -> Self {
-        match quality {
-            ValueQualityDto::Known => Self::Known,
-            ValueQualityDto::Inferred => Self::Inferred,
-        }
-    }
-}
+mirror_unit_enum!(ValueQualityDto => MobileValueQualityDto { Known, Inferred });
 
-impl From<ValueQuality> for MobileValueQualityDto {
-    fn from(quality: ValueQuality) -> Self {
-        match quality {
-            ValueQuality::Known => Self::Known,
-            ValueQuality::Inferred => Self::Inferred,
-        }
-    }
-}
+mirror_unit_enum!(ValueQuality => MobileValueQualityDto { Known, Inferred });
 
-impl From<VerificationStatusDto> for MobileVerificationStatusDto {
-    fn from(status: VerificationStatusDto) -> Self {
-        match status {
-            VerificationStatusDto::Unverified => Self::Unverified,
-            VerificationStatusDto::Inferred => Self::Inferred,
-            VerificationStatusDto::SourceVerified => Self::SourceVerified,
-            VerificationStatusDto::HardwareVerified => Self::HardwareVerified,
-            VerificationStatusDto::SourceAndHardwareVerified => Self::SourceAndHardwareVerified,
-        }
-    }
-}
+mirror_unit_enum!(VerificationStatusDto => MobileVerificationStatusDto { Unverified, Inferred, SourceVerified, HardwareVerified, SourceAndHardwareVerified });
 
-impl From<VerificationStatus> for MobileVerificationStatusDto {
-    fn from(status: VerificationStatus) -> Self {
-        match status {
-            VerificationStatus::Unverified => Self::Unverified,
-            VerificationStatus::Inferred => Self::Inferred,
-            VerificationStatus::SourceVerified => Self::SourceVerified,
-            VerificationStatus::HardwareVerified => Self::HardwareVerified,
-            VerificationStatus::SourceAndHardwareVerified => Self::SourceAndHardwareVerified,
-        }
-    }
-}
+mirror_unit_enum!(VerificationStatus => MobileVerificationStatusDto { Unverified, Inferred, SourceVerified, HardwareVerified, SourceAndHardwareVerified });
 
 impl From<MobileVerificationStatusDto> for VerificationStatus {
     fn from(status: MobileVerificationStatusDto) -> Self {
@@ -15490,23 +14999,13 @@ impl From<MobileVerificationStatusDto> for VerificationStatus {
     }
 }
 
-impl From<RawFieldValue> for MobileRawFieldValueDto {
-    fn from(field: RawFieldValue) -> Self {
-        Self {
-            id: field.id,
-            value: field.value,
-        }
-    }
-}
+mirror_struct_from!(RawFieldValue => MobileRawFieldValueDto {
+    id, value,
+});
 
-impl From<RawFieldValueDto> for MobileRawFieldValueDto {
-    fn from(field: RawFieldValueDto) -> Self {
-        Self {
-            id: field.id,
-            value: field.value,
-        }
-    }
-}
+mirror_struct_from!(RawFieldValueDto => MobileRawFieldValueDto {
+    id, value,
+});
 
 impl From<RawTelemetryReadbackDto> for MobileRawTelemetryReadbackDto {
     fn from(raw: RawTelemetryReadbackDto) -> Self {
@@ -15554,73 +15053,27 @@ fn raw_telemetry_from_mobile(value: MobileRawTelemetryReadbackDto) -> RawTelemet
     raw
 }
 
-impl From<FaultHistoryAvailability> for MobileReadbackAvailabilityDto {
-    fn from(availability: FaultHistoryAvailability) -> Self {
-        match availability {
-            FaultHistoryAvailability::Available => Self::Available,
-            FaultHistoryAvailability::Unavailable => Self::Unavailable,
-            FaultHistoryAvailability::Unsupported => Self::Unsupported,
-        }
-    }
-}
+mirror_unit_enum!(FaultHistoryAvailability => MobileReadbackAvailabilityDto { Available, Unavailable, Unsupported });
 
-impl From<FaultHistoryAvailabilityDto> for MobileReadbackAvailabilityDto {
-    fn from(availability: FaultHistoryAvailabilityDto) -> Self {
-        match availability {
-            FaultHistoryAvailabilityDto::Available => Self::Available,
-            FaultHistoryAvailabilityDto::Unavailable => Self::Unavailable,
-            FaultHistoryAvailabilityDto::Unsupported => Self::Unsupported,
-        }
-    }
-}
+mirror_unit_enum!(FaultHistoryAvailabilityDto => MobileReadbackAvailabilityDto { Available, Unavailable, Unsupported });
 
-impl From<BatteryReadbackAvailabilityDto> for MobileReadbackAvailabilityDto {
-    fn from(availability: BatteryReadbackAvailabilityDto) -> Self {
-        match availability {
-            BatteryReadbackAvailabilityDto::Available => Self::Available,
-            BatteryReadbackAvailabilityDto::Unavailable => Self::Unavailable,
-            BatteryReadbackAvailabilityDto::Unsupported => Self::Unsupported,
-        }
-    }
-}
+mirror_unit_enum!(BatteryReadbackAvailabilityDto => MobileReadbackAvailabilityDto { Available, Unavailable, Unsupported });
 
-impl From<FaultHistoryEntry> for MobileFaultHistoryEntryDto {
-    fn from(entry: FaultHistoryEntry) -> Self {
-        Self {
-            code: entry.code.into(),
-            source: entry.source.into(),
-            quality: entry.quality.into(),
-            verification: entry.verification.into(),
-        }
-    }
-}
+mirror_struct_from!(FaultHistoryEntry => MobileFaultHistoryEntryDto {
+    code: into, source: into, quality: into, verification: into,
+});
 
-impl From<FaultHistoryEntryDto> for MobileFaultHistoryEntryDto {
-    fn from(entry: FaultHistoryEntryDto) -> Self {
-        Self {
-            code: entry.code.into(),
-            source: entry.source.into(),
-            quality: entry.quality.into(),
-            verification: entry.verification.into(),
-        }
-    }
-}
+mirror_struct_from!(FaultHistoryEntryDto => MobileFaultHistoryEntryDto {
+    code: into, source: into, quality: into, verification: into,
+});
 
-impl From<FaultCodeDto> for MobileFaultCodeDto {
-    fn from(code: FaultCodeDto) -> Self {
-        Self {
-            raw: code.raw.into(),
-        }
-    }
-}
+mirror_struct_from!(FaultCodeDto => MobileFaultCodeDto {
+    raw: into,
+});
 
-impl From<FaultCode> for MobileFaultCodeDto {
-    fn from(code: FaultCode) -> Self {
-        Self {
-            raw: code.raw.into(),
-        }
-    }
-}
+mirror_struct_from!(FaultCode => MobileFaultCodeDto {
+    raw: into,
+});
 
 impl From<FaultHistoryReadback> for MobileFaultHistoryReadbackDto {
     fn from(readback: FaultHistoryReadback) -> Self {
@@ -15938,16 +15391,9 @@ macro_rules! mobile_quantity_from_reading {
 
 mobile_quantity_from_reading!(SpeedReadingDto, Speed, SpeedReading);
 mobile_quantity_from_reading!(VoltageReadingDto, Voltage, VoltageReading);
-impl From<BatteryCurrentReadingDto> for BatteryCurrentReading {
-    fn from(reading: BatteryCurrentReadingDto) -> Self {
-        Self {
-            value: reading.value.into(),
-            source: reading.source.into(),
-            quality: reading.quality.into(),
-            verification: reading.verification.into(),
-        }
-    }
-}
+mirror_struct_from!(BatteryCurrentReadingDto => BatteryCurrentReading {
+    value: into, source: into, quality: into, verification: into,
+});
 mobile_quantity_from_reading!(PhaseCurrentReadingDto, PhaseCurrent, PhaseCurrentReading);
 mobile_quantity_from_reading!(PowerReadingDto, Power, PowerReading);
 mobile_quantity_from_reading!(TemperatureReadingDto, Temperature, TemperatureReading);
@@ -16039,18 +15485,7 @@ impl From<IgnoredNotificationEvidenceDto> for MobileIgnoredNotificationEvidenceD
     }
 }
 
-impl From<IgnoredNotificationReasonDto> for MobileIgnoredNotificationReasonDto {
-    fn from(reason: IgnoredNotificationReasonDto) -> Self {
-        match reason {
-            IgnoredNotificationReasonDto::WrongChannel => Self::WrongChannel,
-            IgnoredNotificationReasonDto::UnsupportedFamily => Self::UnsupportedFamily,
-            IgnoredNotificationReasonDto::UnsupportedChannel => Self::UnsupportedChannel,
-            IgnoredNotificationReasonDto::AcceptedButUnmapped => Self::AcceptedButUnmapped,
-            IgnoredNotificationReasonDto::SeekingFrameBoundary => Self::SeekingFrameBoundary,
-            IgnoredNotificationReasonDto::IntentionallyDropped => Self::IntentionallyDropped,
-        }
-    }
-}
+mirror_unit_enum!(IgnoredNotificationReasonDto => MobileIgnoredNotificationReasonDto { WrongChannel, UnsupportedFamily, UnsupportedChannel, AcceptedButUnmapped, SeekingFrameBoundary, IntentionallyDropped });
 
 impl From<ParserErrorDto> for MobileParserErrorDto {
     fn from(error: ParserErrorDto) -> Self {
@@ -16101,37 +15536,17 @@ impl From<ParserErrorDto> for MobileParserErrorDto {
     }
 }
 
-impl From<ReservedPayloadEvidenceDto> for MobileReservedPayloadEvidenceDto {
-    fn from(evidence: ReservedPayloadEvidenceDto) -> Self {
-        Self {
-            selector: evidence.selector,
-            tag: evidence.tag,
-            body_len: evidence.body_len.into(),
-            retained_payload: evidence.retained_payload,
-            verification: evidence.verification.into(),
-        }
-    }
-}
+mirror_struct_from!(ReservedPayloadEvidenceDto => MobileReservedPayloadEvidenceDto {
+    selector, tag, body_len: into, retained_payload, verification: into,
+});
 
-impl From<ParserGapEvidenceDto> for MobileParserGapEvidenceDto {
-    fn from(evidence: ParserGapEvidenceDto) -> Self {
-        Self {
-            selector: evidence.selector,
-            tag: evidence.tag,
-            body_len: evidence.body_len.into(),
-            retained_payload: evidence.retained_payload,
-        }
-    }
-}
+mirror_struct_from!(ParserGapEvidenceDto => MobileParserGapEvidenceDto {
+    selector, tag, body_len: into, retained_payload,
+});
 
-impl From<ConcreteSessionStepResultDto> for MobileSessionStepResultDto {
-    fn from(result: ConcreteSessionStepResultDto) -> Self {
-        Self {
-            outputs: result.outputs.into_iter().map(Into::into).collect(),
-            error: result.error.map(Into::into),
-        }
-    }
-}
+mirror_struct_from!(ConcreteSessionStepResultDto => MobileSessionStepResultDto {
+    outputs: vec_into, error: opt_into,
+});
 
 impl From<ConcreteSessionErrorDto> for MobileSessionStepErrorDto {
     fn from(error: ConcreteSessionErrorDto) -> Self {
@@ -16148,19 +15563,7 @@ impl From<ConcreteSessionErrorDto> for MobileSessionStepErrorDto {
     }
 }
 
-impl From<ControlRefusalReasonDto> for MobileControlRefusalReasonDto {
-    fn from(reason: ControlRefusalReasonDto) -> Self {
-        match reason {
-            ControlRefusalReasonDto::WrongSafetyClass => Self::WrongSafetyClass,
-            ControlRefusalReasonDto::MissingArm => Self::MissingArm,
-            ControlRefusalReasonDto::WrongModel => Self::WrongModel,
-            ControlRefusalReasonDto::ExpiredArm => Self::ExpiredArm,
-            ControlRefusalReasonDto::CurrentLimitExceeded => Self::CurrentLimitExceeded,
-            ControlRefusalReasonDto::UnsupportedCommand => Self::UnsupportedCommand,
-            ControlRefusalReasonDto::Busy => Self::Busy,
-        }
-    }
-}
+mirror_unit_enum!(ControlRefusalReasonDto => MobileControlRefusalReasonDto { WrongSafetyClass, MissingArm, WrongModel, ExpiredArm, CurrentLimitExceeded, UnsupportedCommand, Busy });
 
 /// Projects the live rider dashboard from a typed production telemetry snapshot.
 #[uniffi::export]
@@ -16279,14 +15682,7 @@ impl From<cutout_core::RiderDashboardProjection> for MobileRiderDashboardProject
     }
 }
 
-impl From<cutout_core::RiderAccelerationGuidance> for MobileRiderAccelerationGuidanceDto {
-    fn from(guidance: cutout_core::RiderAccelerationGuidance) -> Self {
-        match guidance {
-            cutout_core::RiderAccelerationGuidance::NoWarning => Self::NoWarning,
-            cutout_core::RiderAccelerationGuidance::ReduceAcceleration => Self::ReduceAcceleration,
-        }
-    }
-}
+mirror_unit_enum!(cutout_core::RiderAccelerationGuidance => MobileRiderAccelerationGuidanceDto { NoWarning, ReduceAcceleration });
 
 impl From<cutout_core::RiderDashboardMetricDescriptor> for MobileRiderDashboardMetricDescriptorDto {
     fn from(descriptor: cutout_core::RiderDashboardMetricDescriptor) -> Self {
@@ -16555,30 +15951,11 @@ impl From<FootpadTelemetryDto> for MobileFootpadTelemetryDto {
     }
 }
 
-impl From<FootpadContactStateDto> for MobileFootpadContactState {
-    fn from(state: FootpadContactStateDto) -> Self {
-        match state {
-            FootpadContactStateDto::None => Self::None,
-            FootpadContactStateDto::Left => Self::Left,
-            FootpadContactStateDto::Right => Self::Right,
-            FootpadContactStateDto::Both => Self::Both,
-        }
-    }
-}
+mirror_unit_enum!(FootpadContactStateDto => MobileFootpadContactState { None, Left, Right, Both });
 
-impl From<ParserDiagnosticsDto> for MobileParserDiagnosticsDto {
-    fn from(diagnostics: ParserDiagnosticsDto) -> Self {
-        Self {
-            dropped_bytes: diagnostics.dropped_bytes.into(),
-            resyncs: diagnostics.resyncs.into(),
-            malformed_frames: diagnostics.malformed_frames.into(),
-            bad_checksums: diagnostics.bad_checksums.into(),
-            timeouts: diagnostics.timeouts.into(),
-            oversized_frames: diagnostics.oversized_frames.into(),
-            unmatched_replies: diagnostics.unmatched_replies.into(),
-        }
-    }
-}
+mirror_struct_from!(ParserDiagnosticsDto => MobileParserDiagnosticsDto {
+    dropped_bytes: into, resyncs: into, malformed_frames: into, bad_checksums: into, timeouts: into, oversized_frames: into, unmatched_replies: into,
+});
 
 pub(crate) fn core_measured<T>(
     value: T,
@@ -16748,97 +16125,6 @@ pub enum VescBatteryCellModel {
     SonyVtc6,
 }
 
-/// Mobile-facing wrapper for a generic VESC read-only session.
-///
-/// An explicit board profile has no persisted revision or connection attempt.
-/// Capture callers needing that attribution use the connection-aware session
-/// step or `CutoutSessionStateHandle::connection_telemetry_snapshot` instead.
-#[derive(Debug, uniffi::Object)]
-pub struct VescReadOnlySession {
-    inner: Mutex<CoreVescReadOnlySession>,
-    session_state: Option<Arc<CutoutSessionStateHandle>>,
-}
-
-#[uniffi::export]
-impl VescReadOnlySession {
-    /// Creates a generic VESC read-only session.
-    #[uniffi::constructor]
-    #[must_use]
-    pub fn new() -> Arc<Self> {
-        Self::make(None, None)
-    }
-
-    /// Creates a generic VESC session sharing the app's Rust-owned session state.
-    #[uniffi::constructor]
-    #[must_use]
-    pub fn with_session_state(session_state: Arc<CutoutSessionStateHandle>) -> Arc<Self> {
-        Self::make(None, Some(session_state))
-    }
-
-    /// Creates a VESC read-only session with explicit board geometry and pack facts.
-    #[uniffi::constructor]
-    #[must_use]
-    pub fn with_board_profile(board_profile: VescBoardProfile) -> Arc<Self> {
-        Self::make(Some(board_profile), None)
-    }
-
-    /// Drives one input and returns owned outputs plus any stable error DTO.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "UniFFI exports own record values"
-    )]
-    pub fn ingest_checked(&self, input: MobileSessionInputDto) -> MobileSessionStepResultDto {
-        let core_input = SessionInputDto::from(&input);
-        let (result, snapshot) = {
-            let mut inner = self.lock_inner();
-            let result = MobileSessionStepResultDto::from(inner.ingest_checked(&core_input));
-            (result, inner.current_snapshot())
-        };
-        if let Some(session_state) = &self.session_state {
-            session_state.apply_phone_alarm_step(&input, &snapshot, true);
-        }
-        result
-    }
-
-    /// Drains owned output DTOs accumulated since the previous drain.
-    pub fn drain_outputs(&self) -> Vec<MobileSessionOutputDto> {
-        self.lock_inner()
-            .drain_outputs()
-            .into_iter()
-            .map(Into::into)
-            .collect()
-    }
-
-    /// Returns the latest telemetry snapshot as an owned DTO.
-    pub fn current_snapshot(&self) -> MobileTelemetrySnapshotDto {
-        self.lock_inner().current_snapshot().into()
-    }
-
-    /// Returns accumulated parser diagnostics as an owned DTO.
-    pub fn diagnostics(&self) -> MobileParserDiagnosticsDto {
-        self.lock_inner().diagnostics().into()
-    }
-}
-
-impl VescReadOnlySession {
-    fn make(
-        board_profile: Option<VescBoardProfile>,
-        session_state: Option<Arc<CutoutSessionStateHandle>>,
-    ) -> Arc<Self> {
-        let inner = board_profile.map_or_else(CoreVescReadOnlySession::new, |profile| {
-            CoreVescReadOnlySession::with_board_profile(profile.into())
-        });
-        Arc::new(Self {
-            inner: Mutex::new(inner),
-            session_state,
-        })
-    }
-
-    fn lock_inner(&self) -> MutexGuard<'_, CoreVescReadOnlySession> {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
 #[cfg(test)]
 mod capture_recording_policy_tests;
 
@@ -16853,7 +16139,8 @@ mod tests {
     use cutout_core::PevcapHeader;
     use cutout_core::{PevcapCapture, PevcapEncoding};
     use cutout_protocols::{
-        BEGODE_DATA_CHANNEL, BEGODE_SERVICE_CHANNEL, VESC_COMM_CUSTOM_APP_DATA, VESC_NOTIFY_CHANNEL,
+        BEGODE_DATA_CHANNEL, BEGODE_SERVICE_CHANNEL, VESC_COMM_CUSTOM_APP_DATA,
+        VESC_NOTIFY_CHANNEL, VescReadOnlySession as CoreVescReadOnlySession,
     };
     use std::{
         fs, thread,
@@ -16936,9 +16223,7 @@ mod tests {
 
     #[test]
     fn lifecycle_command_barrier_holds_until_durable_transition_settles() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-lifecycle-barrier-{}.sqlite3",
             Uuid::new_v4()
@@ -17108,9 +16393,7 @@ mod tests {
 
     #[test]
     fn gps_only_start_is_published_only_after_durable_commit() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path =
             std::env::temp_dir().join(format!("cutout-start-barrier-{}.sqlite3", Uuid::new_v4()));
         let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
@@ -18084,15 +17367,8 @@ mod tests {
 
     #[test]
     fn database_backed_core_requires_explicit_restore_before_commands() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-mobile-map-readiness-{}.sqlite3",
-            Uuid::new_v4()
-        ));
-        let database =
-            open_ride_database(path.to_string_lossy().into_owned()).expect("database opens");
+        let temp_db = test_support::TempRideDb::new("cutout-mobile-map-readiness");
+        let database = temp_db.handle();
         let core = Arc::new(MobileRideMapCore {
             music_observations: Mutex::new(None),
             inner: Mutex::new(MobileRideMapCoreInner::new(Some(database.clone()))),
@@ -18107,14 +17383,11 @@ mod tests {
         assert!(core.is_ready());
         assert!(core.start_gps_only(1).is_ok());
         database.shutdown().expect("database shuts down");
-        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn queued_bms_batch_is_correlated_and_pollable_through_mobile_database_handle() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-bms-queue-{}-{}.sqlite3",
             std::process::id(),
@@ -18166,16 +17439,9 @@ mod tests {
 
     #[test]
     fn retry_restore_adopts_a_ride_resumed_by_a_cancelled_core() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-mobile-map-restore-retry-{}.sqlite3",
-            Uuid::new_v4()
-        ));
-        let database =
-            open_ride_database(path.to_string_lossy().into_owned()).expect("database opens");
-        let seed = restored_database_core(database.clone());
+        let temp_db = test_support::TempRideDb::new("cutout-mobile-map-restore-retry");
+        let database = temp_db.handle();
+        let seed = temp_db.restored_core();
         let started = seed.start_gps_only(1_000).expect("ride starts");
         database
             .transition(
@@ -18231,14 +17497,11 @@ mod tests {
         );
 
         database.shutdown().expect("database shuts down");
-        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn restored_explicit_pause_can_stop_and_persist_after_reopen() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-paused-stop-{}.sqlite3",
             Uuid::new_v4()
@@ -18282,9 +17545,7 @@ mod tests {
 
     #[test]
     fn deferred_restore_keeps_vehicle_ride_interrupted_until_verified_reconnection() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-deferred-auto-resume-{}.sqlite3",
             Uuid::new_v4()
@@ -18360,9 +17621,7 @@ mod tests {
 
     #[test]
     fn deferred_restore_does_not_renew_recovery_for_a_future_wall_clock_timestamp() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-deferred-future-clock-{}.sqlite3",
             Uuid::new_v4()
@@ -18429,9 +17688,7 @@ mod tests {
 
     #[test]
     fn deferred_restore_finalizes_stale_ride_without_disconnected_replacement() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-deferred-stale-replacement-{}.sqlite3",
             Uuid::new_v4()
@@ -18502,9 +17759,7 @@ mod tests {
 
     #[test]
     fn deferred_restore_preserves_an_explicit_pause_at_the_24_hour_boundary() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-deferred-explicit-pause-{}.sqlite3",
             Uuid::new_v4()
@@ -18557,9 +17812,7 @@ mod tests {
 
     #[test]
     fn deferred_restore_expired_empty_pause_can_start_a_fresh_ride() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-deferred-expired-empty-pause-{}.sqlite3",
             Uuid::new_v4()
@@ -18609,9 +17862,7 @@ mod tests {
 
     #[test]
     fn deferred_restore_expired_nonempty_pause_saves_through_stop() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-deferred-expired-nonempty-pause-{}.sqlite3",
             Uuid::new_v4()
@@ -18682,9 +17933,7 @@ mod tests {
 
     #[test]
     fn deferred_restore_expired_empty_pause_does_not_start_disconnected_replacement() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-deferred-expired-pause-replacement-{}.sqlite3",
             Uuid::new_v4()
@@ -18758,8 +18007,6 @@ mod tests {
             MobileRideMapRoutePresenceDto::Visible
         );
     }
-
-    pub(crate) static RIDE_DATABASE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn drain_location_writes(state: &MobileRideMapCore) -> Vec<MobileRideMapCoreDecisionDto> {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -21548,11 +20795,11 @@ mod tests {
     }
 
     fn vesc_notification(
-        session: &VescReadOnlySession,
+        session: &mut CoreVescReadOnlySession,
         monotonic_ms: u64,
         bytes: &[u8],
     ) -> MobileSessionStepResultDto {
-        let result = session.ingest_checked(MobileSessionInputDto {
+        let input = SessionInputDto::from(&MobileSessionInputDto {
             service: Vec::new(),
             kind: MobileSessionInputKindDto::Notification,
             monotonic_ms: ms(monotonic_ms),
@@ -21560,6 +20807,7 @@ mod tests {
             channel: VESC_NOTIFY_CHANNEL.as_bytes().to_vec(),
             bytes: bytes.to_vec(),
         });
+        let result = MobileSessionStepResultDto::from(session.ingest_checked(&input));
         assert_eq!(result.error, None);
         result
     }
@@ -21728,8 +20976,8 @@ mod tests {
 
     #[test]
     fn vesc_wrapper_current_snapshot_keeps_refloat_fields_after_values_frames() {
-        let session = VescReadOnlySession::new();
-        let link_result = session.ingest_checked(MobileSessionInputDto {
+        let mut session = CoreVescReadOnlySession::new();
+        let link_input = SessionInputDto::from(&MobileSessionInputDto {
             service: Vec::new(),
             kind: MobileSessionInputKindDto::LinkUp,
             monotonic_ms: ms(1),
@@ -21737,12 +20985,13 @@ mod tests {
             channel: Vec::new(),
             bytes: Vec::new(),
         });
+        let link_result = MobileSessionStepResultDto::from(session.ingest_checked(&link_input));
         assert_eq!(link_result.error, None);
 
-        vesc_notification(&session, 2, &refloat_realtime_ids_frame());
-        vesc_notification(&session, 3, &refloat_realtime_data_frame(0xc1, 0, 6));
+        vesc_notification(&mut session, 2, &refloat_realtime_ids_frame());
+        vesc_notification(&mut session, 3, &refloat_realtime_data_frame(0xc1, 0, 6));
 
-        let refloat_snapshot = session.current_snapshot();
+        let refloat_snapshot = MobileTelemetrySnapshotDto::from(session.current_snapshot());
         assert_eq!(
             refloat_snapshot.vesc_warning,
             Some(MobileVescRideWarningDto::Wheelslip)
@@ -21776,8 +21025,8 @@ mod tests {
             })
         );
 
-        vesc_notification(&session, 4, &refloat_realtime_data_frame(0xc0, 1, 6));
-        let stopped_snapshot = session.current_snapshot();
+        vesc_notification(&mut session, 4, &refloat_realtime_data_frame(0xc0, 1, 6));
+        let stopped_snapshot = MobileTelemetrySnapshotDto::from(session.current_snapshot());
         assert_eq!(
             stopped_snapshot.vesc_warning,
             Some(MobileVescRideWarningDto::None)
@@ -21799,13 +21048,13 @@ mod tests {
         .enumerate()
         {
             vesc_notification(
-                &session,
+                &mut session,
                 u64::try_from(index).expect("fixture index fits") + 5,
                 chunk,
             );
         }
 
-        let snapshot = session.current_snapshot();
+        let snapshot = MobileTelemetrySnapshotDto::from(session.current_snapshot());
         assert!(snapshot.voltage.is_some());
         assert!(snapshot.controller_temperature.is_some());
         assert!(snapshot.motor_temperature.is_some());
@@ -21830,18 +21079,20 @@ mod tests {
         let lifted = <VescBoardProfile as uniffi::FfiConverter<UniFfiTag>>::try_lift(lowered)
             .expect("valid mobile profile lifts");
         assert_eq!(lifted, profile);
-        let session = VescReadOnlySession::with_board_profile(lifted);
-        session.ingest_checked(MobileSessionInputDto {
+        let mut session = CoreVescReadOnlySession::with_board_profile(lifted.into());
+        let _ = session.ingest_checked(&SessionInputDto::from(&MobileSessionInputDto {
             service: Vec::new(),
             kind: MobileSessionInputKindDto::LinkUp,
             monotonic_ms: ms(1),
             max_write_len: Some(mobile_write_len(185)),
             channel: Vec::new(),
             bytes: Vec::new(),
-        });
+        }));
         for (at, erpm, expected) in [(2, 6_000, 1_714), (3, -6_000, -1_714)] {
-            vesc_notification(&session, at, &vesc_erpm_frame(erpm));
-            let speed = session.current_snapshot().speed.expect("complete geometry");
+            vesc_notification(&mut session, at, &vesc_erpm_frame(erpm));
+            let speed = MobileTelemetrySnapshotDto::from(session.current_snapshot())
+                .speed
+                .expect("complete geometry");
             assert_eq!(speed.value.value, expected);
             assert_eq!(speed.source, MobileValueSourceDto::Calculated);
         }
@@ -21896,17 +21147,20 @@ mod tests {
 
     #[test]
     fn vesc_mobile_missing_geometry_retains_raw_erpm_without_physical_speed() {
-        let session = VescReadOnlySession::new();
-        session.ingest_checked(MobileSessionInputDto {
+        let mut session = CoreVescReadOnlySession::new();
+        let _ = session.ingest_checked(&SessionInputDto::from(&MobileSessionInputDto {
             service: Vec::new(),
             kind: MobileSessionInputKindDto::LinkUp,
             monotonic_ms: ms(1),
             max_write_len: Some(mobile_write_len(185)),
             channel: Vec::new(),
             bytes: Vec::new(),
-        });
-        let step = vesc_notification(&session, 2, &vesc_erpm_frame(6_000));
-        assert_eq!(session.current_snapshot().speed, None);
+        }));
+        let step = vesc_notification(&mut session, 2, &vesc_erpm_frame(6_000));
+        assert_eq!(
+            MobileTelemetrySnapshotDto::from(session.current_snapshot()).speed,
+            None
+        );
         let raw = step
             .outputs
             .into_iter()
@@ -21919,26 +21173,31 @@ mod tests {
 
     #[test]
     fn vesc_wrapper_with_board_profile_uses_geometry_and_pack_facts() {
-        let session = VescReadOnlySession::with_board_profile(VescBoardProfile {
-            motor_pole_pairs: 15,
-            gear_ratio_milli: 1_000,
-            wheel_circumference: Distance { value: 2_100 },
-            battery_type: VescBatteryType::LiIon,
-            battery_cells: 20,
-            battery_parallel_cells: 1,
-            battery_cell_model: VescBatteryCellModel::Unknown,
-            charge_profile: None,
-            reports_battery_current: true,
-        });
+        let mut session = CoreVescReadOnlySession::with_board_profile(
+            VescBoardProfile {
+                motor_pole_pairs: 15,
+                gear_ratio_milli: 1_000,
+                wheel_circumference: Distance { value: 2_100 },
+                battery_type: VescBatteryType::LiIon,
+                battery_cells: 20,
+                battery_parallel_cells: 1,
+                battery_cell_model: VescBatteryCellModel::Unknown,
+                charge_profile: None,
+                reports_battery_current: true,
+            }
+            .into(),
+        );
 
-        let link_result = session.ingest_checked(MobileSessionInputDto {
-            service: Vec::new(),
-            kind: MobileSessionInputKindDto::LinkUp,
-            monotonic_ms: ms(1),
-            max_write_len: Some(mobile_write_len(185)),
-            channel: Vec::new(),
-            bytes: Vec::new(),
-        });
+        let link_result = MobileSessionStepResultDto::from(session.ingest_checked(
+            &SessionInputDto::from(&MobileSessionInputDto {
+                service: Vec::new(),
+                kind: MobileSessionInputKindDto::LinkUp,
+                monotonic_ms: ms(1),
+                max_write_len: Some(mobile_write_len(185)),
+                channel: Vec::new(),
+                bytes: Vec::new(),
+            }),
+        ));
         assert_eq!(link_result.error, None);
 
         for (index, chunk) in [
@@ -21953,13 +21212,13 @@ mod tests {
         .enumerate()
         {
             vesc_notification(
-                &session,
+                &mut session,
                 u64::try_from(index).expect("fixture index fits") + 2,
                 chunk,
             );
         }
 
-        let snapshot = session.current_snapshot();
+        let snapshot = MobileTelemetrySnapshotDto::from(session.current_snapshot());
         assert!(snapshot.speed.is_some());
         assert!(snapshot.battery_level_estimated.is_some());
         assert!(snapshot.battery_current.is_some());
@@ -22674,9 +21933,7 @@ mod tests {
 
     #[test]
     fn mobile_capture_builder_routes_live_events_to_the_shared_database() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let directory =
             std::env::temp_dir().join(format!("cutout-live-capture-{}", Uuid::new_v4()));
         fs::create_dir(&directory).unwrap();
@@ -22718,9 +21975,7 @@ mod tests {
 
     #[test]
     fn mobile_capture_builder_persists_invalid_location_observations() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let directory =
             std::env::temp_dir().join(format!("cutout-invalid-location-{}", Uuid::new_v4()));
         fs::create_dir(&directory).unwrap();
@@ -22852,9 +22107,7 @@ mod tests {
 
     #[test]
     fn mobile_finish_reports_sqlite_durability_when_jsonl_export_fails() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let directory =
             std::env::temp_dir().join(format!("cutout-finish-outcome-{}", Uuid::new_v4()));
         fs::create_dir(&directory).unwrap();
@@ -22901,12 +22154,8 @@ mod tests {
 
     #[test]
     fn capture_publication_requires_consumed_writer_receipt() {
-        let _guard = RIDE_DATABASE_TEST_LOCK.lock().unwrap();
-        let directory = std::env::temp_dir().join(format!("cutout-publication-{}", Uuid::new_v4()));
-        fs::create_dir(&directory).unwrap();
-        let database =
-            open_ride_database(directory.join("ride.sqlite").to_string_lossy().into_owned())
-                .unwrap();
+        let temp_db = test_support::TempRideDb::new("cutout-publication");
+        let database = temp_db.handle();
         let builder = MobilePevcapCaptureBuilder::new(wc(1234), "wheel-a".into(), None);
         let retain = || {
             database.retain_finished_capture(
@@ -22917,7 +22166,7 @@ mod tests {
             )
         };
         assert_eq!(retain(), Err(MobileRideDatabaseError::CaptureNotFinished));
-        let source = directory.join("capture.jsonl");
+        let source = temp_db.dir().join("capture.jsonl");
         assert!(builder.set_capture_start_monotonic_ms(0));
         assert!(builder.start_writer(source.to_string_lossy().into_owned()));
         assert_eq!(
@@ -22951,19 +22200,13 @@ mod tests {
         );
         assert_eq!(recording.advertised_name.as_deref(), Some("GW-Falcon"));
         database.shutdown().unwrap();
-        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
     fn capture_builder_finishes_and_publishes_in_one_rust_operation() {
-        let _guard = RIDE_DATABASE_TEST_LOCK.lock().unwrap();
-        let directory =
-            std::env::temp_dir().join(format!("cutout-finish-publish-{}", Uuid::new_v4()));
-        fs::create_dir(&directory).unwrap();
-        let database =
-            open_ride_database(directory.join("ride.sqlite").to_string_lossy().into_owned())
-                .unwrap();
-        let source = directory.join("capture.jsonl");
+        let temp_db = test_support::TempRideDb::new("cutout-finish-publish");
+        let database = temp_db.handle();
+        let source = temp_db.dir().join("capture.jsonl");
         let builder =
             MobilePevcapCaptureBuilder::new(wc(1_700_000_000_000), "wheel-a".into(), None);
         builder.set_database(Arc::clone(&database));
@@ -22991,19 +22234,13 @@ mod tests {
         assert_eq!(recording.advertised_name.as_deref(), Some("GW-Falcon"));
 
         database.shutdown().unwrap();
-        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
     fn concurrent_finish_and_publication_calls_share_one_terminal_capture() {
-        let _guard = RIDE_DATABASE_TEST_LOCK.lock().unwrap();
-        let directory =
-            std::env::temp_dir().join(format!("cutout-concurrent-publish-{}", Uuid::new_v4()));
-        fs::create_dir(&directory).unwrap();
-        let database =
-            open_ride_database(directory.join("ride.sqlite").to_string_lossy().into_owned())
-                .unwrap();
-        let source = directory.join("capture.jsonl");
+        let temp_db = test_support::TempRideDb::new("cutout-concurrent-publish");
+        let database = temp_db.handle();
+        let source = temp_db.dir().join("capture.jsonl");
         let builder =
             MobilePevcapCaptureBuilder::new(wc(1_700_000_000_000), "wheel-a".into(), None);
         builder.set_database(Arc::clone(&database));
@@ -23050,18 +22287,13 @@ mod tests {
         );
 
         database.shutdown().unwrap();
-        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
     fn skipping_provenance_still_retains_database_capture_without_export() {
-        let _guard = RIDE_DATABASE_TEST_LOCK.lock().unwrap();
-        let directory = std::env::temp_dir().join(format!("cutout-no-publish-{}", Uuid::new_v4()));
-        fs::create_dir(&directory).unwrap();
-        let database =
-            open_ride_database(directory.join("ride.sqlite").to_string_lossy().into_owned())
-                .unwrap();
-        let source = directory.join("capture.jsonl");
+        let temp_db = test_support::TempRideDb::new("cutout-no-publish");
+        let database = temp_db.handle();
+        let source = temp_db.dir().join("capture.jsonl");
         let builder =
             MobilePevcapCaptureBuilder::new(wc(1_700_000_000_000), "wheel-a".into(), None);
         builder.set_database(Arc::clone(&database));
@@ -23082,7 +22314,6 @@ mod tests {
         );
 
         database.shutdown().unwrap();
-        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -23111,7 +22342,7 @@ mod tests {
 
     #[test]
     fn capture_database_cannot_be_replaced_after_writer_start() {
-        let _guard = RIDE_DATABASE_TEST_LOCK.lock().unwrap();
+        let _guard = test_support::lock_ride_database();
         let directory =
             std::env::temp_dir().join(format!("cutout-publish-owner-{}", Uuid::new_v4()));
         fs::create_dir(&directory).unwrap();
@@ -23153,14 +22384,9 @@ mod tests {
 
     #[test]
     fn invalid_publication_time_keeps_database_capture_visible_and_retryable() {
-        let _guard = RIDE_DATABASE_TEST_LOCK.lock().unwrap();
-        let directory =
-            std::env::temp_dir().join(format!("cutout-publish-time-{}", Uuid::new_v4()));
-        fs::create_dir(&directory).unwrap();
-        let database =
-            open_ride_database(directory.join("ride.sqlite").to_string_lossy().into_owned())
-                .unwrap();
-        let source = directory.join("capture.jsonl");
+        let temp_db = test_support::TempRideDb::new("cutout-publish-time");
+        let database = temp_db.handle();
+        let source = temp_db.dir().join("capture.jsonl");
         let builder =
             MobilePevcapCaptureBuilder::new(wc(1_700_000_000_000), "wheel-a".into(), None);
         builder.set_database(Arc::clone(&database));
@@ -23197,7 +22423,6 @@ mod tests {
         );
 
         database.shutdown().unwrap();
-        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -23622,9 +22847,7 @@ mod tests {
         reason = "Exercises one asynchronous save, move, vote, verification, reopen and withdrawal lifecycle"
     )]
     fn mobile_charging_commands_commit_and_read_through_the_shared_owner() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -23754,9 +22977,7 @@ mod tests {
 
     #[test]
     fn mobile_pevcap_requires_preview_confirmation_and_reports_capture_only() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let database_path =
             std::env::temp_dir().join(format!("cutout-mobile-pevcap-{}.sqlite3", Uuid::new_v4()));
         let artifact_path =
@@ -23827,9 +23048,7 @@ mod tests {
 
     #[test]
     fn mobile_capture_history_survives_reopen_and_checks_bounds() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let directory =
             std::env::temp_dir().join(format!("cutout-mobile-history-{}", Uuid::new_v4()));
         fs::create_dir(&directory).unwrap();
@@ -23902,9 +23121,7 @@ mod tests {
 
     #[test]
     fn mobile_pevcap_import_preserves_import_boundary_reason_in_route_page() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let database_path = std::env::temp_dir().join(format!(
             "cutout-mobile-pevcap-route-{}.sqlite3",
             Uuid::new_v4()
@@ -23961,9 +23178,7 @@ mod tests {
 
     #[test]
     fn telemetry_receipts_refresh_live_state_without_rewriting_durable_clock() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path =
             std::env::temp_dir().join(format!("cutout-telemetry-clock-{}.sqlite3", Uuid::new_v4()));
         let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
@@ -24040,9 +23255,7 @@ mod tests {
 
     #[test]
     fn telemetry_receipt_checkpoint_retries_after_storage_failure() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path =
             std::env::temp_dir().join(format!("cutout-telemetry-retry-{}.sqlite3", Uuid::new_v4()));
         let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
@@ -24104,14 +23317,8 @@ mod tests {
 
     #[test]
     fn telemetry_receipt_lifecycle_checkpoint_and_crash_restore_keep_distinct_evidence() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-telemetry-restore-{}.sqlite3",
-            Uuid::new_v4()
-        ));
-        let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = test_support::TempRideDb::new("cutout-telemetry-restore");
+        let database = temp_db.handle();
         let core = restored_database_core(database.clone());
         let active = core
             .start_gps_only_with_candidate(1_000, Some("pev-1"))
@@ -24180,19 +23387,12 @@ mod tests {
         restored.observe_telemetry(13).unwrap();
         restored.save().unwrap();
         database.shutdown().unwrap();
-        fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn telemetry_receipt_restore_does_not_regress_a_parked_receipt_clock() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-telemetry-parked-{}.sqlite3",
-            Uuid::new_v4()
-        ));
-        let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = test_support::TempRideDb::new("cutout-telemetry-parked");
+        let database = temp_db.handle();
         let core = restored_database_core(database.clone());
         let active = core
             .start_gps_only_with_candidate(1_000, Some("pev-1"))
@@ -24218,7 +23418,6 @@ mod tests {
         assert_eq!(ride.summary.point_count, 0);
         assert_eq!(ride.state, MobileRideLifecycleStateDto::Active);
         database.shutdown().unwrap();
-        fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -24276,15 +23475,8 @@ mod tests {
     #[test]
     fn mobile_ride_map_core_keeps_recording_across_explicit_disconnect_and_preserves_state_on_failure()
      {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-mobile-map-disconnect-{}.sqlite3",
-            Uuid::new_v4()
-        ));
-        let database =
-            open_ride_database(path.to_string_lossy().into_owned()).expect("database opens");
+        let temp_db = test_support::TempRideDb::new("cutout-mobile-map-disconnect");
+        let database = temp_db.handle();
         let state = restored_database_core(database.clone());
         let active = state.start_gps_only(1_000).expect("ride starts");
 
@@ -24308,7 +23500,6 @@ mod tests {
             1
         );
         database.shutdown().expect("database shuts down");
-        let _ = fs::remove_file(path);
 
         let failed_path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-disconnect-failure-{}.sqlite3",
@@ -24342,9 +23533,7 @@ mod tests {
         reason = "Keep the complete disconnect, capture, pause, resume, and durable reopen regression together"
     )]
     fn recording_survives_capture_gaps_and_transport_disconnects_until_explicit_pause() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-recording-capture-gaps-{}.sqlite3",
             Uuid::new_v4()
@@ -24537,9 +23726,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_polls_pending_location_to_durable_acceptance() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-pending-{}-{}.sqlite3",
             std::process::id(),
@@ -24577,9 +23764,7 @@ mod tests {
 
     #[test]
     fn moving_gps_is_published_only_after_its_location_write_commits() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-moving-gps-{}-{}.sqlite3",
             std::process::id(),
@@ -24643,13 +23828,8 @@ mod tests {
 
     #[test]
     fn elapsed_time_live_and_history_include_pauses_but_recording_duration_does_not() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path =
-            std::env::temp_dir().join(format!("cutout-mobile-elapsed-{}.sqlite3", Uuid::new_v4()));
-        let database =
-            open_ride_database(path.to_string_lossy().into_owned()).expect("database opens");
+        let temp_db = test_support::TempRideDb::new("cutout-mobile-elapsed");
+        let database = temp_db.handle();
         let state = restored_database_core(database.clone());
         let started = state.start_gps_only(1_000).expect("ride starts");
         let id = test_mobile_ride_id(&started.ride_id);
@@ -24712,20 +23892,12 @@ mod tests {
             expected
         );
         database.shutdown().expect("database shuts down");
-        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn saved_history_seed_through_mobile_database_restores_map_state() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-mobile-saved-history-seed-{}.sqlite3",
-            Uuid::new_v4()
-        ));
-        let database =
-            open_ride_database(path.to_string_lossy().into_owned()).expect("database opens");
+        let temp_db = test_support::TempRideDb::new("cutout-mobile-saved-history-seed");
+        let database = temp_db.handle();
 
         let route_count = mobile_ride_map_limits().history_page_limit + 1;
         let total_offset = (u64::from(route_count) + 1) * 3_000;
@@ -24813,14 +23985,11 @@ mod tests {
 
         drop(core);
         database.shutdown().expect("database shuts down");
-        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn pause_closes_committed_moving_time_before_pending_location_result_is_published() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-moving-pause-{}-{}.sqlite3",
             std::process::id(),
@@ -24884,9 +24053,7 @@ mod tests {
 
     #[test]
     fn new_verified_connection_generation_clears_old_wheel_freshness_without_telemetry() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-moving-generation-{}-{}.sqlite3",
             std::process::id(),
@@ -24952,9 +24119,7 @@ mod tests {
 
     #[test]
     fn paused_wheel_telemetry_does_not_reopen_moving_time_but_remains_admitted() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-moving-paused-telemetry-{}-{}.sqlite3",
             std::process::id(),
@@ -25040,9 +24205,7 @@ mod tests {
 
     #[test]
     fn signed_reverse_wheel_motion_counts_and_partial_telemetry_does_not_refresh_it() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-moving-reverse-partial-{}-{}.sqlite3",
             std::process::id(),
@@ -25124,9 +24287,7 @@ mod tests {
 
     #[test]
     fn older_pending_gps_completion_cannot_replace_a_newer_wheel_checkpoint() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-moving-interleave-{}-{}.sqlite3",
             std::process::id(),
@@ -25224,9 +24385,7 @@ mod tests {
 
     #[test]
     fn parked_associated_wheel_keeps_gps_readout_without_counting_phone_motion() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-moving-parked-{}-{}.sqlite3",
             std::process::id(),
@@ -25295,9 +24454,7 @@ mod tests {
 
     #[test]
     fn moving_time_restore_keeps_committed_total_without_projecting_across_epochs() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-moving-restore-{}-{}.sqlite3",
             std::process::id(),
@@ -25373,9 +24530,7 @@ mod tests {
 
     #[test]
     fn history_summary_reports_unavailable_when_ride_has_no_interval_evidence() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-moving-history-unavailable-{}-{}.sqlite3",
             std::process::id(),
@@ -25401,9 +24556,7 @@ mod tests {
 
     #[test]
     fn location_write_completion_keeps_request_and_snapshot_correlation() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-correlated-outcome-{}-{}.sqlite3",
             std::process::id(),
@@ -25462,9 +24615,7 @@ mod tests {
 
     #[test]
     fn settled_location_outcome_survives_starting_the_next_ride() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-outcome-lifecycle-{}-{}.sqlite3",
             std::process::id(),
@@ -25530,9 +24681,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_settles_pending_location_after_stop() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-terminal-pending-{}-{}.sqlite3",
             std::process::id(),
@@ -25577,9 +24726,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_bounds_pending_location_backpressure() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-backpressure-{}-{}.sqlite3",
             std::process::id(),
@@ -25690,9 +24837,7 @@ mod tests {
 
     #[test]
     fn ride_autostart_preference_controls_only_future_admission() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!("cutout-autostart-{}.sqlite", Uuid::new_v4()));
         let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
         database
@@ -25804,9 +24949,7 @@ mod tests {
 
     #[test]
     fn disabled_autostart_does_not_retroactively_admit_same_connection_generation() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = autostart_generation_test_database_path();
         let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
         database
@@ -25939,9 +25082,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_applies_connection_policy_once_per_generation() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-connection-policy-{}-{}.sqlite3",
             std::process::id(),
@@ -25988,9 +25129,7 @@ mod tests {
 
     #[test]
     fn repeated_verified_connection_generation_does_not_repeat_durable_admission() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-connection-idempotency-{}-{}.sqlite3",
             std::process::id(),
@@ -26021,9 +25160,7 @@ mod tests {
 
     #[test]
     fn manual_connection_admission_does_not_require_autostart_storage() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-manual-admission-{}-{}.sqlite3",
             std::process::id(),
@@ -26058,9 +25195,7 @@ mod tests {
 
     #[test]
     fn verified_connection_new_ride_uses_explicit_music_history_default() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         for (policy, status) in [
             (
                 MobileMusicHistoryPolicyDto::HumanReadable,
@@ -26148,9 +25283,7 @@ mod tests {
         reason = "the privacy contract spans association, idempotent admission, and interrupted recovery"
     )]
     fn verified_connection_existing_ride_preserves_redacted_and_deleted_history() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         for expected_status in [
             MobileMusicHistoryStatusDto::Redacted,
             MobileMusicHistoryStatusDto::Deleted,
@@ -26260,9 +25393,7 @@ mod tests {
 
     #[test]
     fn failed_last_connection_persistence_does_not_mutate_memory() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-connection-persistence-{}-{}.sqlite3",
             std::process::id(),
@@ -26407,15 +25538,8 @@ mod tests {
 
     #[test]
     fn discarded_ride_does_not_auto_start_again_on_the_consumed_connection() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-mobile-map-discarded-connection-{}.sqlite3",
-            Uuid::new_v4()
-        ));
-        let database =
-            open_ride_database(path.to_string_lossy().into_owned()).expect("database opens");
+        let temp_db = test_support::TempRideDb::new("cutout-mobile-map-discarded-connection");
+        let database = temp_db.handle();
         database
             .remember_selected_device("pev-1".to_owned(), None, 1_000)
             .expect("remembered device persists");
@@ -26447,14 +25571,11 @@ mod tests {
         assert_ne!(explicit.ride_id, first.ride_id);
 
         database.shutdown().expect("database shuts down");
-        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn mobile_ride_map_core_uses_rust_owned_last_connection_for_manual_start() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-last-connected-{}-{}.sqlite3",
             std::process::id(),
@@ -26609,9 +25730,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_manual_resume_rebases_a_recovered_clock() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         for (use_resume_at, provider) in [
             (false, MobileMusicProviderDto::AppleMusic),
             (true, MobileMusicProviderDto::AppleMusic),
@@ -26680,9 +25799,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_auto_resumes_a_recent_interrupted_ride_for_the_same_vehicle() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-auto-resume-{}-{}.sqlite3",
             std::process::id(),
@@ -26733,9 +25850,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_starts_new_when_the_interrupted_ride_is_for_another_vehicle() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-auto-new-{}-{}.sqlite3",
             std::process::id(),
@@ -26776,9 +25891,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_starts_new_when_the_interrupted_ride_is_older_than_three_hours() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-auto-new-old-{}-{}.sqlite3",
             std::process::id(),
@@ -26835,9 +25948,7 @@ mod tests {
 
     #[test]
     fn expired_restore_uses_last_material_point_time_after_a_later_clock_only_observation() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-expired-point-time-{}-{}.sqlite3",
             std::process::id(),
@@ -26910,9 +26021,7 @@ mod tests {
 
     #[test]
     fn expired_restore_does_not_subtract_a_pause_after_the_last_material_point() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-expired-point-after-pause-{}-{}.sqlite3",
             std::process::id(),
@@ -26982,9 +26091,7 @@ mod tests {
 
     #[test]
     fn recent_restore_keeps_clock_only_recording_time_when_continuing_the_ride() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-recent-clock-only-time-{}-{}.sqlite3",
             std::process::id(),
@@ -27067,9 +26174,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_rejects_invalid_start_without_an_orphan_ride() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-start-{}-{}.sqlite3",
             std::process::id(),
@@ -27126,9 +26231,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_does_not_claim_association_when_storage_fails() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-association-error-{}-{}.sqlite3",
             std::process::id(),
@@ -27159,9 +26262,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_failed_start_does_not_leave_an_orphan_ride() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-start-rollback-{}-{}.sqlite3",
             std::process::id(),
@@ -27289,9 +26390,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_persists_route_and_pages_zero_sequence() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-core-{}-{}.sqlite3",
             std::process::id(),
@@ -27352,9 +26451,7 @@ mod tests {
 
     #[test]
     fn mobile_history_summary_exposes_rust_derived_average_speed() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-average-speed-{}-{}.sqlite3",
             std::process::id(),
@@ -27391,9 +26488,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_persists_gap_segment_without_distance() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-gap-{}-{}.sqlite3",
             std::process::id(),
@@ -27451,9 +26546,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_persists_resume_after_a_long_pause() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-long-resume-{}-{}.sqlite3",
             std::process::id(),
@@ -27501,9 +26594,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_preserves_a_durable_duplicate_admission() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-admission-{}-{}.sqlite3",
             std::process::id(),
@@ -27562,9 +26653,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_preserves_missing_accuracy_in_durable_points() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-missing-accuracy-{}-{}.sqlite3",
             std::process::id(),
@@ -27599,9 +26688,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_restores_an_interrupted_route_after_reopen() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-recovery-{}-{}.sqlite3",
             std::process::id(),
@@ -27689,9 +26776,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_restores_recoverable_ride_beyond_history_page() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-recovery-page-{}-{}.sqlite3",
             std::process::id(),
@@ -27743,9 +26828,7 @@ mod tests {
 
     #[test]
     fn mobile_ride_map_core_reports_storage_failure_during_restore() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-recovery-error-{}-{}.sqlite3",
             std::process::id(),
@@ -27772,9 +26855,7 @@ mod tests {
 
     #[test]
     fn restore_command_returns_pending_without_holding_the_core_lock() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-restore-command-{}-{}.sqlite3",
             std::process::id(),
@@ -27824,14 +26905,8 @@ mod tests {
 
     #[test]
     fn ride_invariant_restore_preserves_live_acquisition_evidence_and_generation() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-restore-live-evidence-{}.sqlite3",
-            Uuid::new_v4()
-        ));
-        let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = test_support::TempRideDb::new("cutout-restore-live-evidence");
+        let database = temp_db.handle();
         let core = MobileRideMapCore::with_database(database.clone());
         let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(0);
         let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(0);
@@ -27878,14 +26953,11 @@ mod tests {
             closed
         );
         database.shutdown().unwrap();
-        fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn ride_invariant_metadata_failure_does_not_discard_material_gps_callback() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-gps-metadata-failure-{}.sqlite3",
             Uuid::new_v4()
@@ -27979,14 +27051,8 @@ mod tests {
 
     #[test]
     fn stop_waiting_on_music_still_resolves_that_observation() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-stop-music-context-{}.sqlite3",
-            Uuid::new_v4()
-        ));
-        let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = test_support::TempRideDb::new("cutout-stop-music-context");
+        let database = temp_db.handle();
         let core = restored_database_core(database.clone());
         let lifecycle = MobileMusicProviderLifecycle::new();
         core.bind_music_observation_lifecycle(Arc::clone(&lifecycle))
@@ -28051,19 +27117,12 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].title.as_deref(), Some("Song"));
         database.shutdown().unwrap();
-        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn covered_observation_retires_history_while_stop_waits() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-stop-retire-history-{}.sqlite3",
-            Uuid::new_v4()
-        ));
-        let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = test_support::TempRideDb::new("cutout-stop-retire-history");
+        let database = temp_db.handle();
         let core = restored_database_core(database.clone());
         let lifecycle = MobileMusicProviderLifecycle::new();
         core.bind_music_observation_lifecycle(Arc::clone(&lifecycle))
@@ -28133,7 +27192,6 @@ mod tests {
             vec![Some("Older"), Some("Newer")]
         );
         database.shutdown().unwrap();
-        let _ = fs::remove_file(path);
     }
 
     #[test]
@@ -28142,14 +27200,8 @@ mod tests {
         reason = "both direct writers and the covered observation share one Stop fence"
     )]
     fn stop_waiting_on_music_rejects_a_direct_write() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-stop-music-direct-{}.sqlite3",
-            Uuid::new_v4()
-        ));
-        let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = test_support::TempRideDb::new("cutout-stop-music-direct");
+        let database = temp_db.handle();
         let core = restored_database_core(database.clone());
         let lifecycle = MobileMusicProviderLifecycle::new();
         core.bind_music_observation_lifecycle(Arc::clone(&lifecycle))
@@ -28253,7 +27305,6 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].title.as_deref(), Some("Song"));
         database.shutdown().unwrap();
-        let _ = fs::remove_file(path);
     }
 
     #[test]
@@ -28296,9 +27347,7 @@ mod tests {
         reason = "one real SQLite stall must preserve music receipt and durable Stop ordering"
     )]
     fn ride_invariant_music_sql_receipt_precedes_durable_stop() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path =
             std::env::temp_dir().join(format!("cutout-stop-music-{}.sqlite3", Uuid::new_v4()));
         let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
@@ -28465,14 +27514,8 @@ mod tests {
 
     #[test]
     fn ride_invariant_dropped_lifecycle_handle_settles_durable_owner() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-dropped-lifecycle-{}.sqlite3",
-            Uuid::new_v4()
-        ));
-        let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = test_support::TempRideDb::new("cutout-dropped-lifecycle");
+        let database = temp_db.handle();
         let core = restored_database_core(database.clone());
         let active = core.start_gps_only(1_000).unwrap();
         let command = core
@@ -28509,17 +27552,12 @@ mod tests {
             MobileRideLifecycleStateDto::Active
         );
         database.shutdown().unwrap();
-        fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn ride_invariant_dropped_restore_handle_settles_owner() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path =
-            std::env::temp_dir().join(format!("cutout-dropped-restore-{}.sqlite3", Uuid::new_v4()));
-        let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = test_support::TempRideDb::new("cutout-dropped-restore");
+        let database = temp_db.handle();
         let core = MobileRideMapCore::with_database(database.clone());
         let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(0);
         let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(0);
@@ -28555,14 +27593,11 @@ mod tests {
         );
         core.start_gps_only(1_000).unwrap();
         database.shutdown().unwrap();
-        fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn ride_invariant_failed_restore_and_retry_keep_live_evidence_and_command_identity() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-restore-live-retry-{}.sqlite3",
             Uuid::new_v4()
@@ -28611,9 +27646,7 @@ mod tests {
 
     #[test]
     fn ride_invariant_lost_transition_storage_reply_requires_durable_restore() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path =
             std::env::temp_dir().join(format!("cutout-lost-transition-{}.sqlite3", Uuid::new_v4()));
         let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
@@ -28707,9 +27740,7 @@ mod tests {
 
     #[test]
     fn ride_invariant_lost_start_storage_reply_requires_durable_restore() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path =
             std::env::temp_dir().join(format!("cutout-lost-start-{}.sqlite3", Uuid::new_v4()));
         let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
@@ -28773,14 +27804,8 @@ mod tests {
 
     #[test]
     fn ride_invariant_disconnected_settlement_requires_restore_and_invalidates_old_tokens() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-disconnected-receipt-{}.sqlite3",
-            Uuid::new_v4()
-        ));
-        let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = test_support::TempRideDb::new("cutout-disconnected-receipt");
+        let database = temp_db.handle();
         let core = restored_database_core(database.clone());
         let active = core.start_gps_only(1_000).unwrap();
         let (completion, response) = std::sync::mpsc::channel();
@@ -28839,19 +27864,12 @@ mod tests {
             "recovery cannot rewrite the previous terminal receipt"
         );
         database.shutdown().unwrap();
-        fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn ride_invariant_exhausted_restore_generation_fails_closed_without_new_token() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-restore-exhausted-{}.sqlite3",
-            Uuid::new_v4()
-        ));
-        let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = test_support::TempRideDb::new("cutout-restore-exhausted");
+        let database = temp_db.handle();
         let core = MobileRideMapCore::with_database(database.clone());
         core.inner
             .lock()
@@ -28882,14 +27900,11 @@ mod tests {
         assert!(retry.command_id > command.command_id);
         assert!(retry.wait_result().is_err());
         database.shutdown().unwrap();
-        fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn mobile_ride_map_core_restores_pause_excluded_duration_after_reopen() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-map-pause-recovery-{}-{}.sqlite3",
             std::process::id(),
@@ -28994,9 +28009,7 @@ mod tests {
 
     #[test]
     fn location_callback_persists_bursts_larger_than_the_write_queue_and_batch_limit() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-location-callback-{}-{}.sqlite3",
             std::process::id(),
@@ -29259,14 +28272,8 @@ mod tests {
 
     #[test]
     fn clock_only_location_verified_auto_start_shares_admission_generation_for_queued_points() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-clock-only-auto-start-{}.sqlite3",
-            Uuid::new_v4()
-        ));
-        let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = test_support::TempRideDb::new("cutout-clock-only-auto-start");
+        let database = temp_db.handle();
         database
             .remember_selected_device("wheel".to_owned(), None, 1_000)
             .unwrap();
@@ -29298,7 +28305,6 @@ mod tests {
             3
         );
         database.shutdown().unwrap();
-        fs::remove_file(path).unwrap();
     }
 
     fn route_change_test_sample(wall_clock_unix_ms: u64) -> MobilePhoneLocationSampleDto {
@@ -29323,9 +28329,7 @@ mod tests {
         reason = "Keep failed GPS durability, live receipt replay, identical retry, and durable reopen in one regression"
     )]
     fn clock_only_location_checkpoint_failure_keeps_retry_and_durable_observed_through() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-clock-only-checkpoint-{}.sqlite3",
             Uuid::new_v4()
@@ -29530,9 +28534,7 @@ mod tests {
 
     #[test]
     fn clock_only_location_pending_queue_preserves_material_return_and_failed_retry() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-clock-only-pending-{}.sqlite3",
             Uuid::new_v4()
@@ -29753,13 +28755,8 @@ mod tests {
 
     #[test]
     fn music_history_policy_updates_keep_the_ride_available() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path =
-            std::env::temp_dir().join(format!("cutout-music-restore-{}.sqlite", Uuid::new_v4()));
-        let database =
-            open_ride_database(path.to_string_lossy().into_owned()).expect("database opens");
+        let temp_db = test_support::TempRideDb::new("cutout-music-restore");
+        let database = temp_db.handle();
         let core = restored_database_core(database.clone());
         core.start_gps_only(1_000).expect("ride starts");
         core.set_music_history_policy(MobileMusicHistoryPolicyDto::HumanReadable)
@@ -29806,7 +28803,6 @@ mod tests {
             MobileRideLifecycleStateDto::Active
         );
         database.shutdown().expect("database shuts down");
-        let _ = fs::remove_file(path);
     }
 
     fn titled_test_snapshot(identifier: &str, title: &str) -> MobileMusicSnapshotDto {
@@ -29893,13 +28889,8 @@ mod tests {
         reason = "the opt-in test exercises the complete ride and music transition contract"
     )]
     fn music_transition_is_recorded_only_after_opt_in() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path =
-            std::env::temp_dir().join(format!("libcutout-mobile-music-{}.sqlite", Uuid::new_v4()));
-        let database =
-            open_ride_database(path.to_string_lossy().into_owned()).expect("database opens");
+        let temp_db = test_support::TempRideDb::new("libcutout-mobile-music");
+        let database = temp_db.handle();
         let state = restored_database_core(database.clone());
         state.start_gps_only(1_000).expect("ride starts");
         let snapshot = test_music_snapshot();
@@ -30004,20 +28995,12 @@ mod tests {
                 .is_some_and(|events| events.is_empty())
         );
         database.shutdown().expect("database shuts down");
-        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn discarded_ride_has_no_current_music_history() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "libcutout-mobile-music-discard-{}.sqlite",
-            Uuid::new_v4()
-        ));
-        let database =
-            open_ride_database(path.to_string_lossy().into_owned()).expect("database opens");
+        let temp_db = test_support::TempRideDb::new("libcutout-mobile-music-discard");
+        let database = temp_db.handle();
         let state = restored_database_core(database.clone());
         state.start_gps_only(1_000).expect("ride starts");
         state
@@ -30030,20 +29013,12 @@ mod tests {
         assert!(state.current_music_history().is_none());
 
         database.shutdown().expect("database shuts down");
-        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn music_record_result_returns_rust_assigned_sequence() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "libcutout-mobile-music-sequence-{}.sqlite",
-            Uuid::new_v4()
-        ));
-        let database =
-            open_ride_database(path.to_string_lossy().into_owned()).expect("database opens");
+        let temp_db = test_support::TempRideDb::new("libcutout-mobile-music-sequence");
+        let database = temp_db.handle();
         let state = restored_database_core(database.clone());
         state.start_gps_only(1_000).expect("ride starts");
         state
@@ -30103,7 +29078,6 @@ mod tests {
                 .all(|event| event.title.is_none() && event.artist.is_none())
         );
         database.shutdown().expect("database shuts down");
-        let _ = fs::remove_file(path);
     }
 
     #[test]
@@ -30162,9 +29136,7 @@ mod tests {
 
     #[test]
     fn music_transition_is_rejected_after_ride_stops() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-music-stopped-{}-{}.sqlite3",
             std::process::id(),
@@ -30219,9 +29191,7 @@ mod tests {
 
     #[test]
     fn lowering_music_policy_redacts_the_active_timeline() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-music-redaction-{}-{}.sqlite3",
             std::process::id(),
@@ -30281,9 +29251,7 @@ mod tests {
 
     #[test]
     fn music_event_dtos_expose_ordered_sequences() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-mobile-music-sequence-{}-{}.sqlite3",
             std::process::id(),

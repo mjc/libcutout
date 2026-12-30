@@ -51,29 +51,7 @@ pub enum MobileChargingErrorKindDto {
     Network,
 }
 
-impl From<MobileChargingError> for MobileChargingErrorKindDto {
-    fn from(error: MobileChargingError) -> Self {
-        match error {
-            MobileChargingError::InvalidPin => Self::InvalidPin,
-            MobileChargingError::AccessNoteBlank => Self::AccessNoteBlank,
-            MobileChargingError::AccessNoteTooLong => Self::AccessNoteTooLong,
-            MobileChargingError::AccessNoteControlCharacter => Self::AccessNoteControlCharacter,
-            MobileChargingError::InvalidMetadata => Self::InvalidMetadata,
-            MobileChargingError::InvalidIdentifier => Self::InvalidIdentifier,
-            MobileChargingError::InvalidLimit => Self::InvalidLimit,
-            MobileChargingError::Conflict => Self::Conflict,
-            MobileChargingError::NotOwned => Self::NotOwned,
-            MobileChargingError::NotFound => Self::NotFound,
-            MobileChargingError::OutboxFull => Self::OutboxFull,
-            MobileChargingError::Unavailable => Self::Unavailable,
-            MobileChargingError::StorageFailure => Self::StorageFailure,
-            MobileChargingError::Unauthorized => Self::Unauthorized,
-            MobileChargingError::Rejected => Self::Rejected,
-            MobileChargingError::Throttled => Self::Throttled,
-            MobileChargingError::Network => Self::Network,
-        }
-    }
-}
+mirror_unit_enum!(MobileChargingError => MobileChargingErrorKindDto { InvalidPin, AccessNoteBlank, AccessNoteTooLong, AccessNoteControlCharacter, InvalidMetadata, InvalidIdentifier, InvalidLimit, Conflict, NotOwned, NotFound, OutboxFull, Unavailable, StorageFailure, Unauthorized, Rejected, Throttled, Network });
 
 impl From<MobileChargingErrorKindDto> for MobileChargingError {
     fn from(kind: MobileChargingErrorKindDto) -> Self {
@@ -1463,17 +1441,6 @@ impl MobileChargingMapOwner {
         }
     }
 
-    /// Cancels the active community sync generation, optionally clearing queued reruns.
-    pub fn cancel_community_sync(&self, clear_queued: bool) {
-        let mut state = self.lock_state();
-        state.sync_generation = state.sync_generation.wrapping_add(1);
-        state.sync_in_flight = false;
-        if clear_queued {
-            state.sync_needs_another_run = false;
-            state.sync_retry_requested = false;
-        }
-    }
-
     /// Returns follow-up local refresh work for a completed sync round unless the map is disposed.
     #[must_use]
     pub fn community_sync_round_plan(
@@ -1495,10 +1462,24 @@ impl MobileChargingMapOwner {
             should_load_blocked: true,
         }
     }
+}
+
+#[cfg(test)]
+impl MobileChargingMapOwner {
+    /// Cancels the active community sync generation, optionally clearing queued reruns.
+    fn cancel_community_sync(&self, clear_queued: bool) {
+        let mut state = self.lock_state();
+        state.sync_generation = state.sync_generation.wrapping_add(1);
+        state.sync_in_flight = false;
+        if clear_queued {
+            state.sync_needs_another_run = false;
+            state.sync_retry_requested = false;
+        }
+    }
 
     /// Advances to the next queued sync round or releases the in-flight slot.
     #[must_use]
-    pub fn next_community_sync_round(&self, generation: u64) -> Option<bool> {
+    fn next_community_sync_round(&self, generation: u64) -> Option<bool> {
         let mut state = self.lock_state();
         if state.disposed || state.sync_generation != generation {
             return None;

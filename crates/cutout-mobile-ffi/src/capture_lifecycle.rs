@@ -66,28 +66,16 @@ pub enum MobileCaptureWriteDecisionDto {
     StaleFailure,
 }
 
-impl From<CaptureWriteDecision> for MobileCaptureWriteDecisionDto {
-    fn from(value: CaptureWriteDecision) -> Self {
-        match value {
-            CaptureWriteDecision::Continue => Self::Continue,
-            CaptureWriteDecision::Rejected => Self::Rejected,
-            CaptureWriteDecision::AdmissionLost => Self::AdmissionLost,
-            CaptureWriteDecision::FailWriter => Self::FailWriter,
-            CaptureWriteDecision::StaleFailure => Self::StaleFailure,
-        }
+mirror_unit_enum_bi!(
+    CaptureWriteDecision,
+    MobileCaptureWriteDecisionDto {
+        Continue,
+        Rejected,
+        AdmissionLost,
+        FailWriter,
+        StaleFailure
     }
-}
-impl From<MobileCaptureWriteDecisionDto> for CaptureWriteDecision {
-    fn from(value: MobileCaptureWriteDecisionDto) -> Self {
-        match value {
-            MobileCaptureWriteDecisionDto::Continue => Self::Continue,
-            MobileCaptureWriteDecisionDto::Rejected => Self::Rejected,
-            MobileCaptureWriteDecisionDto::AdmissionLost => Self::AdmissionLost,
-            MobileCaptureWriteDecisionDto::FailWriter => Self::FailWriter,
-            MobileCaptureWriteDecisionDto::StaleFailure => Self::StaleFailure,
-        }
-    }
-}
+);
 
 /// Durability receipt for one flush; observation loss is tracked separately.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -170,15 +158,9 @@ pub struct MobileCaptureAttemptDto {
     pub stage: MobileCaptureStageDto,
 }
 
-impl From<CaptureAttemptSnapshot> for MobileCaptureAttemptDto {
-    fn from(value: CaptureAttemptSnapshot) -> Self {
-        Self {
-            generation: value.generation.into(),
-            origin: value.origin.into(),
-            stage: value.stage.into(),
-        }
-    }
-}
+mirror_struct_from!(CaptureAttemptSnapshot => MobileCaptureAttemptDto {
+    generation: into, origin: into, stage: into,
+});
 
 /// One atomic lifecycle/admission publication for the native session and UI.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]

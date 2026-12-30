@@ -1,5 +1,6 @@
+mod support;
+
 use cutout_core::MAX_CAPTURE_SUBMISSION_BYTES;
-use cutout_server::{Store, router};
 use reqwest::{Client, Method, Response, StatusCode};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -7,57 +8,19 @@ use std::path::Path;
 use tempfile::TempDir;
 use uuid::Uuid;
 
-struct Server {
-    address: String,
-    client: Client,
-    task: tokio::task::JoinHandle<()>,
+struct Server(support::TestServer);
+
+impl std::ops::Deref for Server {
+    type Target = support::TestServer;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl Server {
     async fn start(database: &Path) -> Self {
-        let store = Store::open(database).expect("database");
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("listener");
-        let address = format!("http://{}", listener.local_addr().expect("address"));
-        let task = tokio::spawn(async move {
-            axum::serve(
-                listener,
-                router(store).into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .await
-            .expect("server");
-        });
-        Self {
-            address,
-            client: cutout_core::http::client_builder()
-                .expect("platform verifier")
-                .no_proxy()
-                .build()
-                .expect("client"),
-            task,
-        }
-    }
-
-    async fn identity(&self) -> String {
-        let response = self
-            .client
-            .post(format!("{}/v1/identities", self.address))
-            .send()
-            .await
-            .expect("register");
-        assert_eq!(response.status(), StatusCode::CREATED);
-        let identity: Value = response.json().await.expect("identity");
-        identity["token"].as_str().expect("token").to_owned()
-    }
-
-    async fn request(&self, method: Method, suffix: &str, token: &str) -> Response {
-        self.client
-            .request(method, format!("{}{suffix}", self.address))
-            .bearer_auth(token)
-            .send()
-            .await
-            .expect("request")
+        Self(support::TestServer::start(database).await)
     }
 
     async fn put(&self, operation: &str, token: &str, bytes: &[u8], origin: &str) -> Response {
@@ -87,12 +50,6 @@ impl Server {
             .send()
             .await
             .expect("capture upload")
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 

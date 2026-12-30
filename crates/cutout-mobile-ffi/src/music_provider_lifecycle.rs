@@ -557,34 +557,6 @@ impl MobileMusicCoordinatorStateOwner {
         lifecycle.reset_observation_correlation();
     }
 
-    /// Updates correlation ride identity and resets lifecycle correlation when the ride changed.
-    ///
-    /// Returns `true` when correlation was reset for a new or cleared ride identity.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "UniFFI owns arguments at this boundary"
-    )]
-    pub fn reconcile_correlation_ride(
-        &self,
-        ride_id: Option<String>,
-        lifecycle: Arc<MobileMusicProviderLifecycle>,
-    ) -> bool {
-        let changed = {
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            if state.correlation_ride_id == ride_id {
-                false
-            } else {
-                state.correlation_ride_id = ride_id;
-                state.last_recorded_sequence = None;
-                true
-            }
-        };
-        if changed {
-            lifecycle.reset_observation_correlation();
-        }
-        changed
-    }
-
     /// Adopts a history policy and resets lifecycle observation baselines when Rust requires it.
     #[allow(
         clippy::needless_pass_by_value,
@@ -623,6 +595,37 @@ impl MobileMusicCoordinatorStateOwner {
             current_policy: policy,
             reset_observation_baselines,
         }
+    }
+}
+
+#[cfg(test)]
+impl MobileMusicCoordinatorStateOwner {
+    /// Updates correlation ride identity and resets lifecycle correlation when the ride changed.
+    ///
+    /// Returns `true` when correlation was reset for a new or cleared ride identity.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "mirrors previous UniFFI signature for unit tests"
+    )]
+    fn reconcile_correlation_ride(
+        &self,
+        ride_id: Option<String>,
+        lifecycle: Arc<MobileMusicProviderLifecycle>,
+    ) -> bool {
+        let changed = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if state.correlation_ride_id == ride_id {
+                false
+            } else {
+                state.correlation_ride_id = ride_id;
+                state.last_recorded_sequence = None;
+                true
+            }
+        };
+        if changed {
+            lifecycle.reset_observation_correlation();
+        }
+        changed
     }
 }
 
@@ -809,15 +812,7 @@ pub enum MobileMusicPlaybackTransport {
     Unavailable,
 }
 
-impl From<MusicPlaybackTransport> for MobileMusicPlaybackTransport {
-    fn from(value: MusicPlaybackTransport) -> Self {
-        match value {
-            MusicPlaybackTransport::AppRemote => Self::AppRemote,
-            MusicPlaybackTransport::WebApi => Self::WebApi,
-            MusicPlaybackTransport::Unavailable => Self::Unavailable,
-        }
-    }
-}
+mirror_unit_enum!(MusicPlaybackTransport => MobileMusicPlaybackTransport { AppRemote, WebApi, Unavailable });
 
 /// Chooses local playback first and Web API only when App Remote is unavailable.
 #[uniffi::export]
@@ -2000,83 +1995,21 @@ impl MobileMusicProviderLifecycle {
     }
 }
 
-impl From<MobileMusicProviderMonitorRequest> for MusicMonitorRequest {
-    fn from(value: MobileMusicProviderMonitorRequest) -> Self {
-        match value {
-            MobileMusicProviderMonitorRequest::Observe => Self::Observe,
-            MobileMusicProviderMonitorRequest::Authorize => Self::Authorize,
-        }
-    }
-}
+mirror_unit_enum!(MobileMusicProviderMonitorRequest => MusicMonitorRequest { Observe, Authorize });
 
-impl From<MusicMonitorStart> for MobileMusicProviderMonitorStart {
-    fn from(value: MusicMonitorStart) -> Self {
-        match value {
-            MusicMonitorStart::Observe => Self::Observe,
-            MusicMonitorStart::Authorize => Self::Authorize,
-        }
-    }
-}
+mirror_unit_enum!(MusicMonitorStart => MobileMusicProviderMonitorStart { Observe, Authorize });
 
-impl From<MobileMusicProviderWorkState> for MusicProviderWorkState {
-    fn from(value: MobileMusicProviderWorkState) -> Self {
-        match value {
-            MobileMusicProviderWorkState::Active => Self::Active,
-            MobileMusicProviderWorkState::RemotePolling => Self::RemotePolling,
-            MobileMusicProviderWorkState::AuthorizationPending => Self::AuthorizationPending,
-            MobileMusicProviderWorkState::CredentialsAvailable => Self::CredentialsAvailable,
-            MobileMusicProviderWorkState::RequiresUserAction => Self::RequiresUserAction,
-            MobileMusicProviderWorkState::Unavailable => Self::Unavailable,
-        }
-    }
-}
+mirror_unit_enum!(MobileMusicProviderWorkState => MusicProviderWorkState { Active, RemotePolling, AuthorizationPending, CredentialsAvailable, RequiresUserAction, Unavailable });
 
-impl From<MusicMonitorResume> for MobileMusicProviderMonitorResume {
-    fn from(value: MusicMonitorResume) -> Self {
-        match value {
-            MusicMonitorResume::AlreadyActive => Self::AlreadyActive,
-            MusicMonitorResume::NoRequest => Self::NoRequest,
-            MusicMonitorResume::Restored => Self::Restored,
-        }
-    }
-}
+mirror_unit_enum!(MusicMonitorResume => MobileMusicProviderMonitorResume { AlreadyActive, NoRequest, Restored });
 
-impl From<MobileMusicProviderAuthorizationKind> for AuthorizationTransactionKind {
-    fn from(value: MobileMusicProviderAuthorizationKind) -> Self {
-        match value {
-            MobileMusicProviderAuthorizationKind::Authorizing => Self::Authorizing,
-            MobileMusicProviderAuthorizationKind::Renewing => Self::Renewing,
-        }
-    }
-}
+mirror_unit_enum!(MobileMusicProviderAuthorizationKind => AuthorizationTransactionKind { Authorizing, Renewing });
 
-impl From<AuthorizationTransactionMatch> for MobileMusicProviderAuthorizationMatch {
-    fn from(value: AuthorizationTransactionMatch) -> Self {
-        match value {
-            AuthorizationTransactionMatch::Authorizing => Self::Authorizing,
-            AuthorizationTransactionMatch::Renewing => Self::Renewing,
-            AuthorizationTransactionMatch::Stale => Self::Stale,
-        }
-    }
-}
+mirror_unit_enum!(AuthorizationTransactionMatch => MobileMusicProviderAuthorizationMatch { Authorizing, Renewing, Stale });
 
-impl From<CallbackEpochMatch> for MobileMusicProviderCallbackMatch {
-    fn from(value: CallbackEpochMatch) -> Self {
-        match value {
-            CallbackEpochMatch::Current => Self::Current,
-            CallbackEpochMatch::Stale => Self::Stale,
-        }
-    }
-}
+mirror_unit_enum!(CallbackEpochMatch => MobileMusicProviderCallbackMatch { Current, Stale });
 
-impl From<MusicConnectionCallback> for MobileMusicProviderConnectionCallback {
-    fn from(value: MusicConnectionCallback) -> Self {
-        match value {
-            MusicConnectionCallback::Accepted => Self::Accepted,
-            MusicConnectionCallback::Stale => Self::Stale,
-        }
-    }
-}
+mirror_unit_enum!(MusicConnectionCallback => MobileMusicProviderConnectionCallback { Accepted, Stale });
 
 impl From<MobileMusicTransportOwner> for MusicTransportOwner {
     fn from(value: MobileMusicTransportOwner) -> Self {
@@ -2095,14 +2028,9 @@ impl From<MobileMusicTransportOwner> for MusicTransportOwner {
     }
 }
 
-impl From<MusicConnectionEffect> for MobileMusicProviderConnectionEffect {
-    fn from(value: MusicConnectionEffect) -> Self {
-        Self {
-            callback: value.callback.into(),
-            transport: value.transport.into(),
-        }
-    }
-}
+mirror_struct_from!(MusicConnectionEffect => MobileMusicProviderConnectionEffect {
+    callback: into, transport: into,
+});
 
 impl From<MusicConnectionAttemptAdmission> for MobileMusicProviderConnectionAttemptAdmission {
     fn from(value: MusicConnectionAttemptAdmission) -> Self {
@@ -2117,64 +2045,25 @@ impl From<MusicConnectionAttemptAdmission> for MobileMusicProviderConnectionAtte
     }
 }
 
-impl From<MusicHistoryTransitionAcknowledgement> for MobileMusicHistoryTransitionAcknowledgement {
-    fn from(value: MusicHistoryTransitionAcknowledgement) -> Self {
-        match value {
-            MusicHistoryTransitionAcknowledgement::Acknowledged => Self::Acknowledged,
-            MusicHistoryTransitionAcknowledgement::Stale => Self::Stale,
-        }
-    }
-}
+mirror_unit_enum!(MusicHistoryTransitionAcknowledgement => MobileMusicHistoryTransitionAcknowledgement { Acknowledged, Stale });
 
-impl From<MusicConnectionAttemptEffect> for MobileMusicProviderConnectionAttemptEffect {
-    fn from(value: MusicConnectionAttemptEffect) -> Self {
-        Self {
-            attempt_id: value.attempt_id.into(),
-            transport: value.transport.into(),
-        }
-    }
-}
+mirror_struct_from!(MusicConnectionAttemptEffect => MobileMusicProviderConnectionAttemptEffect {
+    attempt_id: into, transport: into,
+});
 
-impl From<MusicPlayerRequestCompletion> for MobileMusicRequestCompletion {
-    fn from(value: MusicPlayerRequestCompletion) -> Self {
-        match value {
-            MusicPlayerRequestCompletion::Accepted => Self::Accepted,
-            MusicPlayerRequestCompletion::Stale => Self::Stale,
-        }
-    }
-}
+mirror_unit_enum!(MusicPlayerRequestCompletion => MobileMusicRequestCompletion { Accepted, Stale });
 
-impl From<MusicPlayerRequestExpiration> for MobileMusicRequestExpiration {
-    fn from(value: MusicPlayerRequestExpiration) -> Self {
-        match value {
-            MusicPlayerRequestExpiration::Pending => Self::Pending,
-            MusicPlayerRequestExpiration::Expired => Self::Expired,
-            MusicPlayerRequestExpiration::Stale => Self::Stale,
-        }
-    }
-}
+mirror_unit_enum!(MusicPlayerRequestExpiration => MobileMusicRequestExpiration { Pending, Expired, Stale });
 
-impl From<MobileMusicTransportOutcome> for MusicTransportOutcome {
-    fn from(value: MobileMusicTransportOutcome) -> Self {
-        match value {
-            MobileMusicTransportOutcome::Accepted => Self::Accepted,
-            MobileMusicTransportOutcome::Failed => Self::Failed,
-            MobileMusicTransportOutcome::TimedOut => Self::TimedOut,
-            MobileMusicTransportOutcome::Cancelled => Self::Cancelled,
-        }
+mirror_unit_enum_bi!(
+    MobileMusicTransportOutcome,
+    MusicTransportOutcome {
+        Accepted,
+        Failed,
+        TimedOut,
+        Cancelled
     }
-}
-
-impl From<MusicTransportOutcome> for MobileMusicTransportOutcome {
-    fn from(value: MusicTransportOutcome) -> Self {
-        match value {
-            MusicTransportOutcome::Accepted => Self::Accepted,
-            MusicTransportOutcome::Failed => Self::Failed,
-            MusicTransportOutcome::TimedOut => Self::TimedOut,
-            MusicTransportOutcome::Cancelled => Self::Cancelled,
-        }
-    }
-}
+);
 
 impl From<MusicTransportCompletion> for MobileMusicTransportCompletion {
     fn from(value: MusicTransportCompletion) -> Self {
@@ -2750,13 +2639,8 @@ mod tests {
 
     #[test]
     fn database_owns_selected_provider_with_one_time_legacy_import_and_unknown_preservation() {
-        use crate::{
-            MobileMusicProviderDto, MobileMusicProviderPreferenceDto, open_ride_database,
-            tests::RIDE_DATABASE_TEST_LOCK,
-        };
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        use crate::{MobileMusicProviderDto, MobileMusicProviderPreferenceDto, open_ride_database};
+        let _guard = crate::test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-music-provider-pref-{}.sqlite",
             uuid::Uuid::new_v4()
@@ -2836,11 +2720,9 @@ mod tests {
     fn database_owns_monitoring_enabled_and_spotify_opt_out_with_one_time_import() {
         use crate::{
             MobileMusicMonitoringPreferenceDto, MobileMusicSpotifyOptOutPreferenceDto,
-            open_ride_database, tests::RIDE_DATABASE_TEST_LOCK,
+            open_ride_database,
         };
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = crate::test_support::lock_ride_database();
         let path = std::env::temp_dir().join(format!(
             "cutout-music-monitoring-pref-{}.sqlite",
             uuid::Uuid::new_v4()

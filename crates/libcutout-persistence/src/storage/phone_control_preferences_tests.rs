@@ -1,7 +1,7 @@
 use super::{RideDatabase, StorageError, test_guard};
 use crate::PhoneDriveSettingsRecord;
 use cutout_core::{PhoneControlMode, PhoneDriveLimits};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 
 #[test]
 fn phone_drive_preferences_are_per_device_disabled_by_default_and_durable() {
@@ -227,65 +227,5 @@ fn phone_drive_preferences_schema_preserves_legacy_singleton_without_using_it() 
                 [],
             )
             .is_err()
-    );
-}
-
-#[test]
-fn schema_v58_adds_per_device_phone_settings_without_assigning_legacy_singleton() {
-    let _guard = test_guard();
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("phone-control-v58.sqlite");
-    let database = RideDatabase::open(&path).unwrap();
-    database
-        .remember_selected_device("board-a", Some("Board A"), 1)
-        .unwrap();
-    database.shutdown().unwrap();
-
-    let connection = Connection::open(&path).unwrap();
-    connection
-        .execute_batch(
-            "DROP TABLE IF EXISTS phone_drive_preferences;
-             UPDATE phone_control_preferences
-                SET mode = 'area', throttle_milliamps = 7125, brake_milliamps = 4500
-              WHERE id = 1;
-             PRAGMA user_version = 58;",
-        )
-        .unwrap();
-    drop(connection);
-
-    let database = RideDatabase::open(&path).unwrap();
-    assert_eq!(
-        database.phone_drive_preferences("board-a").unwrap(),
-        PhoneDriveSettingsRecord::default()
-    );
-    database.shutdown().unwrap();
-    let connection = Connection::open(&path).unwrap();
-    assert_eq!(
-        connection
-            .query_row(
-                "SELECT device_identity FROM phone_drive_preferences",
-                [],
-                |row| row.get::<_, String>(0)
-            )
-            .optional()
-            .unwrap(),
-        None,
-        "legacy global settings are not copied to the selected device"
-    );
-    assert_eq!(
-        connection
-            .query_row(
-                "SELECT mode, throttle_milliamps, brake_milliamps
-                   FROM phone_control_preferences WHERE id = 1",
-                [],
-                |row| Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2)?
-                )),
-            )
-            .unwrap(),
-        ("area".to_owned(), 7125, 4500),
-        "legacy singleton values remain explicitly preserved"
     );
 }

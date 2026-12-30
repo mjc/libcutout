@@ -44,15 +44,7 @@ pub enum MobileRideHistoryPeriodDto {
     AllTime,
 }
 
-impl From<MobileRideHistoryPeriodDto> for RideHistoryPeriod {
-    fn from(value: MobileRideHistoryPeriodDto) -> Self {
-        match value {
-            MobileRideHistoryPeriodDto::Last7Days => Self::Last7Days,
-            MobileRideHistoryPeriodDto::Last30Days => Self::Last30Days,
-            MobileRideHistoryPeriodDto::AllTime => Self::AllTime,
-        }
-    }
-}
+mirror_unit_enum!(MobileRideHistoryPeriodDto => RideHistoryPeriod { Last7Days, Last30Days, AllTime });
 
 /// Compact per-ride metrics supplied to [`mobile_compute_ride_history_rollup`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
@@ -67,16 +59,9 @@ pub struct MobileRideHistoryRollupInputDto {
     pub max_speed_mm_per_s: Option<i32>,
 }
 
-impl From<MobileRideHistoryRollupInputDto> for RideHistoryRollupItem {
-    fn from(value: MobileRideHistoryRollupInputDto) -> Self {
-        Self {
-            started_at_ms: value.started_at_ms,
-            distance_mm: value.distance_mm,
-            duration_ms: value.duration_ms,
-            max_speed_mm_per_s: value.max_speed_mm_per_s,
-        }
-    }
-}
+mirror_struct_from!(MobileRideHistoryRollupInputDto => RideHistoryRollupItem {
+    started_at_ms, distance_mm, duration_ms, max_speed_mm_per_s,
+});
 
 /// Aggregated ride history metrics for one [`MobileRideHistoryPeriodDto`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
@@ -95,18 +80,9 @@ pub struct MobileRideHistoryRollupDto {
     pub average_speed_mm_per_s: Option<i32>,
 }
 
-impl From<RideHistoryPeriodRollup> for MobileRideHistoryRollupDto {
-    fn from(value: RideHistoryPeriodRollup) -> Self {
-        Self {
-            ride_count: value.ride_count,
-            total_distance_mm: value.total_distance_mm,
-            total_duration_ms: value.total_duration_ms,
-            longest_ride_mm: value.longest_ride_mm,
-            peak_speed_mm_per_s: value.peak_speed_mm_per_s,
-            average_speed_mm_per_s: value.average_speed_mm_per_s,
-        }
-    }
-}
+mirror_struct_from!(RideHistoryPeriodRollup => MobileRideHistoryRollupDto {
+    ride_count, total_distance_mm, total_duration_ms, longest_ride_mm, peak_speed_mm_per_s, average_speed_mm_per_s,
+});
 
 /// Computes aggregated ride history metrics for `period` relative to `now_wall_clock_ms`.
 #[uniffi::export]
@@ -143,19 +119,9 @@ pub struct MobileRideDetailSampleInputDto {
     pub segment_id: u32,
 }
 
-impl From<MobileRideDetailSampleInputDto> for RideDetailSampleInput {
-    fn from(value: MobileRideDetailSampleInputDto) -> Self {
-        Self {
-            elapsed_ms: value.elapsed_ms,
-            latitude_e7: value.latitude_e7,
-            longitude_e7: value.longitude_e7,
-            speed_mm_per_s: value.speed_mm_per_s,
-            headroom_permille: value.headroom_permille,
-            battery_percent: value.battery_percent,
-            segment_id: value.segment_id,
-        }
-    }
-}
+mirror_struct_from!(MobileRideDetailSampleInputDto => RideDetailSampleInput {
+    elapsed_ms, latitude_e7, longitude_e7, speed_mm_per_s, headroom_permille, battery_percent, segment_id,
+});
 
 /// Listening transition aligned to the ride timeline clock.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
@@ -168,15 +134,9 @@ pub struct MobileRideDetailListeningEventInputDto {
     pub artist: String,
 }
 
-impl From<MobileRideDetailListeningEventInputDto> for RideDetailListeningEventInput {
-    fn from(value: MobileRideDetailListeningEventInputDto) -> Self {
-        Self {
-            elapsed_ms: value.elapsed_ms,
-            track_title: value.track_title,
-            artist: value.artist,
-        }
-    }
-}
+mirror_struct_from!(MobileRideDetailListeningEventInputDto => RideDetailListeningEventInput {
+    elapsed_ms, track_title, artist,
+});
 
 /// One projected point in a gap-preserving ride detail timeline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
@@ -199,35 +159,19 @@ pub struct MobileRideDetailPointDto {
     pub connected_to_previous: bool,
 }
 
-impl From<RideDetailTimelinePoint> for MobileRideDetailPointDto {
-    fn from(value: RideDetailTimelinePoint) -> Self {
-        Self {
-            elapsed_ms: value.elapsed_ms,
-            latitude_e7: value.latitude_e7,
-            longitude_e7: value.longitude_e7,
-            speed_mm_per_s: value.speed_mm_per_s,
-            headroom_permille: value.headroom_permille,
-            battery_percent: value.battery_percent,
-            segment_id: value.segment_id,
-            connected_to_previous: value.connected_to_previous,
-        }
+mirror_struct_bi!(
+    RideDetailTimelinePoint,
+    MobileRideDetailPointDto {
+        elapsed_ms,
+        latitude_e7,
+        longitude_e7,
+        speed_mm_per_s,
+        headroom_permille,
+        battery_percent,
+        segment_id,
+        connected_to_previous,
     }
-}
-
-impl From<MobileRideDetailPointDto> for RideDetailTimelinePoint {
-    fn from(value: MobileRideDetailPointDto) -> Self {
-        Self {
-            elapsed_ms: value.elapsed_ms,
-            latitude_e7: value.latitude_e7,
-            longitude_e7: value.longitude_e7,
-            speed_mm_per_s: value.speed_mm_per_s,
-            headroom_permille: value.headroom_permille,
-            battery_percent: value.battery_percent,
-            segment_id: value.segment_id,
-            connected_to_previous: value.connected_to_previous,
-        }
-    }
-}
+);
 
 /// Ordered, gap-annotated ride detail timeline ready for synced chart and map scrubbing.
 #[derive(Clone, Debug, Default, Eq, PartialEq, uniffi::Record)]
@@ -243,27 +187,15 @@ pub struct MobileRideDetailTimelineDto {
     pub gap_threshold_ms: u64,
 }
 
-impl From<RideDetailTimelineTrack> for MobileRideDetailTimelineDto {
-    fn from(value: RideDetailTimelineTrack) -> Self {
-        Self {
-            points: value.points.into_iter().map(Into::into).collect(),
-            total_duration_ms: value.total_duration_ms,
-            gap_count: value.gap_count,
-            gap_threshold_ms: value.gap_threshold_ms,
-        }
+mirror_struct_bi!(
+    RideDetailTimelineTrack,
+    MobileRideDetailTimelineDto {
+        points: vec_into,
+        total_duration_ms,
+        gap_count,
+        gap_threshold_ms,
     }
-}
-
-impl From<MobileRideDetailTimelineDto> for RideDetailTimelineTrack {
-    fn from(value: MobileRideDetailTimelineDto) -> Self {
-        Self {
-            points: value.points.into_iter().map(Into::into).collect(),
-            total_duration_ms: value.total_duration_ms,
-            gap_count: value.gap_count,
-            gap_threshold_ms: value.gap_threshold_ms,
-        }
-    }
-}
+);
 
 /// Speed of a saved ride's timeline, independent of any media player.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -315,16 +247,7 @@ pub fn mobile_ride_replay_bounds(
     }
 }
 
-impl From<MobileRideReplayRateDto> for RideReplayRate {
-    fn from(rate: MobileRideReplayRateDto) -> Self {
-        match rate {
-            MobileRideReplayRateDto::Half => Self::Half,
-            MobileRideReplayRateDto::Normal => Self::Normal,
-            MobileRideReplayRateDto::Double => Self::Double,
-            MobileRideReplayRateDto::Quadruple => Self::Quadruple,
-        }
-    }
-}
+mirror_unit_enum!(MobileRideReplayRateDto => RideReplayRate { Half, Normal, Double, Quadruple });
 
 /// Position to project through the same cursor used for manual scrubbing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
@@ -430,23 +353,9 @@ pub struct MobileRideDetailCursorDto {
     pub active_listening_event_index: Option<u32>,
 }
 
-impl From<RideDetailCursorState> for MobileRideDetailCursorDto {
-    fn from(value: RideDetailCursorState) -> Self {
-        Self {
-            cursor_elapsed_ms: value.cursor_elapsed_ms,
-            in_gap: value.in_gap,
-            sample_index: value.sample_index,
-            matched_elapsed_ms: value.matched_elapsed_ms,
-            latitude_e7: value.latitude_e7,
-            longitude_e7: value.longitude_e7,
-            speed_mm_per_s: value.speed_mm_per_s,
-            headroom_permille: value.headroom_permille,
-            battery_percent: value.battery_percent,
-            segment_id: value.segment_id,
-            active_listening_event_index: value.active_listening_event_index,
-        }
-    }
-}
+mirror_struct_from!(RideDetailCursorState => MobileRideDetailCursorDto {
+    cursor_elapsed_ms, in_gap, sample_index, matched_elapsed_ms, latitude_e7, longitude_e7, speed_mm_per_s, headroom_permille, battery_percent, segment_id, active_listening_event_index,
+});
 
 /// Builds a gap-preserving ride detail timeline from route and telemetry samples.
 #[uniffi::export]
@@ -1130,18 +1039,9 @@ pub struct MobileRideHistoryWeeklyBucketDto {
     pub total_duration_ms: u64,
 }
 
-impl From<RideHistoryWeeklyBucket> for MobileRideHistoryWeeklyBucketDto {
-    fn from(value: RideHistoryWeeklyBucket) -> Self {
-        Self {
-            week_index: value.week_index,
-            week_start_ms: value.week_start_ms,
-            week_end_ms: value.week_end_ms,
-            ride_count: value.ride_count,
-            total_distance_mm: value.total_distance_mm,
-            total_duration_ms: value.total_duration_ms,
-        }
-    }
-}
+mirror_struct_from!(RideHistoryWeeklyBucket => MobileRideHistoryWeeklyBucketDto {
+    week_index, week_start_ms, week_end_ms, ride_count, total_distance_mm, total_duration_ms,
+});
 
 /// Computes an 8-week trailing ride series spanning `[now - 56d, now]`.
 #[uniffi::export]
@@ -1205,18 +1105,9 @@ pub struct MobileRideHistoryPersonalRecordsDto {
     pub most_climb_mm: Option<u64>,
 }
 
-impl From<RideHistoryPersonalRecords> for MobileRideHistoryPersonalRecordsDto {
-    fn from(value: RideHistoryPersonalRecords) -> Self {
-        Self {
-            longest_ride_id: value.longest_ride_id,
-            longest_ride_mm: value.longest_ride_mm,
-            fastest_ride_id: value.fastest_ride_id,
-            fastest_speed_mm_per_s: value.fastest_speed_mm_per_s,
-            most_climb_ride_id: value.most_climb_ride_id,
-            most_climb_mm: value.most_climb_mm,
-        }
-    }
-}
+mirror_struct_from!(RideHistoryPersonalRecords => MobileRideHistoryPersonalRecordsDto {
+    longest_ride_id, longest_ride_mm, fastest_ride_id, fastest_speed_mm_per_s, most_climb_ride_id, most_climb_mm,
+});
 
 /// Computes personal records across `candidates`, optionally filtered by `vehicle_kind_filter`.
 #[uniffi::export]
@@ -1249,16 +1140,7 @@ pub enum MobileRideSpeedIntensityTierDto {
     Send,
 }
 
-impl From<RideSpeedIntensityTier> for MobileRideSpeedIntensityTierDto {
-    fn from(value: RideSpeedIntensityTier) -> Self {
-        match value {
-            RideSpeedIntensityTier::Unknown => Self::Unknown,
-            RideSpeedIntensityTier::Cruise => Self::Cruise,
-            RideSpeedIntensityTier::Fast => Self::Fast,
-            RideSpeedIntensityTier::Send => Self::Send,
-        }
-    }
-}
+mirror_unit_enum!(RideSpeedIntensityTier => MobileRideSpeedIntensityTierDto { Unknown, Cruise, Fast, Send });
 
 /// Classifies each speed sample in a route relative to the route's peak speed magnitude.
 #[uniffi::export]
@@ -1314,16 +1196,9 @@ pub fn mobile_history_thumbnail_points(
         .collect()
 }
 
-impl From<MobileRouteThumbnailInputPointDto> for RouteThumbnailInputPoint {
-    fn from(value: MobileRouteThumbnailInputPointDto) -> Self {
-        Self {
-            latitude_e7: value.latitude_e7,
-            longitude_e7: value.longitude_e7,
-            speed_mm_per_s: value.speed_mm_per_s,
-            segment_id: value.segment_id,
-        }
-    }
-}
+mirror_struct_from!(MobileRouteThumbnailInputPointDto => RouteThumbnailInputPoint {
+    latitude_e7, longitude_e7, speed_mm_per_s, segment_id,
+});
 
 /// Normalized route thumbnail vertex in top-down `0..=1_000` permille screen coordinates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
@@ -1338,16 +1213,9 @@ pub struct MobileRouteThumbnailPointDto {
     pub connected_to_previous: bool,
 }
 
-impl From<RouteThumbnailPoint> for MobileRouteThumbnailPointDto {
-    fn from(value: RouteThumbnailPoint) -> Self {
-        Self {
-            x_permille: value.x_permille,
-            y_permille: value.y_permille,
-            intensity: value.intensity.into(),
-            connected_to_previous: value.connected_to_previous,
-        }
-    }
-}
+mirror_struct_from!(RouteThumbnailPoint => MobileRouteThumbnailPointDto {
+    x_permille, y_permille, intensity: into, connected_to_previous,
+});
 
 /// Builds a bounded, aspect-preserving route thumbnail polyline centered in `[60..=940]` permille.
 #[uniffi::export]
@@ -1390,21 +1258,9 @@ pub struct MobileRideDetailAggregateSampleDto {
     pub segment_id: u32,
 }
 
-impl From<MobileRideDetailAggregateSampleDto> for RideDetailAggregateSample {
-    fn from(value: MobileRideDetailAggregateSampleDto) -> Self {
-        Self {
-            elapsed_ms: value.elapsed_ms,
-            speed_mm_per_s: value.speed_mm_per_s,
-            pwm_permille: value.pwm_permille,
-            altitude_mm: value.altitude_mm,
-            temperature_mc: value.temperature_mc,
-            battery_percent: value.battery_percent,
-            pitch_millidegrees: value.pitch_millidegrees,
-            accel_milli_g: value.accel_milli_g,
-            segment_id: value.segment_id,
-        }
-    }
-}
+mirror_struct_from!(MobileRideDetailAggregateSampleDto => RideDetailAggregateSample {
+    elapsed_ms, speed_mm_per_s, pwm_permille, altitude_mm, temperature_mc, battery_percent, pitch_millidegrees, accel_milli_g, segment_id,
+});
 
 /// Truthful peak telemetry aggregates and speed intensity shares for a completed ride.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Record)]
@@ -1443,28 +1299,9 @@ pub struct MobileRideDetailTelemetryAggregatesDto {
     pub unknown_share_permille: u16,
 }
 
-impl From<RideDetailTelemetryAggregates> for MobileRideDetailTelemetryAggregatesDto {
-    fn from(value: RideDetailTelemetryAggregates) -> Self {
-        Self {
-            max_speed_mm_per_s: value.max_speed_mm_per_s,
-            average_speed_mm_per_s: value.average_speed_mm_per_s,
-            max_pwm_permille: value.max_pwm_permille,
-            peak_pwm_held_ms: value.peak_pwm_held_ms,
-            elevation_gain_mm: value.elevation_gain_mm,
-            elevation_loss_mm: value.elevation_loss_mm,
-            max_temperature_mc: value.max_temperature_mc,
-            battery_start_percent: value.battery_start_percent,
-            battery_end_percent: value.battery_end_percent,
-            battery_used_percent: value.battery_used_percent,
-            max_pitch_millidegrees: value.max_pitch_millidegrees,
-            max_accel_milli_g: value.max_accel_milli_g,
-            cruise_share_permille: value.cruise_share_permille,
-            fast_share_permille: value.fast_share_permille,
-            send_share_permille: value.send_share_permille,
-            unknown_share_permille: value.unknown_share_permille,
-        }
-    }
-}
+mirror_struct_from!(RideDetailTelemetryAggregates => MobileRideDetailTelemetryAggregatesDto {
+    max_speed_mm_per_s, average_speed_mm_per_s, max_pwm_permille, peak_pwm_held_ms, elevation_gain_mm, elevation_loss_mm, max_temperature_mc, battery_start_percent, battery_end_percent, battery_used_percent, max_pitch_millidegrees, max_accel_milli_g, cruise_share_permille, fast_share_permille, send_share_permille, unknown_share_permille,
+});
 
 /// Computes truthful peak telemetry aggregates and intensity shares for one ride's samples.
 #[uniffi::export]
@@ -1696,12 +1533,8 @@ mod tests {
     }
     #[test]
     fn database_handle_rollup_and_timeline_projection_round_trip() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let db_path =
-            std::env::temp_dir().join(format!("cutout-ffi-analytics-{}.sqlite", Uuid::new_v4()));
-        let handle = crate::open_ride_database(db_path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-ffi-analytics");
+        let handle = temp_db.handle();
 
         let rollup = handle
             .ride_history_rollup(
@@ -1730,7 +1563,6 @@ mod tests {
         assert_eq!(missing.origin_wall_clock_ms, 0);
 
         handle.shutdown().unwrap();
-        let _ = std::fs::remove_file(db_path);
     }
 
     #[test]
@@ -1907,14 +1739,8 @@ mod tests {
 
     #[test]
     fn history_selection_owns_stale_rejection_hex_parsing_and_week_window_filtering() {
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let db_path = std::env::temp_dir().join(format!(
-            "cutout-ffi-selection-coordinator-{}.sqlite",
-            Uuid::new_v4()
-        ));
-        let db = crate::open_ride_database(db_path.to_string_lossy().into_owned()).unwrap();
+        let temp_db = crate::test_support::TempRideDb::new("cutout-ffi-selection-coordinator");
+        let db = temp_db.handle();
 
         let core = crate::MobileRideMapCore::with_database(Arc::clone(&db));
         let _ = core.restore(0).unwrap();
@@ -1991,7 +1817,6 @@ mod tests {
         assert_eq!(db.reload_ride_history(ticket).unwrap().page.rides.len(), 1);
         assert_history_selection_owner(&db, snapshot, first_ride_uuid, second_ride_uuid);
         db.shutdown().unwrap();
-        let _ = std::fs::remove_file(db_path);
     }
 
     fn assert_history_selection_owner(
@@ -2077,9 +1902,7 @@ mod tests {
         };
         use cutout_core::{BatteryCurrent, Measured, RideOperatingState, Voltage};
 
-        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = crate::test_support::lock_ride_database();
         let db_path = std::env::temp_dir().join(format!(
             "cutout-ffi-measurements-{}-{}.sqlite3",
             std::process::id(),
