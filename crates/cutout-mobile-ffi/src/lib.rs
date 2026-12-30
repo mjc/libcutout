@@ -16135,7 +16135,7 @@ mod stationary_route_tests;
 mod tests {
     use super::charge_estimate::tests::charge_estimator_snapshot;
     use super::*;
-    use cutout_core::CommandKindDto;
+    use cutout_core::CommandKind;
     use cutout_core::PevcapHeader;
     use cutout_core::{PevcapCapture, PevcapEncoding};
     use cutout_protocols::{
@@ -19741,7 +19741,7 @@ mod tests {
     #[test]
     fn generic_firmware_output_does_not_invent_veteran_protocol_model_id() {
         let output = SessionOutputDto::ReadOnly(cutout_core::ReadOnlyOutput {
-            command_kind: CommandKindDto::RequestFirmwareInfo,
+            command_kind: CommandKind::RequestFirmwareInfo,
             payload: ReadOnlyOutputPayload::Firmware,
         });
 
@@ -19754,7 +19754,7 @@ mod tests {
     #[test]
     fn mobile_session_output_preserves_fault_history_readback_event() {
         let output = SessionOutputDto::ReadOnly(cutout_core::ReadOnlyOutput {
-            command_kind: CommandKindDto::RequestFaultHistory,
+            command_kind: CommandKind::RequestFaultHistory,
             payload: ReadOnlyOutputPayload::FaultHistory(FaultHistoryReadbackDto {
                 availability: FaultHistoryAvailabilityDto::Available,
                 last_fault: Some(FaultHistoryEntryDto {
@@ -19828,7 +19828,7 @@ mod tests {
             verification: VerificationStatusDto::HardwareVerified,
         };
         SessionOutputDto::ReadOnly(cutout_core::ReadOnlyOutput {
-            command_kind: CommandKindDto::RequestBatteryInfo,
+            command_kind: CommandKind::RequestBatteryInfo,
             payload: ReadOnlyOutputPayload::Battery(BatteryReadbackDto {
                 availability: BatteryReadbackAvailabilityDto::Available,
                 page: Some(BatteryInfoDto {
@@ -20063,7 +20063,7 @@ mod tests {
     #[test]
     fn mobile_session_output_preserves_unsupported_battery_readback() {
         let output = SessionOutputDto::ReadOnly(cutout_core::ReadOnlyOutput {
-            command_kind: CommandKindDto::RequestBatteryInfo,
+            command_kind: CommandKind::RequestBatteryInfo,
             payload: ReadOnlyOutputPayload::Battery(BatteryReadbackDto {
                 availability: BatteryReadbackAvailabilityDto::Unsupported,
                 page: None,
@@ -20087,7 +20087,7 @@ mod tests {
     #[test]
     fn mobile_battery_readback_dto_strips_page_when_not_available() {
         let output = SessionOutputDto::ReadOnly(cutout_core::ReadOnlyOutput {
-            command_kind: CommandKindDto::RequestBatteryInfo,
+            command_kind: CommandKind::RequestBatteryInfo,
             payload: ReadOnlyOutputPayload::Battery(BatteryReadbackDto {
                 availability: BatteryReadbackAvailabilityDto::Unsupported,
                 page: Some(BatteryInfoDto {

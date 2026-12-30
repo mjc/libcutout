@@ -344,7 +344,7 @@ fn source_verified<T>(value: T) -> Measured<T> {
 #[cfg(test)]
 mod tests {
     use cutout_core::{
-        ControlRefusalReason, CutoutSessionState, DeviceCommandDto, DeviceEvent, GattRoles,
+        ControlRefusalReason, CutoutSessionState, DeviceCommand, DeviceEvent, GattRoles,
         MonotonicMillisDto, ProtocolFamily, SessionInputDto, SessionOutput, TransportAction,
         ValueQualityDto, ValueSourceDto, VehicleKind, VerificationStatusDto,
     };
@@ -555,9 +555,8 @@ mod tests {
             )
         }));
 
-        let command = session.ingest_typed(&SessionInputDto::Command(
-            DeviceCommandDto::RequestTelemetry,
-        ));
+        let command =
+            session.ingest_typed(&SessionInputDto::Command(DeviceCommand::RequestTelemetry));
         assert_eq!(
             command.error.map(|refusal| refusal.reason),
             Some(ControlRefusalReason::UnsupportedCommand)

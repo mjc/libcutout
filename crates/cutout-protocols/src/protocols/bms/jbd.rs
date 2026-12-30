@@ -19,6 +19,7 @@ use crate::protocols::bms::{
     MAX_STANDALONE_BMS_CELLS, MAX_STANDALONE_BMS_TEMPERATURES, StandaloneBmsSnapshot,
     current_from_positive_charge_milliamps,
 };
+use crate::protocols::stream::BoundedStreamBuffer;
 use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
 use crate::wire_crc::twos_complement_sum16;
 
@@ -74,23 +75,19 @@ pub enum JbdFrameError {
 /// Streaming byte-by-byte JBD response frame reassembler.
 #[derive(Clone, Debug, Default)]
 pub struct JbdFrameReassembler {
-    buffer: ArrayVec<u8, JBD_MAX_FRAME_LEN>,
+    buffer: BoundedStreamBuffer<JBD_MAX_FRAME_LEN>,
 }
 
 impl JbdFrameReassembler {
     /// Resets any partially buffered frame bytes.
     pub fn reset(&mut self) {
-        self.buffer.clear();
+        self.buffer.reset();
     }
 
     /// Returns whether partial frame bytes are currently buffered.
     #[must_use]
     pub fn buffer_state(&self) -> NotificationBufferState {
-        if self.buffer.is_empty() {
-            NotificationBufferState::Empty
-        } else {
-            NotificationBufferState::Buffered
-        }
+        self.buffer.buffer_state()
     }
 
     /// Feeds one byte and returns a complete validated frame or a recoverable error.
@@ -99,8 +96,7 @@ impl JbdFrameReassembler {
     ///
     /// Returns [`JbdFrameError::InvalidFrame`] if a completed frame fails tail or checksum validation.
     pub fn feed_byte(&mut self, byte: u8) -> Result<Option<JbdFrame>, JbdFrameError> {
-        crate::protocols::stream::feed_prefix_frame_byte(
-            &mut self.buffer,
+        self.buffer.feed_prefix_frame_byte(
             byte,
             3,
             JbdFrameError::InvalidFrame,

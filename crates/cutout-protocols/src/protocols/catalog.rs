@@ -543,8 +543,8 @@ mod tests {
     use std::collections::HashSet;
 
     use cutout_core::{
-        ControlRefusalReason, DeviceCommand, DeviceCommandDto, DeviceEvent, LightState,
-        LightStateDto, MonotonicMillisDto, SessionInput, SessionInputDto, SessionOutput,
+        ControlRefusalReason, DeviceCommand, DeviceEvent, LightState, MonotonicMillisDto,
+        SessionInput, SessionInputDto, SessionOutput,
     };
 
     use super::*;
@@ -626,7 +626,7 @@ mod tests {
                 "catalog session {id_str} must emit DeviceEvent::LinkUp matching ReadOnlySession"
             );
             let cmd_step = hosted.ingest_typed(&SessionInputDto::Command(
-                DeviceCommandDto::SetLights(LightStateDto::On),
+                DeviceCommand::SetLights(LightState::On),
             ));
             assert!(
                 cmd_step.error.is_some(),

@@ -456,7 +456,7 @@ impl DeviceConnectionSession {
             .ingest_validated(
                 token,
                 &cutout_core::SessionInputDto::CommandAt {
-                    command: command.into(),
+                    command,
                     monotonic_ms: cutout_core::MonotonicMillisDto {
                         milliseconds: at.get(),
                     },
@@ -1076,10 +1076,7 @@ mod tests {
         ] {
             assert!(
                 owner
-                    .ingest(
-                        &token,
-                        &cutout_core::SessionInputDto::Command(command.into())
-                    )
+                    .ingest(&token, &cutout_core::SessionInputDto::Command(command))
                     .is_none()
             );
             assert!(
@@ -1087,7 +1084,7 @@ mod tests {
                     .ingest(
                         &token,
                         &cutout_core::SessionInputDto::CommandAt {
-                            command: command.into(),
+                            command,
                             monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 2 },
                         }
                     )
@@ -1100,7 +1097,7 @@ mod tests {
                 .ingest(
                     &token,
                     &cutout_core::SessionInputDto::Command(
-                        cutout_core::DeviceCommand::RequestTelemetry.into()
+                        cutout_core::DeviceCommand::RequestTelemetry
                     )
                 )
                 .is_some()

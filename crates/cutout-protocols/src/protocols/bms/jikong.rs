@@ -5,7 +5,6 @@
 //! - RX response (300 bytes): `55 AA EB 90 frame_type:u8 ... sum8:u8`
 //! - Stray `AT\r\n` prefixes from the BLE UART module are stripped before reassembly.
 
-use arrayvec::ArrayVec;
 use cutout_core::{
     BatteryLevel, Capabilities, CommandKind, DeviceEvent, FirmwareInfo, GattChannel, Measured,
     MonotonicTimestamp, ReadOnlyResponse, SessionOutput, Temperature, TransportAction, Voltage,
@@ -18,6 +17,7 @@ use crate::gatt::{SHARED_FFE0_SERVICE_CHANNEL, SHARED_FFE1_DATA_CHANNEL};
 use crate::protocols::bms::{
     MAX_STANDALONE_BMS_CELLS, StandaloneBmsSnapshot, current_from_positive_charge_milliamps,
 };
+use crate::protocols::stream::BoundedStreamBuffer;
 use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
 use crate::wire_crc::sum8;
 
@@ -103,7 +103,7 @@ pub enum JikongFrameError {
 /// Streaming byte-by-byte JK02 300-byte frame reassembler.
 #[derive(Clone, Debug, Default)]
 pub struct JikongFrameReassembler {
-    buffer: ArrayVec<u8, JIKONG_RX_FRAME_LEN>,
+    buffer: BoundedStreamBuffer<JIKONG_RX_FRAME_LEN>,
 }
 
 impl JikongFrameReassembler {
@@ -111,23 +111,19 @@ impl JikongFrameReassembler {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            buffer: ArrayVec::new_const(),
+            buffer: BoundedStreamBuffer::new(),
         }
     }
 
     /// Clears buffered partial bytes.
     pub fn reset(&mut self) {
-        self.buffer.clear();
+        self.buffer.reset();
     }
 
     /// Returns whether partial frame bytes are currently buffered.
     #[must_use]
     pub fn buffer_state(&self) -> NotificationBufferState {
-        if self.buffer.is_empty() {
-            NotificationBufferState::Empty
-        } else {
-            NotificationBufferState::Buffered
-        }
+        self.buffer.buffer_state()
     }
 
     /// Feeds one byte and returns a validated 300-byte [`JikongFrame`] when complete.
@@ -136,8 +132,7 @@ impl JikongFrameReassembler {
     ///
     /// Returns [`JikongFrameError::BadChecksum`] if byte 299 does not match `sum8(&raw[..299])`.
     pub fn feed_byte(&mut self, byte: u8) -> Result<Option<JikongFrame>, JikongFrameError> {
-        crate::protocols::stream::feed_prefix_frame_byte(
-            &mut self.buffer,
+        self.buffer.feed_prefix_frame_byte(
             byte,
             JIKONG_RX_HEADER.len(),
             JikongFrameError::BadChecksum,

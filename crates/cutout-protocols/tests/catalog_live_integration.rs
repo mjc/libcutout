@@ -981,7 +981,7 @@ fn fardriver_ffe0_ffec_resolves_without_conflicts() {
 #[test]
 fn fardriver_catalog_session_decodes_read_only_telemetry_and_refuses_writes() {
     use cutout_core::{
-        BatteryCurrentDto, ControlRefusalReason, DeviceCommandDto, DeviceEvent, LightStateDto,
+        BatteryCurrentDto, ControlRefusalReason, DeviceCommand, DeviceEvent, LightState,
         SessionOutput, ValueSourceDto,
     };
     use cutout_protocols::protocols::fardriver::{
@@ -1045,8 +1045,8 @@ fn fardriver_catalog_session_decodes_read_only_telemetry_and_refuses_writes() {
     assert_eq!(full_snap.motor_temperature.map(|t| t.value), Some(68_000));
     assert_eq!(full_snap.battery_level_reported.map(|b| b.value), Some(84));
 
-    let cmd_step = session.ingest_typed(&SessionInputDto::Command(DeviceCommandDto::SetLights(
-        LightStateDto::On,
+    let cmd_step = session.ingest_typed(&SessionInputDto::Command(DeviceCommand::SetLights(
+        LightState::On,
     )));
     assert!(cmd_step.error.is_some());
     assert!(cmd_step.outputs.iter().any(|item| match item {

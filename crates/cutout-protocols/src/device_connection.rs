@@ -1177,8 +1177,7 @@ impl DeviceConnectionSession {
     ) -> Option<DeviceConnectionStep> {
         if let SessionInputDto::Command(command) | SessionInputDto::CommandAt { command, .. } =
             input
-            && cutout_core::DeviceCommand::from(*command).safety_class()
-                != cutout_core::SafetyClass::ReadOnly
+            && command.safety_class() != cutout_core::SafetyClass::ReadOnly
         {
             return None;
         }
@@ -1473,7 +1472,6 @@ fn arm_stationary_vesc_settings(device: &mut DeviceSession, input: &SessionInput
     else {
         return;
     };
-    let command = cutout_core::DeviceCommand::from(*command);
     if command.safety_class() != cutout_core::SafetyClass::StationaryOnly {
         return;
     }

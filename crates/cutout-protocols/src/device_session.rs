@@ -49,7 +49,6 @@ impl DeviceSessionStep {
                 else {
                     return None;
                 };
-                let command = DeviceCommand::from(*command);
                 (!capabilities.supports_command_kind(command.kind())).then(|| ControlRefusal {
                     command: command.kind(),
                     safety_class: command.safety_class(),
@@ -97,13 +96,13 @@ fn append_vesc_startup_reads(
     step: &mut DeviceSessionStep,
 ) {
     let firmware = session.ingest_typed(&SessionInputDto::CommandAt {
-        command: cutout_core::DeviceCommandDto::RequestFirmwareInfo,
+        command: DeviceCommand::RequestFirmwareInfo,
         monotonic_ms,
     });
     step.outputs.extend(firmware.outputs);
     step.error = step.error.or(firmware.error);
     let startup = session.ingest_typed(&SessionInputDto::CommandAt {
-        command: cutout_core::DeviceCommandDto::RequestTelemetry,
+        command: DeviceCommand::RequestTelemetry,
         monotonic_ms,
     });
     step.outputs.extend(startup.outputs);
@@ -538,22 +537,20 @@ impl DeviceSession {
             && let SessionInputDto::Command(command) | SessionInputDto::CommandAt { command, .. } =
                 input
             && self.control_profile().descriptors(false).is_empty()
+            && command.safety_class() != SafetyClass::ReadOnly
         {
-            let command = DeviceCommand::from(*command);
-            if command.safety_class() != SafetyClass::ReadOnly {
-                let refusal = ControlRefusal {
-                    command: command.kind(),
-                    safety_class: command.safety_class(),
-                    reason: ControlRefusalReason::UnsupportedCommand,
-                };
-                return DeviceSessionStep {
-                    outputs: vec![SessionOutput::Event(DeviceEvent::ControlRefusal(refusal))],
-                    error: Some(refusal),
-                    bms_observation_summary: cutout_core::BmsObservationSummary::default(),
-                    bms_temperature_summary: cutout_core::BmsTemperatureSummary::default(),
-                    bms_current_summary: cutout_core::BmsCurrentSummary::default(),
-                };
-            }
+            let refusal = ControlRefusal {
+                command: command.kind(),
+                safety_class: command.safety_class(),
+                reason: ControlRefusalReason::UnsupportedCommand,
+            };
+            return DeviceSessionStep {
+                outputs: vec![SessionOutput::Event(DeviceEvent::ControlRefusal(refusal))],
+                error: Some(refusal),
+                bms_observation_summary: cutout_core::BmsObservationSummary::default(),
+                bms_temperature_summary: cutout_core::BmsTemperatureSummary::default(),
+                bms_current_summary: cutout_core::BmsCurrentSummary::default(),
+            };
         }
         match &mut self.engine {
             DeviceSessionEngine::Veteran(session) => session.ingest_typed(input),
@@ -761,9 +758,9 @@ mod tests {
             DeviceSession::from_detection(&resolution).expect("validated family remains readable");
         assert_eq!(session.identity().model, None);
         let result = session.ingest_checked(&SessionInputDto::Command(
-            cutout_core::DeviceCommandDto::InvokeAction(cutout_core::DeviceActionRequestDto {
-                id: cutout_core::DeviceActionIdDto::ResetTripMeter,
-                step: cutout_core::DeviceActionStepDto::Invoke,
+            DeviceCommand::InvokeAction(cutout_core::DeviceActionRequest {
+                id: cutout_core::DeviceActionId::ResetTripMeter,
+                step: cutout_core::DeviceActionStep::Invoke,
             }),
         ));
         assert!(result.error.is_some());

@@ -19,6 +19,7 @@ use crate::protocols::bms::{
     MAX_STANDALONE_BMS_CELLS, MAX_STANDALONE_BMS_TEMPERATURES, StandaloneBmsSnapshot,
     current_from_positive_charge_milliamps,
 };
+use crate::protocols::stream::BoundedStreamBuffer;
 use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
 use crate::wire_crc::{crc16_modbus, crc16_modbus_le_bytes};
 
@@ -102,23 +103,19 @@ pub enum DalyFrameError {
 /// Streaming byte-by-byte Daly Modbus response reassembler.
 #[derive(Clone, Debug, Default)]
 pub struct DalyFrameReassembler {
-    buffer: ArrayVec<u8, DALY_MAX_FRAME_LEN>,
+    buffer: BoundedStreamBuffer<DALY_MAX_FRAME_LEN>,
 }
 
 impl DalyFrameReassembler {
     /// Discards any partially buffered bytes.
     pub fn reset(&mut self) {
-        self.buffer.clear();
+        self.buffer.reset();
     }
 
     /// Returns whether partial frame bytes are currently buffered.
     #[must_use]
     pub fn buffer_state(&self) -> NotificationBufferState {
-        if self.buffer.is_empty() {
-            NotificationBufferState::Empty
-        } else {
-            NotificationBufferState::Buffered
-        }
+        self.buffer.buffer_state()
     }
 
     /// Feeds one byte and returns a validated [`DalyFrame`] when complete.
@@ -127,8 +124,7 @@ impl DalyFrameReassembler {
     ///
     /// Returns [`DalyFrameError::InvalidFrame`] if a completed frame fails length or CRC-16/MODBUS validation.
     pub fn feed_byte(&mut self, byte: u8) -> Result<Option<DalyFrame>, DalyFrameError> {
-        crate::protocols::stream::feed_prefix_frame_byte(
-            &mut self.buffer,
+        self.buffer.feed_prefix_frame_byte(
             byte,
             2,
             DalyFrameError::InvalidFrame,

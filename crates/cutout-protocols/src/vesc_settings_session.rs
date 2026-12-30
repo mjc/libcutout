@@ -318,8 +318,7 @@ impl VescSettingsSession {
         // the read-only reactor's command-triggered telemetry polls.
         let protocol_input = match input {
             SessionInputDto::CommandAt { command, .. } => match command {
-                cutout_core::DeviceCommandDto::SetSetting { .. }
-                | cutout_core::DeviceCommandDto::RequestSettings => {
+                DeviceCommand::SetSetting { .. } | DeviceCommand::RequestSettings => {
                     Some(SessionInputDto::Command(*command))
                 }
                 _ => None,
@@ -1242,9 +1241,7 @@ fn remove_settings_response(step: &mut DeviceSessionStep) {
 
 fn setting_command(input: &SessionInputDto) -> Option<DeviceCommand> {
     let command = match input {
-        SessionInputDto::Command(command) | SessionInputDto::CommandAt { command, .. } => {
-            DeviceCommand::from(*command)
-        }
+        SessionInputDto::Command(command) | SessionInputDto::CommandAt { command, .. } => *command,
         _ => return None,
     };
     match command {
@@ -1255,9 +1252,9 @@ fn setting_command(input: &SessionInputDto) -> Option<DeviceCommand> {
 
 fn is_settings_request(input: &SessionInputDto) -> bool {
     match input {
-        SessionInputDto::Command(cutout_core::DeviceCommandDto::RequestSettings)
+        SessionInputDto::Command(DeviceCommand::RequestSettings)
         | SessionInputDto::CommandAt {
-            command: cutout_core::DeviceCommandDto::RequestSettings,
+            command: DeviceCommand::RequestSettings,
             ..
         } => true,
         _ => false,

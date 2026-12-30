@@ -18,6 +18,7 @@ use crate::NotificationBufferState;
 
 use crate::gatt::{SHARED_FFF0_SERVICE_CHANNEL, SHARED_FFF1_DATA_CHANNEL};
 use crate::protocols::bms::{StandaloneBmsSnapshot, current_from_positive_charge_milliamps};
+use crate::protocols::stream::BoundedStreamBuffer;
 use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
 use crate::wire_crc::sum8;
 
@@ -88,23 +89,19 @@ pub enum GreenwayFrameError {
 /// Streaming byte-by-byte Greenway response reassembler.
 #[derive(Clone, Debug, Default)]
 pub struct GreenwayFrameReassembler {
-    buffer: ArrayVec<u8, GREENWAY_MAX_LEN>,
+    buffer: BoundedStreamBuffer<GREENWAY_MAX_LEN>,
 }
 
 impl GreenwayFrameReassembler {
     /// Clears buffered partial bytes.
     pub fn reset(&mut self) {
-        self.buffer.clear();
+        self.buffer.reset();
     }
 
     /// Returns whether partial frame bytes are currently buffered.
     #[must_use]
     pub fn buffer_state(&self) -> NotificationBufferState {
-        if self.buffer.is_empty() {
-            NotificationBufferState::Empty
-        } else {
-            NotificationBufferState::Buffered
-        }
+        self.buffer.buffer_state()
     }
 
     /// Feeds one byte and returns a validated [`GreenwayFrame`] when complete.
@@ -113,8 +110,7 @@ impl GreenwayFrameReassembler {
     ///
     /// Returns [`GreenwayFrameError::BadChecksum`] if the trailing `sum8` byte does not match.
     pub fn feed_byte(&mut self, byte: u8) -> Result<Option<GreenwayFrame>, GreenwayFrameError> {
-        crate::protocols::stream::feed_prefix_frame_byte(
-            &mut self.buffer,
+        self.buffer.feed_prefix_frame_byte(
             byte,
             GREENWAY_RSP_HEAD.len(),
             GreenwayFrameError::BadChecksum,

@@ -5,7 +5,7 @@
 //! layouts with an independent CRC-16/XMODEM implementation.
 
 use cutout_core::{
-    DeviceCommandDto, DeviceSettingValue, MonotonicMillisDto, MonotonicTimestamp, ProtocolFamily,
+    DeviceCommand, DeviceSettingValue, MonotonicMillisDto, MonotonicTimestamp, ProtocolFamily,
     SessionInputDto, SessionOutput, SettingCommandStatus, SettingId, SettingTransportStatus,
     TransportAction,
 };
@@ -639,7 +639,7 @@ fn explicit_settings_read_requests_only_config_without_mutating_it() {
         .ingest(
             &token,
             &SessionInputDto::CommandAt {
-                command: DeviceCommandDto::RequestSettings,
+                command: DeviceCommand::RequestSettings,
                 monotonic_ms: MonotonicMillisDto { milliseconds: 14 },
             },
         )
@@ -909,7 +909,7 @@ fn initial_config_read_cancellation_releases_slot_but_submitted_read_waits_for_r
         .ingest(
             &token,
             &SessionInputDto::CommandAt {
-                command: DeviceCommandDto::RequestSettings,
+                command: DeviceCommand::RequestSettings,
                 monotonic_ms: MonotonicMillisDto { milliseconds: 16 },
             },
         )
@@ -931,7 +931,7 @@ fn initial_config_read_cancellation_releases_slot_but_submitted_read_waits_for_r
         .ingest(
             &token,
             &SessionInputDto::CommandAt {
-                command: DeviceCommandDto::RequestSettings,
+                command: DeviceCommand::RequestSettings,
                 monotonic_ms: MonotonicMillisDto { milliseconds: 18 },
             },
         )
@@ -1013,7 +1013,7 @@ fn submitted_procedure_read_timeout_keeps_config_slot_until_reply() {
         .ingest(
             &token,
             &SessionInputDto::CommandAt {
-                command: DeviceCommandDto::RequestSettings,
+                command: DeviceCommand::RequestSettings,
                 monotonic_ms: MonotonicMillisDto {
                     milliseconds: 2_024,
                 },
@@ -1040,7 +1040,7 @@ fn submitted_procedure_read_timeout_keeps_config_slot_until_reply() {
         .ingest(
             &token,
             &SessionInputDto::CommandAt {
-                command: DeviceCommandDto::RequestSettings,
+                command: DeviceCommand::RequestSettings,
                 monotonic_ms: MonotonicMillisDto {
                     milliseconds: 2_026,
                 },
@@ -1302,7 +1302,7 @@ fn outstanding_config_refresh_blocks_mutation_and_missing_reads_are_not_retried(
         .ingest(
             &token,
             &SessionInputDto::CommandAt {
-                command: DeviceCommandDto::RequestSettings,
+                command: DeviceCommand::RequestSettings,
                 monotonic_ms: MonotonicMillisDto { milliseconds: 22 },
             },
         )

@@ -521,7 +521,7 @@ fn decorate_battery_outputs(
 #[cfg(test)]
 mod tests {
     use cutout_core::{
-        Capabilities, CommandKindDto, ControlRefusalDto, ControlRefusalReasonDto, DeviceCommandDto,
+        Capabilities, CommandKind, ControlRefusalDto, ControlRefusalReasonDto, DeviceCommand,
         LinkInfo, MonotonicMillisDto, MonotonicTimestamp, ParserDiagnosticCountDto,
         RideOperatingStateDto, SafetyClassDto, SessionEventDto, SessionInputDto, SessionOutputDto,
         TransportActionDto, TransportWriteLimit, TransportWriteLimitDto,
@@ -946,7 +946,7 @@ mod tests {
         });
         let _ = session.drain_outputs();
 
-        session.ingest(&SessionInputDto::Command(DeviceCommandDto::RequestIdentity));
+        session.ingest(&SessionInputDto::Command(DeviceCommand::RequestIdentity));
 
         assert!(session.drain_outputs().iter().any(|output| matches!(
             output,
@@ -959,9 +959,9 @@ mod tests {
     fn concrete_aero_session_refuses_generic_lights_without_a_verified_frame() {
         let mut session = ConcreteAeroBenignControlSession::new();
 
-        let result = session.ingest_checked(&SessionInputDto::Command(
-            DeviceCommandDto::SetLights(cutout_core::LightStateDto::On),
-        ));
+        let result = session.ingest_checked(&SessionInputDto::Command(DeviceCommand::SetLights(
+            cutout_core::LightState::On,
+        )));
 
         assert!(!result.outputs.iter().any(|output| matches!(
             output,
@@ -979,9 +979,9 @@ mod tests {
         assert!(!session.arm_settings_writes(RideOperatingStateDto::Riding, Some(501), 11));
 
         let result = session.ingest_checked(&SessionInputDto::Command(
-            DeviceCommandDto::InvokeAction(cutout_core::DeviceActionRequestDto {
-                id: cutout_core::DeviceActionIdDto::GyroCalibration,
-                step: cutout_core::DeviceActionStepDto::PrepareGyroCalibration,
+            DeviceCommand::InvokeAction(cutout_core::DeviceActionRequest {
+                id: cutout_core::DeviceActionId::GyroCalibration,
+                step: cutout_core::DeviceActionStep::PrepareGyroCalibration,
             }),
         ));
 
@@ -989,7 +989,7 @@ mod tests {
             result.error,
             Some(ConcreteSessionErrorDto::CommandRefused {
                 refusal: ControlRefusalDto {
-                    command: CommandKindDto::GyroCalibration,
+                    command: CommandKind::GyroCalibration,
                     safety_class: SafetyClassDto::StationaryOnly,
                     reason: ControlRefusalReasonDto::MissingArm,
                 }
@@ -1032,9 +1032,9 @@ mod tests {
         });
         assert!(!session.arm_settings_writes(RideOperatingStateDto::Parked, Some(0), 60_000));
         let result = session.ingest_checked(&SessionInputDto::Command(
-            DeviceCommandDto::InvokeAction(cutout_core::DeviceActionRequestDto {
-                id: cutout_core::DeviceActionIdDto::GyroCalibration,
-                step: cutout_core::DeviceActionStepDto::PrepareGyroCalibration,
+            DeviceCommand::InvokeAction(cutout_core::DeviceActionRequest {
+                id: cutout_core::DeviceActionId::GyroCalibration,
+                step: cutout_core::DeviceActionStep::PrepareGyroCalibration,
             }),
         ));
         assert!(result.error.is_some());
@@ -1104,9 +1104,9 @@ mod tests {
     fn concrete_falcon_session_maps_set_lights_to_control_write() {
         let mut session = ConcreteFalconBenignControlSession::new();
 
-        let result = session.ingest_checked(&SessionInputDto::Command(
-            DeviceCommandDto::SetLights(cutout_core::LightStateDto::Off),
-        ));
+        let result = session.ingest_checked(&SessionInputDto::Command(DeviceCommand::SetLights(
+            cutout_core::LightState::Off,
+        )));
 
         assert_eq!(result.error, None);
         assert!(result.outputs.iter().any(|output| matches!(
@@ -1138,7 +1138,7 @@ mod tests {
             max_write_len: None,
         });
         session.ingest(&SessionInputDto::CommandAt {
-            command: DeviceCommandDto::RequestTelemetry,
+            command: DeviceCommand::RequestTelemetry,
             monotonic_ms: ms(1),
         });
         let query = session
@@ -1242,10 +1242,10 @@ mod tests {
         });
         let _ = session.drain_outputs();
 
-        let result = session.ingest_checked(&SessionInputDto::Command(DeviceCommandDto::SoundHorn));
+        let result = session.ingest_checked(&SessionInputDto::Command(DeviceCommand::SoundHorn));
 
         let expected_refusal = ControlRefusalDto {
-            command: CommandKindDto::SoundHorn,
+            command: CommandKind::SoundHorn,
             safety_class: SafetyClassDto::BenignControl,
             reason: ControlRefusalReasonDto::UnsupportedCommand,
         };

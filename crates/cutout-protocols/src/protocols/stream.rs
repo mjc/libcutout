@@ -202,54 +202,54 @@ impl<const CAP: usize> BoundedStreamBuffer<CAP> {
             }
         }
     }
-}
-
-/// Advances a fixed-capacity header-synced, length-terminated byte-by-byte frame buffer.
-///
-/// While `buffer.len() < prefix_len`, each byte is validated via `matches_prefix(index, byte)`;
-/// on mismatch the buffer clears and restarts if `matches_prefix(0, byte)` holds. Once the
-/// prefix is buffered, `expected_len(buffer)` supplies the total frame length (returning
-/// `Err(invalid_error)` if it exceeds `CAP`). When `buffer.len() >= len`, `parse(buffer, len)`
-/// runs and the buffer is cleared.
-pub(crate) fn feed_prefix_frame_byte<const CAP: usize, T, E>(
-    buffer: &mut ArrayVec<u8, CAP>,
-    byte: u8,
-    prefix_len: usize,
-    invalid_error: E,
-    matches_prefix: impl Fn(usize, u8) -> bool,
-    expected_len: impl Fn(&[u8]) -> Option<usize>,
-    parse: impl FnOnce(&[u8], usize) -> Option<T>,
-) -> Result<Option<T>, E> {
-    let len = buffer.len();
-    if len < prefix_len {
-        if matches_prefix(len, byte) {
-            let _ = buffer.try_push(byte);
-        } else {
-            buffer.clear();
-            if matches_prefix(0, byte) {
-                let _ = buffer.try_push(byte);
+    /// Advances this header-synced, length-terminated byte-by-byte frame buffer.
+    ///
+    /// While fewer than `prefix_len` bytes are buffered, each byte is validated via
+    /// `matches_prefix(index, byte)`; on mismatch the buffer clears and restarts if
+    /// `matches_prefix(0, byte)` holds. Once the prefix is buffered, `expected_len(buffer)`
+    /// supplies the total frame length (returning `Err(invalid_error)` if it exceeds `CAP`).
+    /// When the buffer holds at least `target_len` bytes, `parse(buffer, target_len)` runs
+    /// and the buffer is cleared.
+    pub(crate) fn feed_prefix_frame_byte<T, E>(
+        &mut self,
+        byte: u8,
+        prefix_len: usize,
+        invalid_error: E,
+        matches_prefix: impl Fn(usize, u8) -> bool,
+        expected_len: impl Fn(&[u8]) -> Option<usize>,
+        parse: impl FnOnce(&[u8], usize) -> Option<T>,
+    ) -> Result<Option<T>, E> {
+        let len = self.bytes.len();
+        if len < prefix_len {
+            if matches_prefix(len, byte) {
+                let _ = self.bytes.try_push(byte);
+            } else {
+                self.bytes.clear();
+                if matches_prefix(0, byte) {
+                    let _ = self.bytes.try_push(byte);
+                }
             }
+            return Ok(None);
         }
-        return Ok(None);
-    }
 
-    let _ = buffer.try_push(byte);
-    let Some(target_len) = expected_len(buffer.as_slice()) else {
-        return Ok(None);
-    };
-    if target_len > CAP {
-        buffer.clear();
-        return Err(invalid_error);
-    }
-    if buffer.len() < target_len {
-        return Ok(None);
-    }
+        let _ = self.bytes.try_push(byte);
+        let Some(target_len) = expected_len(self.bytes.as_slice()) else {
+            return Ok(None);
+        };
+        if target_len > CAP {
+            self.bytes.clear();
+            return Err(invalid_error);
+        }
+        if self.bytes.len() < target_len {
+            return Ok(None);
+        }
 
-    let parsed = parse(buffer.as_slice(), target_len);
-    buffer.clear();
-    match parsed {
-        Some(frame) => Ok(Some(frame)),
-        None => Err(invalid_error),
+        let parsed = parse(self.bytes.as_slice(), target_len);
+        self.bytes.clear();
+        match parsed {
+            Some(frame) => Ok(Some(frame)),
+            None => Err(invalid_error),
+        }
     }
 }
 

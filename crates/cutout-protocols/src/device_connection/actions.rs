@@ -97,7 +97,7 @@ impl DeviceConnectionSession {
             .ingest_validated(
                 token,
                 &cutout_core::SessionInputDto::CommandAt {
-                    command: command.into(),
+                    command,
                     monotonic_ms: cutout_core::MonotonicMillisDto {
                         milliseconds: at.get(),
                     },

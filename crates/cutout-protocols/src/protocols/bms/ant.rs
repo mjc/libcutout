@@ -18,6 +18,7 @@ use crate::protocols::bms::{
     MAX_STANDALONE_BMS_CELLS, MAX_STANDALONE_BMS_TEMPERATURES, StandaloneBmsSnapshot,
     current_from_positive_charge_milliamps,
 };
+use crate::protocols::stream::BoundedStreamBuffer;
 use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
 use crate::wire_crc::{crc16_modbus, crc16_modbus_le_bytes};
 
@@ -76,23 +77,19 @@ pub enum AntFrameError {
 /// Streaming byte-by-byte ANT BMS frame reassembler.
 #[derive(Clone, Debug, Default)]
 pub struct AntFrameReassembler {
-    buffer: ArrayVec<u8, ANT_MAX_LEN>,
+    buffer: BoundedStreamBuffer<ANT_MAX_LEN>,
 }
 
 impl AntFrameReassembler {
     /// Clears any buffered partial frame.
     pub fn reset(&mut self) {
-        self.buffer.clear();
+        self.buffer.reset();
     }
 
     /// Returns whether partial frame bytes are currently buffered.
     #[must_use]
     pub fn buffer_state(&self) -> NotificationBufferState {
-        if self.buffer.is_empty() {
-            NotificationBufferState::Empty
-        } else {
-            NotificationBufferState::Buffered
-        }
+        self.buffer.buffer_state()
     }
 
     /// Feeds one byte and returns a validated [`AntFrame`] when complete.
@@ -101,8 +98,7 @@ impl AntFrameReassembler {
     ///
     /// Returns [`AntFrameError::InvalidFrame`] if a completed frame fails length, tail, or CRC validation.
     pub fn feed_byte(&mut self, byte: u8) -> Result<Option<AntFrame>, AntFrameError> {
-        crate::protocols::stream::feed_prefix_frame_byte(
-            &mut self.buffer,
+        self.buffer.feed_prefix_frame_byte(
             byte,
             ANT_HEAD.len(),
             AntFrameError::InvalidFrame,
