@@ -10,11 +10,9 @@ public typealias DeviceSettingsSnapshot = CutoutMobileFFI.MobileDeviceSettingsSn
 public typealias DeviceSettingsDescriptorSnapshot = CutoutMobileFFI.MobileSettingsDescriptorSnapshotDto
 public typealias DeviceSettingSubmissionError = CutoutMobileFFI.MobileDeviceSettingRequestError
 public typealias DeviceSettingControl = CutoutMobileFFI.MobileSettingControlDto
-public typealias DeviceSettingChoice = CutoutMobileFFI.MobileSettingChoiceDto
 public typealias DeviceSettingGroup = CutoutMobileFFI.MobileSettingGroupDto
 public typealias DeviceSettingAccess = CutoutMobileFFI.MobileSettingAccessDto
 public typealias DeviceSettingStatus = CutoutMobileFFI.MobileSettingStatusDto
-public typealias DeviceSettingEvidence = CutoutMobileFFI.MobileSettingEvidenceDto
 public typealias DeviceSettingUnit = CutoutMobileFFI.MobileSettingUnitDto
 public typealias DeviceSettingApplyEffect = CutoutMobileFFI.MobileSettingApplyEffectDto
 public typealias DeviceSettingValueSource = CutoutMobileFFI.MobileSettingValueSourceDto
@@ -23,11 +21,7 @@ public typealias DeviceActionID = CutoutMobileFFI.MobileDeviceActionIdDto
 public typealias DeviceActionDescriptor = CutoutMobileFFI.MobileDeviceActionDescriptorDto
 public typealias DeviceActionDescriptors = CutoutMobileFFI.MobileDeviceActionDescriptorsDto
 public typealias DeviceActionSnapshot = CutoutMobileFFI.MobileDeviceActionSnapshotDto
-public typealias DeviceActionsSnapshot = CutoutMobileFFI.MobileDeviceActionsSnapshotDto
-public typealias DeviceActionProgress = CutoutMobileFFI.MobileDeviceActionProgressDto
 public typealias DeviceActionStatus = CutoutMobileFFI.MobileDeviceActionStatusDto
-public typealias DeviceActionNextStep = CutoutMobileFFI.MobileDeviceActionNextStepDto
-public typealias DeviceActionStep = CutoutMobileFFI.MobileDeviceActionStepDto
 public typealias DeviceActionSubmissionError = CutoutMobileFFI.MobileDeviceActionSubmissionError
 
 extension DeviceSettingsDescriptorSnapshot {

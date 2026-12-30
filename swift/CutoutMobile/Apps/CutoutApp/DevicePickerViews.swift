@@ -168,19 +168,7 @@ struct DevicePickerView: View {
     }
 
     private var bluetoothRecoveryCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HorizonSectionLabel("Bluetooth access")
-            HorizonInfoBox(
-                localizedAppText(
-                    connectionPhase == .bluetoothPermissionDenied
-                        ? "picker.announcement.bluetooth_permission_denied"
-                        : "picker.announcement.bluetooth_unavailable"
-                )
-            )
-            HorizonPrimaryButton(localizedAppText("ride_map.review_permissions"), action: onOpenPermissions)
-                .accessibilityIdentifier("picker.bluetooth.review-permissions")
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        BluetoothRecoveryCard(connectionPhase: connectionPhase, onOpenPermissions: onOpenPermissions)
     }
 
     private func lastConnectedHeroCard(vehicle: MobileGarageVehicleDto) -> some View {
@@ -788,6 +776,15 @@ struct NearbyVehicleScanView: View {
     }
 
     private var bluetoothRecoveryCard: some View {
+        BluetoothRecoveryCard(connectionPhase: connectionPhase, onOpenPermissions: onOpenPermissions)
+    }
+}
+
+private struct BluetoothRecoveryCard: View {
+    let connectionPhase: SessionConnectionPhase?
+    let onOpenPermissions: () -> Void
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HorizonSectionLabel("Bluetooth access")
             HorizonInfoBox(

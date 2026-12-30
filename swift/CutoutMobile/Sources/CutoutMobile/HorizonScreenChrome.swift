@@ -279,62 +279,6 @@ public struct HorizonInputBox<Content: View>: View {
 
 public enum HorizonVehicle: String, CaseIterable, Sendable { case euc, onewheel, skateboard, scooter, ebike, emoto }
 
-public struct HorizonVehicleGlyph: View {
-    public let vehicle: HorizonVehicle
-    public init(_ vehicle: HorizonVehicle) { self.vehicle = vehicle }
-    public var body: some View {
-        Canvas { context, size in
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let color = RideHorizonTheme.peach
-            context.fill(
-                Path(
-                    ellipseIn: CGRect(
-                        x: center.x - size.width * 0.34, y: center.y - size.height * 0.34, width: size.width * 0.68,
-                        height: size.height * 0.68)), with: .color(color.opacity(0.14)))
-            var path = Path()
-            switch vehicle {
-            case .euc:
-                path.addEllipse(in: CGRect(x: center.x - 8, y: center.y - 13, width: 16, height: 26))
-                path.move(to: CGPoint(x: center.x, y: center.y - 8))
-                path.addLine(to: CGPoint(x: center.x, y: center.y + 8))
-            case .onewheel:
-                path.addEllipse(in: CGRect(x: center.x - 5, y: center.y - 13, width: 10, height: 26))
-                path.move(to: CGPoint(x: center.x - 12, y: center.y))
-                path.addLine(to: CGPoint(x: center.x + 12, y: center.y))
-            case .skateboard:
-                path.addRoundedRect(
-                    in: CGRect(x: center.x - 15, y: center.y - 5, width: 30, height: 10),
-                    cornerSize: CGSize(width: 5, height: 5))
-                path.addEllipse(in: CGRect(x: center.x - 11, y: center.y + 5, width: 5, height: 5))
-                path.addEllipse(in: CGRect(x: center.x + 6, y: center.y + 5, width: 5, height: 5))
-            case .scooter:
-                path.move(to: CGPoint(x: center.x - 12, y: center.y + 8))
-                path.addLine(to: CGPoint(x: center.x + 9, y: center.y + 8))
-                path.addLine(to: CGPoint(x: center.x + 5, y: center.y - 9))
-                path.addLine(to: CGPoint(x: center.x + 12, y: center.y - 9))
-                path.addEllipse(in: CGRect(x: center.x - 15, y: center.y + 7, width: 6, height: 6))
-                path.addEllipse(in: CGRect(x: center.x + 7, y: center.y + 7, width: 6, height: 6))
-            case .ebike, .emoto:
-                path.addEllipse(in: CGRect(x: center.x - 15, y: center.y + 2, width: 12, height: 12))
-                path.addEllipse(in: CGRect(x: center.x + 4, y: center.y + 2, width: 12, height: 12))
-                path.move(to: CGPoint(x: center.x - 9, y: center.y + 8))
-                path.addLine(to: CGPoint(x: center.x - 1, y: center.y - 5))
-                path.addLine(to: CGPoint(x: center.x + 9, y: center.y + 8))
-                path.addLine(to: CGPoint(x: center.x - 9, y: center.y + 8))
-                path.move(to: CGPoint(x: center.x - 1, y: center.y - 5))
-                path.addLine(to: CGPoint(x: center.x + 5, y: center.y - 8))
-                if vehicle == .emoto {
-                    path.addRoundedRect(
-                        in: CGRect(x: center.x - 3, y: center.y - 11, width: 11, height: 9),
-                        cornerSize: CGSize(width: 3, height: 3))
-                }
-            }
-            context.stroke(
-                path, with: .color(color), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-        }.frame(width: 56, height: 56).accessibilityHidden(true)
-    }
-}
-
 public struct HorizonScreenCanvasModifier: ViewModifier {
     public init() {}
     public func body(content: Content) -> some View {

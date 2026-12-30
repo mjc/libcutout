@@ -469,6 +469,15 @@ public struct MobileRideMapCameraRegion: Equatable, Hashable, Sendable {
         self.latitudeSpanDegrees = latitudeSpanDegrees
         self.longitudeSpanDegrees = longitudeSpanDegrees
     }
+
+    fileprivate init(_ dto: MobileRideMapCameraRegionDto) {
+        self.init(
+            centerLatitudeDegrees: dto.centerLatitudeDegrees,
+            centerLongitudeDegrees: dto.centerLongitudeDegrees,
+            latitudeSpanDegrees: dto.latitudeSpanDegrees,
+            longitudeSpanDegrees: dto.longitudeSpanDegrees
+        )
+    }
 }
 
 public struct MobileRideMapRouteProjection: Equatable, Hashable, Sendable {
@@ -798,23 +807,19 @@ public struct MobileRideMapHistoryContextBudget: Equatable, Hashable, Sendable {
 
 /// Rust-owned bounds shared by every mobile map presentation.
 public struct MobileRideMapLimits: Equatable, Hashable, Sendable {
-    public let liveTailPointLimit: UInt32
-    public let historyPreviewPointLimit: UInt32
-    public let historyPageLimit: UInt32
-    public let historyContextMaxRoutes: UInt32
-    public let historyContextPerRouteBudget: UInt32
-    public let historyContextTotalPointBudget: UInt32
-    public let historyRecentWindowMilliseconds: UInt64
+    private let dto: MobileRideMapLimitsDto
 
     fileprivate init(_ dto: MobileRideMapLimitsDto) {
-        liveTailPointLimit = dto.liveTailPointLimit
-        historyPreviewPointLimit = dto.historyPreviewPointLimit
-        historyPageLimit = dto.historyPageLimit
-        historyContextMaxRoutes = dto.historyContextMaxRoutes
-        historyContextPerRouteBudget = dto.historyContextPerRouteBudget
-        historyContextTotalPointBudget = dto.historyContextTotalPointBudget
-        historyRecentWindowMilliseconds = dto.historyRecentWindowMilliseconds
+        self.dto = dto
     }
+
+    public var liveTailPointLimit: UInt32 { dto.liveTailPointLimit }
+    public var historyPreviewPointLimit: UInt32 { dto.historyPreviewPointLimit }
+    public var historyPageLimit: UInt32 { dto.historyPageLimit }
+    public var historyContextMaxRoutes: UInt32 { dto.historyContextMaxRoutes }
+    public var historyContextPerRouteBudget: UInt32 { dto.historyContextPerRouteBudget }
+    public var historyContextTotalPointBudget: UInt32 { dto.historyContextTotalPointBudget }
+    public var historyRecentWindowMilliseconds: UInt64 { dto.historyRecentWindowMilliseconds }
 
     public static var rustOwned: Self {
         Self(mobileRideMapLimits())
@@ -2227,22 +2232,8 @@ public final class MobileRideMapState: @unchecked Sendable {
             canonicalEndSequence: projection.canonicalEndSequence,
             canonicalStartVisible: projection.canonicalStartVisible,
             canonicalEndVisible: projection.canonicalEndVisible,
-            cameraRegion: projection.cameraRegion.map {
-                MobileRideMapCameraRegion(
-                    centerLatitudeDegrees: $0.centerLatitudeDegrees,
-                    centerLongitudeDegrees: $0.centerLongitudeDegrees,
-                    latitudeSpanDegrees: $0.latitudeSpanDegrees,
-                    longitudeSpanDegrees: $0.longitudeSpanDegrees
-                )
-            },
-            canonicalCameraRegion: projection.canonicalCameraRegion.map {
-                MobileRideMapCameraRegion(
-                    centerLatitudeDegrees: $0.centerLatitudeDegrees,
-                    centerLongitudeDegrees: $0.centerLongitudeDegrees,
-                    latitudeSpanDegrees: $0.latitudeSpanDegrees,
-                    longitudeSpanDegrees: $0.longitudeSpanDegrees
-                )
-            },
+            cameraRegion: projection.cameraRegion.map(MobileRideMapCameraRegion.init),
+            canonicalCameraRegion: projection.canonicalCameraRegion.map(MobileRideMapCameraRegion.init),
             presence: map(projection.routePresence),
             speedColoredSegments: projection.speedColoredSegments
         )

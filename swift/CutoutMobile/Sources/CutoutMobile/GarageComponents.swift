@@ -214,9 +214,7 @@ public struct GarageVehicleSilhouette: View {
 /// Reusable garage card displaying saved vehicle identity, odometer, saved battery age,
 /// fixed-height trailing connection slot, and a compact rename/remove menu.
 public struct GarageVehicleCard: View {
-    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ResolvedRideCockpitPalette private var palette
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public let vehicle: MobileGarageVehicleDto
@@ -258,15 +256,6 @@ public struct GarageVehicleCard: View {
         self.onRename = onRename
         self.onRemove = onRemove
         self.onEdit = onEdit
-    }
-
-    private var palette: RideCockpitPaletteTokens {
-        environmentPalette
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
     }
 
     private var trimmedNickname: String? {

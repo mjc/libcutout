@@ -53,6 +53,10 @@ public struct MonotonicMilliseconds: Equatable, Hashable, Sendable {
         self.rawValue = rawValue
     }
 
+    fileprivate init(_ dto: MobileMonotonicMillisDto) {
+        self.rawValue = dto.milliseconds
+    }
+
     public func elapsed(since start: Self) -> Self {
         Self(rawValue >= start.rawValue ? rawValue - start.rawValue : 0)
     }
@@ -1077,54 +1081,57 @@ public struct ChargeTimeEstimate: Equatable, Hashable, Sendable {
 }
 
 public struct ChargeEstimateState: Equatable, Hashable, Sendable {
-    public let kind: ChargeEstimateStateKind
-    public let estimate: ChargeTimeEstimate?
-    public let voltageSag: ChargeVoltageSagEstimate?
-    public let unavailableReason: ChargeEstimateUnavailableReason?
-    public let error: ChargeEstimateError?
-    public let resetReason: ChargeEstimateResetReason?
-    public let samples: UInt16
-    public let observedFor: ChargeEstimateDuration
+    private let dto: MobileChargeEstimateStateDto
 
     init(_ dto: MobileChargeEstimateStateDto) {
-        self.voltageSag = dto.voltageSag.map(ChargeVoltageSagEstimate.init)
-        self.resetReason = dto.resetReason.map(ChargeEstimateResetReason.init)
+        self.dto = dto
+    }
 
-        var kind: ChargeEstimateStateKind
-        var estimate: ChargeTimeEstimate?
-        var unavailableReason: ChargeEstimateUnavailableReason?
-        var error: ChargeEstimateError?
-        var samples: UInt16 = 0
-        var observedForMilliseconds: UInt64 = 0
-
+    public var kind: ChargeEstimateStateKind {
         switch dto.phase {
-        case .full:
-            kind = .full
-        case .balancing:
-            kind = .balancing
-        case .collectingSamples(let phaseSamples, let phaseObservedFor):
-            kind = .collectingSamples
-            samples = phaseSamples
-            observedForMilliseconds = phaseObservedFor.milliseconds
-        case .available(let phaseEstimate):
-            kind = .available
-            estimate = ChargeTimeEstimate(phaseEstimate)
-        case .unavailable(let phaseReason):
-            kind = .unavailable
-            unavailableReason = ChargeEstimateUnavailableReason(phaseReason)
-        case .stale:
-            kind = .stale
-        case .failed(let phaseError):
-            kind = .failed
-            error = ChargeEstimateError(phaseError)
+        case .full: .full
+        case .balancing: .balancing
+        case .collectingSamples: .collectingSamples
+        case .available: .available
+        case .unavailable: .unavailable
+        case .stale: .stale
+        case .failed: .failed
         }
+    }
 
-        self.kind = kind
-        self.estimate = estimate
-        self.unavailableReason = unavailableReason
-        self.error = error
-        self.samples = samples
-        self.observedFor = ChargeEstimateDuration(MobileDurationDto(milliseconds: observedForMilliseconds))
+    public var estimate: ChargeTimeEstimate? {
+        guard case .available(let phaseEstimate) = dto.phase else { return nil }
+        return ChargeTimeEstimate(phaseEstimate)
+    }
+
+    public var voltageSag: ChargeVoltageSagEstimate? {
+        dto.voltageSag.map(ChargeVoltageSagEstimate.init)
+    }
+
+    public var unavailableReason: ChargeEstimateUnavailableReason? {
+        guard case .unavailable(let reason) = dto.phase else { return nil }
+        return ChargeEstimateUnavailableReason(reason)
+    }
+
+    public var error: ChargeEstimateError? {
+        guard case .failed(let error) = dto.phase else { return nil }
+        return ChargeEstimateError(error)
+    }
+
+    public var resetReason: ChargeEstimateResetReason? {
+        dto.resetReason.map(ChargeEstimateResetReason.init)
+    }
+
+    public var samples: UInt16 {
+        guard case .collectingSamples(let samples, _) = dto.phase else { return 0 }
+        return samples
+    }
+
+    public var observedFor: ChargeEstimateDuration {
+        guard case .collectingSamples(_, let observedFor) = dto.phase else {
+            return ChargeEstimateDuration(MobileDurationDto(milliseconds: 0))
+        }
+        return ChargeEstimateDuration(observedFor)
     }
 
     #if DEBUG && targetEnvironment(simulator)
@@ -1333,31 +1340,6 @@ public struct FaultHistoryReadback: Equatable, Hashable, Sendable {
             self = .unavailable()
         case .unsupported:
             self = .unsupported()
-        }
-    }
-}
-
-public enum LightState: Equatable, Hashable, Sendable {
-    case off
-    case on
-    case strobe
-
-    fileprivate init(_ dto: MobileLightStateDto) {
-        switch dto {
-        case .off:
-            self = .off
-        case .on:
-            self = .on
-        case .strobe:
-            self = .strobe
-        }
-    }
-
-    fileprivate var dto: MobileLightStateDto {
-        switch self {
-        case .off: .off
-        case .on: .on
-        case .strobe: .strobe
         }
     }
 }
@@ -1601,11 +1583,9 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
 
     init(_ dto: MobileTelemetrySnapshotDto, chargeEstimate: ChargeEstimateState?) {
         self.init(
-            at: dto.atMs.map { MonotonicMilliseconds($0.milliseconds) },
+            at: dto.atMs.map(MonotonicMilliseconds.init),
             speed: dto.speed?.value,
-            speedObservedAt: dto.speedObservedAtMs.map {
-                MonotonicMilliseconds($0.milliseconds)
-            },
+            speedObservedAt: dto.speedObservedAtMs.map(MonotonicMilliseconds.init),
             speedSource: dto.speed?.source,
             speedQuality: dto.speed?.quality,
             operatingState: dto.operatingState,
@@ -1616,53 +1596,37 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             ebikeAssistLevel: dto.ebikeAssistLevel.flatMap { reading in
                 reading.source == .reported ? reading.value.value : nil
             },
-            ebikeAssistLevelObservedAt: dto.ebikeAssistLevelObservedAtMs.map {
-                MonotonicMilliseconds($0.milliseconds)
-            },
+            ebikeAssistLevelObservedAt: dto.ebikeAssistLevelObservedAtMs.map(MonotonicMilliseconds.init),
             ebikeAssistLevelSource: dto.ebikeAssistLevel?.source,
             ebikeAssistLevelQuality: dto.ebikeAssistLevel?.quality,
             voltage: dto.voltage?.value,
             batteryCurrent: dto.batteryCurrent?.value,
-            batteryCurrentObservedAt: dto.batteryCurrentObservedAtMs.map {
-                MonotonicMilliseconds($0.milliseconds)
-            },
-            voltageObservedAt: dto.voltageObservedAtMs.map {
-                MonotonicMilliseconds($0.milliseconds)
-            },
-            pwmObservedAt: dto.pwmObservedAtMs.map {
-                MonotonicMilliseconds($0.milliseconds)
-            },
+            batteryCurrentObservedAt: dto.batteryCurrentObservedAtMs.map(MonotonicMilliseconds.init),
+            voltageObservedAt: dto.voltageObservedAtMs.map(MonotonicMilliseconds.init),
+            pwmObservedAt: dto.pwmObservedAtMs.map(MonotonicMilliseconds.init),
             motorCurrent: dto.motorCurrent?.value,
             power: dto.power?.value,
             powerDomain: dto.powerDomain,
-            powerObservedAt: dto.powerObservedAtMs.map {
-                MonotonicMilliseconds($0.milliseconds)
-            },
+            powerObservedAt: dto.powerObservedAtMs.map(MonotonicMilliseconds.init),
             reportedPowerFallback: dto.power.flatMap {
                 dto.powerDomain == .batteryPack && $0.source == .reported ? $0.value : nil
             },
             reportedPowerFallbackObservedAt: dto.powerDomain == .batteryPack && dto.power?.source == .reported
-                ? dto.powerObservedAtMs.map { MonotonicMilliseconds($0.milliseconds) } : nil,
+                ? dto.powerObservedAtMs.map(MonotonicMilliseconds.init) : nil,
             powerFlow: dto.powerFlow,
             voltageSag: chargeEstimate?.voltageSag.map {
                 VoltageDelta(value: $0.deltaMillivolts)
             } ?? dto.voltageSag?.value,
             controllerTemperature: dto.controllerTemperature?.value,
-            controllerTemperatureObservedAt: dto.controllerTemperatureObservedAtMs.map {
-                MonotonicMilliseconds($0.milliseconds)
-            },
+            controllerTemperatureObservedAt: dto.controllerTemperatureObservedAtMs.map(MonotonicMilliseconds.init),
             controllerTemperatureSource: dto.controllerTemperature?.source,
             controllerTemperatureQuality: dto.controllerTemperature?.quality,
             motorTemperature: dto.motorTemperature?.value,
-            motorTemperatureObservedAt: dto.motorTemperatureObservedAtMs.map {
-                MonotonicMilliseconds($0.milliseconds)
-            },
+            motorTemperatureObservedAt: dto.motorTemperatureObservedAtMs.map(MonotonicMilliseconds.init),
             motorTemperatureSource: dto.motorTemperature?.source,
             motorTemperatureQuality: dto.motorTemperature?.quality,
             batteryTemperature: dto.batteryTemperature?.value,
-            batteryTemperatureObservedAt: dto.batteryTemperatureObservedAtMs.map {
-                MonotonicMilliseconds($0.milliseconds)
-            },
+            batteryTemperatureObservedAt: dto.batteryTemperatureObservedAtMs.map(MonotonicMilliseconds.init),
             batteryTemperatureSource: dto.batteryTemperature?.source,
             batteryTemperatureQuality: dto.batteryTemperature?.quality,
             pwm: dto.pwm,
@@ -1673,24 +1637,14 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             balanceAngle: dto.balanceAngle?.value,
             roll: dto.roll?.value,
             footpad: dto.footpad.map(FootpadTelemetry.init),
-            footpadContactObservedAt: dto.footpadContactObservedAtMs.map {
-                MonotonicMilliseconds($0.milliseconds)
-            },
-            footpadAdc1ObservedAt: dto.footpadAdc1ObservedAtMs.map {
-                MonotonicMilliseconds($0.milliseconds)
-            },
-            footpadAdc2ObservedAt: dto.footpadAdc2ObservedAtMs.map {
-                MonotonicMilliseconds($0.milliseconds)
-            },
+            footpadContactObservedAt: dto.footpadContactObservedAtMs.map(MonotonicMilliseconds.init),
+            footpadAdc1ObservedAt: dto.footpadAdc1ObservedAtMs.map(MonotonicMilliseconds.init),
+            footpadAdc2ObservedAt: dto.footpadAdc2ObservedAtMs.map(MonotonicMilliseconds.init),
             packCapacityWh: dto.packCapacityWh,
             batteryLevelReported: dto.batteryLevelReported?.value,
-            batteryLevelReportedObservedAt: dto.batteryLevelReportedObservedAtMs.map {
-                MonotonicMilliseconds($0.milliseconds)
-            },
+            batteryLevelReportedObservedAt: dto.batteryLevelReportedObservedAtMs.map(MonotonicMilliseconds.init),
             batteryLevelEstimated: dto.batteryLevelEstimated?.value,
-            batteryLevelEstimatedObservedAt: dto.batteryLevelEstimatedObservedAtMs.map {
-                MonotonicMilliseconds($0.milliseconds)
-            },
+            batteryLevelEstimatedObservedAt: dto.batteryLevelEstimatedObservedAtMs.map(MonotonicMilliseconds.init),
             chargeMode: dto.chargeMode.map { ChargeMode($0.value) },
             chargeEstimate: chargeEstimate,
             riderDashboardProjection: mobileRiderDashboardProjection(snapshot: dto)
@@ -2581,195 +2535,6 @@ public enum ReadbackAvailability: Equatable, Hashable, Sendable {
         case .unsupported:
             self = .unsupported
         }
-    }
-}
-
-public struct ReadbackValue<Value: Equatable & Hashable & Sendable>: Equatable, Hashable, Sendable {
-    public let value: Value?
-    public let availability: ReadbackAvailability
-
-    private init(value: Value?, availability: ReadbackAvailability) {
-        self.value = value
-        self.availability = availability
-    }
-
-    public static func available(_ value: Value) -> Self {
-        Self(value: value, availability: .available)
-    }
-
-    public static var unavailable: Self {
-        Self(value: nil, availability: .unavailable)
-    }
-
-    public static var unsupported: Self {
-        Self(value: nil, availability: .unsupported)
-    }
-}
-
-public struct PedalMode: Equatable, Hashable, Sendable {
-    public enum Kind: Equatable, Hashable, Sendable {
-        case hard
-        case medium
-        case soft
-
-        public var displayName: String {
-            switch self {
-            case .hard:
-                "Hard"
-            case .medium:
-                "Medium"
-            case .soft:
-                "Soft"
-            }
-        }
-    }
-
-    public enum Value: Equatable, Hashable, Sendable {
-        case hardnessPercent(UInt8)
-        case documented(Kind)
-        case rawMode(UInt16)
-    }
-
-    public let value: Value
-
-    public var percent: UInt8? {
-        guard case .hardnessPercent(let percent) = value else {
-            return nil
-        }
-        return percent
-    }
-
-    public var rawMode: UInt16? {
-        guard case .rawMode(let rawMode) = value else {
-            return nil
-        }
-        return rawMode
-    }
-
-    public var documentedKind: Kind? {
-        guard case .documented(let kind) = value else {
-            return nil
-        }
-        return kind
-    }
-
-    public init(hardnessPercent: UInt8) {
-        self.value = .hardnessPercent(hardnessPercent)
-    }
-
-    public static func documented(_ kind: Kind) -> Self {
-        Self(value: .documented(kind))
-    }
-
-    public static func rawMode(_ value: UInt16) -> Self {
-        Self(value: .rawMode(value))
-    }
-
-    private init(value: Value) {
-        self.value = value
-    }
-}
-
-public struct RollAngle: Equatable, Hashable, Sendable {
-    public enum Kind: Equatable, Hashable, Sendable {
-        case low
-        case medium
-        case high
-
-        public var displayName: String {
-            switch self {
-            case .low:
-                "Low"
-            case .medium:
-                "Medium"
-            case .high:
-                "High"
-            }
-        }
-    }
-
-    public enum Value: Equatable, Hashable, Sendable {
-        case documented(Kind)
-        case rawAngle(UInt16)
-    }
-
-    public let value: Value
-
-    public var rawAngle: UInt16? {
-        guard case .rawAngle(let rawAngle) = value else {
-            return nil
-        }
-        return rawAngle
-    }
-
-    public var documentedKind: Kind? {
-        guard case .documented(let kind) = value else {
-            return nil
-        }
-        return kind
-    }
-
-    public static func documented(_ kind: Kind) -> Self {
-        Self(value: .documented(kind))
-    }
-
-    public static func rawAngle(_ value: UInt16) -> Self {
-        Self(value: .rawAngle(value))
-    }
-
-    private init(value: Value) {
-        self.value = value
-    }
-}
-
-public struct SpeedAlarmMode: Equatable, Hashable, Sendable {
-    public enum Kind: Equatable, Hashable, Sendable {
-        case both
-        case stageOneOnly
-        case off
-        case pwmTiltback
-
-        public var displayName: String {
-            switch self {
-            case .both:
-                "Both alarms"
-            case .stageOneOnly:
-                "Stage 1 only"
-            case .off:
-                "Off"
-            case .pwmTiltback:
-                "PWM tiltback"
-            }
-        }
-    }
-
-    public enum Value: Equatable, Hashable, Sendable {
-        case documented(Kind)
-        case rawMode(UInt16)
-    }
-
-    public let value: Value
-
-    public var rawMode: UInt16? {
-        guard case .rawMode(let rawMode) = value else { return nil }
-        return rawMode
-    }
-
-    public var documentedKind: Kind? {
-        guard case .documented(let kind) = value else { return nil }
-        return kind
-    }
-
-    public static func documented(_ kind: Kind) -> Self {
-        Self(value: .documented(kind))
-    }
-
-    public static func rawMode(_ value: UInt16) -> Self {
-        Self(value: .rawMode(value))
-    }
-
-    private init(value: Value) {
-        self.value = value
     }
 }
 
@@ -4764,95 +4529,6 @@ struct VoltageSagModelStore {
     }
 }
 
-public final class VescReadOnlyTransportSession: @unchecked Sendable {
-    private let inner: VescReadOnlySession
-    private let chargeEstimator = MobileChargeEstimator()
-
-    public init() {
-        self.inner = VescReadOnlySession()
-    }
-
-    public init(boardProfile: VescBoardProfile) {
-        self.inner = VescReadOnlySession.withBoardProfile(boardProfile: boardProfile)
-        chargeEstimator.configureVescBoardProfile(boardProfile: boardProfile)
-    }
-
-    public var diagnostics: ParserDiagnostics {
-        ParserDiagnostics(inner.diagnostics())
-    }
-
-    public var currentSnapshot: TelemetrySnapshot {
-        TelemetrySnapshot(inner.currentSnapshot(), chargeEstimate: chargeEstimate)
-    }
-
-    public var chargeEstimate: ChargeEstimateState {
-        ChargeEstimateState(chargeEstimator.currentState())
-    }
-
-    public func configureChargeEstimate(profile: ChargeEstimateProfile) {
-        chargeEstimator.configureProfile(profile: profile.dto)
-        refreshChargeEstimate(at: currentSnapshot.at ?? MonotonicMilliseconds(0))
-    }
-
-    public func clearChargeEstimateProfile() {
-        chargeEstimator.clearProfile()
-    }
-
-    public func linkUp(
-        at monotonicMilliseconds: MonotonicMilliseconds,
-        writeLimit: TransportWriteLimitBytes
-    ) throws -> [SessionAction] {
-        try step(.linkUp, at: monotonicMilliseconds, writeLimit: writeLimit)
-    }
-
-    public func ingestNotificationActions(
-        _ bytes: Data,
-        channel: Data,
-        at monotonicMilliseconds: MonotonicMilliseconds
-    ) throws -> [SessionAction] {
-        try step(.notification, at: monotonicMilliseconds, channel: channel, bytes: bytes)
-    }
-
-    fileprivate func tick(at monotonicMilliseconds: MonotonicMilliseconds) throws -> [SessionAction] {
-        try step(.tick, at: monotonicMilliseconds)
-    }
-    fileprivate func step(
-        _ kind: MobileSessionInputKindDto,
-        at monotonicMilliseconds: MonotonicMilliseconds,
-        writeLimit: TransportWriteLimitBytes? = nil,
-        channel: Data = Data(),
-        bytes: Data = Data()
-    ) throws -> [SessionAction] {
-        let result = inner.ingestChecked(
-            input: MobileSessionInputDto(
-                kind: kind,
-                monotonicMs: monotonicMilliseconds.dto,
-                maxWriteLen: writeLimit?.dto,
-                channel: channel,
-                bytes: bytes
-            ))
-        if let error = result.error {
-            throw CutoutSessionError(error)
-        }
-        let actions = result.outputs.map(SessionAction.init)
-        if kind == .linkDown {
-            chargeEstimator.reset()
-        } else {
-            refreshChargeEstimate(at: monotonicMilliseconds)
-        }
-        return actions
-    }
-
-    private func refreshChargeEstimate(at monotonicMilliseconds: MonotonicMilliseconds) {
-        _ = chargeEstimator.update(
-            input: MobileChargeEstimateInputDto(
-                at: monotonicMilliseconds.dto,
-                snapshot: inner.currentSnapshot(),
-                freshness: MobileDurationDto(milliseconds: 30_000)
-            ))
-    }
-}
-
 public struct BluetoothUuid: Equatable, Hashable, Sendable {
     public let bytes: Data
 
@@ -5051,13 +4727,6 @@ public struct CoreBluetoothTransportPlanner: Equatable, Hashable, Sendable {
             bytes[offset..<Swift.min(offset + chunkSize, bytes.count)]
         }.map(Data.init)
     }
-}
-
-public enum CoreBluetoothSessionEvent: Equatable, Hashable, Sendable {
-    case linkUp(at: MonotonicMilliseconds)
-    case notification(bytes: Data, channel: BluetoothUuid, at: MonotonicMilliseconds)
-    case tick(at: MonotonicMilliseconds)
-    case linkDown(at: MonotonicMilliseconds)
 }
 
 public struct CoreBluetoothSessionStep: Equatable, Hashable, Sendable {
@@ -5408,51 +5077,6 @@ public enum CoreBluetoothCentralAction: Equatable, Hashable, Sendable {
     case connect(peripheralIdentifier: CoreBluetoothPeripheralIdentifier)
     case discoverServices([BluetoothUuid])
     case discoverCharacteristics(service: BluetoothUuid, characteristics: [BluetoothUuid])
-}
-
-public struct CoreBluetoothCentralCoordinator: Equatable, Hashable, Sendable {
-    public let scanPolicy: CoreBluetoothScanPolicy
-    public let writeLimit: TransportWriteLimitBytes
-
-    public init(
-        scanPolicy: CoreBluetoothScanPolicy = .aeroFalcon,
-        writeLimit: TransportWriteLimitBytes
-    ) {
-        self.scanPolicy = scanPolicy
-        self.writeLimit = writeLimit
-    }
-
-    public func startScanning() -> CoreBluetoothCentralAction {
-        .scan(serviceUuids: scanPolicy.serviceUuids)
-    }
-
-    public func handleDiscovered(_ advertisement: CoreBluetoothAdvertisement) -> CoreBluetoothCentralAction? {
-        guard scanPolicy.matches(advertisement) else {
-            return nil
-        }
-        return .connect(peripheralIdentifier: advertisement.peripheralIdentifier)
-    }
-
-    public func discoverServices() -> CoreBluetoothCentralAction {
-        .discoverServices(scanPolicy.serviceUuids)
-    }
-
-    public func discoverCharacteristics(in inventory: CoreBluetoothGattInventory) -> [CoreBluetoothCentralAction] {
-        inventory.services
-            .filter { scanPolicy.serviceUuids.contains($0.uuid) }
-            .map { service in
-                .discoverCharacteristics(
-                    service: service.uuid,
-                    characteristics: service.characteristics.map(\.uuid)
-                )
-            }
-    }
-}
-
-extension CoreBluetoothScanPolicy {
-    fileprivate func matches(_ advertisement: CoreBluetoothAdvertisement) -> Bool {
-        !Set(serviceUuids).isDisjoint(with: advertisement.advertisedServiceUuids)
-    }
 }
 
 #if canImport(CoreBluetooth)

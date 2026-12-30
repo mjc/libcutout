@@ -249,12 +249,80 @@ struct DevicePickerRouteView: View {
     }
 }
 
+struct HorizonRideScreenConfiguration {
+    static let emptySessionPeaks = MobileRideSessionPeaksDto(
+        maxSpeedMmPerS: nil,
+        minHeadroomPermille: nil,
+        peakPwmPermille: nil,
+        startBatteryPercent: nil,
+        latestBatteryPercent: nil,
+        batteryUsedPercent: nil,
+        maxPowerMilliwatts: nil,
+        maxTemperatureMillicelsius: nil
+    )
+
+    var bmsSnapshot: BmsSnapshot? = nil
+    var displayPreferences: MobileRideDisplayPreferencesDto? = nil
+    var scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
+    var rideLayoutProjection: MobileHorizonRideLayoutProjectionDto? = nil
+    var efficiencyProjection: MobileRideEfficiencyProjectionDto? = nil
+    var operatingProjection: MobileHorizonOperatingProjectionDto? = nil
+    var headroomProjection: MobileHeadroomTraceProjectionDto? = nil
+    var sessionPeaks: MobileRideSessionPeaksDto = emptySessionPeaks
+    var rideDistanceMillimetres: UInt64? = nil
+    var isLoadingDisplayPreferences: Bool = false
+    var displayPreferencesLoadError: String? = nil
+    var displayPreferencesError: String? = nil
+    var forceTelemetryStale: Bool = false
+    var onRetryLoadDisplayPreferences: (() -> Void)? = nil
+    var onSaveDisplayPreferences: ((MobileRideDisplayPreferencesDto) -> Void)? = nil
+    var onSaveScenePreferences: ((MobileHorizonScenePreferencesDto) -> Void)? = nil
+}
+
 private struct HorizonCockpitIdentityKey: Hashable {
     let connectionGeneration: UInt64?
     let vehicleIdentifier: String?
     let resolvedVehicleKind: MobileVehicleKindDto
     let rideMode: MobileHorizonRideModeDto
     let isDemo: Bool
+}
+
+@MainActor
+private struct HorizonRideRouteContext {
+    let now: MonotonicMilliseconds
+    let rideLayoutProjection: MobileHorizonRideLayoutProjectionDto
+    let configuration: HorizonRideScreenConfiguration
+    let cockpitIdentityKey: HorizonCockpitIdentityKey
+}
+
+private struct HorizonRideRouteContainer<Content: View>: View {
+    let model: CutoutAppModel
+    let accessibilityIdentifier: String
+    let resolveContext: @MainActor (MonotonicMilliseconds) -> HorizonRideRouteContext
+    @ViewBuilder let content: (HorizonRideRouteContext) -> Content
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let context = resolveContext(model.currentMonotonicTime)
+            VStack(spacing: 0) {
+                if model.isDemoActive {
+                    DemoSessionHeaderStrip(
+                        isParked: model.isDemoParked,
+                        onToggleParked: { model.setDemoParked(!model.isDemoParked) },
+                        isCharging: model.isDemoCharging,
+                        onToggleCharging: model.demoSupportsCharging
+                            ? { model.setDemoCharging(!model.isDemoCharging) } : nil,
+                        onInjectDropout: { model.demoInjectDropout() },
+                        onExit: { model.exitDemoSession() }
+                    )
+                }
+                content(context)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(accessibilityIdentifier)
+            .rideUITestEnvironmentReadback()
+        }
+    }
 }
 
 struct EucRideRouteView: View {
@@ -285,118 +353,72 @@ struct EucRideRouteView: View {
     }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
-            let now = model.currentMonotonicTime
-            let currentState = rideState(at: now)
-            let projection = resolvedProjection(for: currentState, at: now)
-            let session = model.device.deviceSessionSnapshot
-            let identity = session?.identity
-            let vehicle = identity?.rideVehicle
-            let telemetryFresh =
-                !model.isDemoTelemetryLost
-                && currentState?.phase == .live
-                && currentState.map {
-                    $0.updateAge(at: now, staleAfter: RideTelemetryFreshnessPolicy.staleAfter).freshness == .fresh
-                } == true
-            let rideLayoutProjection = mobileResolveHorizonRideLayout(
-                input: MobileHorizonRideLayoutInputDto(
-                    connectionGeneration: session?.connection.token?.generation ?? 0,
-                    vehicleKind: vehicle?.vehicleKind ?? .unknown,
-                    isRefloatPackage: vehicle?.displayKind == .balanceVesc,
+        HorizonRideRouteContainer(
+            model: model,
+            accessibilityIdentifier: "dashboard.screen.eucRide",
+            resolveContext: { now in
+                let currentState = rideState(at: now)
+                let projection = HorizonRideRouteProjection.headroomProjection(
+                    model: model,
+                    hasCurrentHeadroom: currentState?.pwmHeadroomPermille != nil,
+                    fallbackPermille: currentState?.pwmHeadroomPermille,
+                    at: now
+                )
+                let session = model.device.deviceSessionSnapshot
+                let vehicle = session?.identity?.rideVehicle
+                let telemetryFresh =
+                    !model.isDemoTelemetryLost
+                    && currentState?.phase == .live
+                    && currentState.map {
+                        $0.updateAge(at: now, staleAfter: RideTelemetryFreshnessPolicy.staleAfter).freshness == .fresh
+                    } == true
+                return HorizonRideRouteProjection.routeContext(
+                    model: model,
+                    now: now,
+                    connectionGeneration: session?.connection.token?.generation,
+                    vehicle: vehicle,
+                    telemetry: currentState?.telemetry,
+                    telemetryFresh: telemetryFresh,
                     speedAvailable: HorizonRideRouteProjection.eucSpeedAvailable(
                         state: currentState,
                         aggregateIsFresh: telemetryFresh,
                         now: now
                     ),
-                    batteryAvailable: telemetryFresh
-                        && RideCockpitTelemetryFormatter.horizonBatteryReading(
-                            telemetry: currentState?.telemetry,
-                            now: now
-                        ) != nil,
                     headroomAvailable: telemetryFresh && projection.latestHeadroomPermille != nil
                         && !projection.isStale,
                     powerAvailable: telemetryFresh && currentState?.telemetry?.power != nil,
                     footpadAvailable: telemetryFresh && currentState?.telemetry?.footpad != nil,
-                    accelerationGuidance: currentState?.telemetry?.riderDashboardProjection.accelerationGuidance
-                )
-            )
-            VStack(spacing: 0) {
-                if model.isDemoActive {
-                    DemoSessionHeaderStrip(
-                        isParked: model.isDemoParked,
-                        onToggleParked: { model.setDemoParked(!model.isDemoParked) },
-                        isCharging: model.isDemoCharging,
-                        onToggleCharging: model.demoSupportsCharging
-                            ? { model.setDemoCharging(!model.isDemoCharging) } : nil,
-                        onInjectDropout: { model.demoInjectDropout() },
-                        onExit: { model.exitDemoSession() }
-                    )
-                }
-                EucRideScreenView(
-                    rideState: currentState,
-                    rideTitle: model.selectedRideTitle,
-                    now: now,
-                    captureStatusText: model.capture.status.flatMap { $0.isRecording ? $0.rideDisplayText : nil },
-                    connectionStatusText: model.device.connectionStatusText,
-                    phoneLocationReadback: phoneLocationReadback(at: now),
-                    disconnect: disconnect,
-                    bmsSnapshot: model.bmsSnapshot,
-                    displayPreferences: model.rideDisplayPreferences,
-                    scenePreferences: model.horizonScenePreferences,
-                    rideLayoutProjection: rideLayoutProjection,
-                    efficiencyProjection: model.rideEfficiencyTracker.rideProjection(
-                        nowMs: now.rawValue,
-                        isStale: !telemetryFresh
-                    ),
-                    operatingProjection: HorizonRideRouteProjection.eucOperatingProjection(
-                        model: model,
-                        state: currentState,
-                        vehicleKind: rideLayoutProjection.resolvedVehicleKind,
-                        displayKind: vehicle?.displayKind ?? .unknown,
-                        isStale: !telemetryFresh,
-                        now: now
-                    ),
-                    headroomProjection: projection,
-                    sessionPeaks: model.cockpitSessionPeaks,
-                    rideDistanceMillimetres: model.cockpitRideDistanceMillimetres,
-                    isLoadingDisplayPreferences: model.isRideDisplayPreferencesLoading,
-                    displayPreferencesLoadError: model.rideDisplayPreferencesLoadError,
-                    displayPreferencesError: model.rideDisplayPreferencesError,
-                    forceTelemetryStale: model.isDemoTelemetryLost,
-                    onRetryLoadDisplayPreferences: model.loadRideDisplayPreferencesForSetup,
-                    onSaveDisplayPreferences: { [targetIdentity = model.effectiveRideDisplayDeviceIdentity] updated in
-                        model.saveRideDisplayPreferences(
-                            updated,
-                            expectedDeviceIdentity: targetIdentity
-                        )
-                    },
-                    onSaveScenePreferences: { [targetIdentity = model.effectiveRideDisplayDeviceIdentity] updated in
-                        model.saveHorizonScenePreferences(updated, expectedDeviceIdentity: targetIdentity)
-                    }
-                )
-                .id(
-                    HorizonCockpitIdentityKey(
-                        connectionGeneration: model.device.deviceSessionSnapshot?.connection.token?.generation,
-                        vehicleIdentifier: model.currentCockpitDeviceIdentity,
-                        resolvedVehicleKind: rideLayoutProjection.resolvedVehicleKind,
-                        rideMode: rideLayoutProjection.mode,
-                        isDemo: model.isDemoActive
-                    )
+                    headroomProjection: projection
                 )
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("dashboard.screen.eucRide")
-            .rideUITestEnvironmentReadback()
+        ) { context in
+            let currentState = rideState(at: context.now)
+            EucRideScreenView(
+                rideState: currentState,
+                rideTitle: model.selectedRideTitle,
+                now: context.now,
+                captureStatusText: model.capture.status.flatMap { $0.isRecording ? $0.rideDisplayText : nil },
+                connectionStatusText: model.device.connectionStatusText,
+                phoneLocationReadback: phoneLocationReadback(at: context.now),
+                disconnect: disconnect,
+                configuration: context.configuration
+            )
+            .id(context.cockpitIdentityKey)
         }
     }
+}
 
-    private func resolvedProjection(
-        for state: EucRideScreenState?,
+enum HorizonRideRouteProjection {
+    @MainActor
+    fileprivate static func headroomProjection(
+        model: CutoutAppModel,
+        hasCurrentHeadroom: Bool,
+        fallbackPermille: Int?,
         at now: MonotonicMilliseconds
     ) -> MobileHeadroomTraceProjectionDto {
         let trackerProjection = model.cockpitHeadroomProjection(at: now)
         if !trackerProjection.points.isEmpty || trackerProjection.isStale {
-            if state?.pwmHeadroomPermille == nil && !trackerProjection.isStale {
+            if !hasCurrentHeadroom && !trackerProjection.isStale {
                 return MobileHeadroomTraceProjectionDto(
                     windowMs: trackerProjection.windowMs,
                     points: trackerProjection.points,
@@ -410,14 +432,115 @@ struct EucRideRouteView: View {
             return trackerProjection
         }
         return RideCockpitTelemetryFormatter.singleSampleProjection(
-            headroomPermille: state?.pwmHeadroomPermille,
+            headroomPermille: fallbackPermille,
             isStale: false,
             alarmThresholdPermille: model.rideDisplayPreferences.alarmHeadroomPermille
         )
     }
-}
 
-enum HorizonRideRouteProjection {
+    @MainActor
+    fileprivate static func routeContext(
+        model: CutoutAppModel,
+        now: MonotonicMilliseconds,
+        connectionGeneration: UInt64?,
+        vehicle: MobileRideVehicleDto?,
+        telemetry: TelemetrySnapshot?,
+        telemetryFresh: Bool,
+        speedAvailable: Bool,
+        headroomAvailable: Bool,
+        powerAvailable: Bool,
+        footpadAvailable: Bool,
+        headroomProjection: MobileHeadroomTraceProjectionDto
+    ) -> HorizonRideRouteContext {
+        let rideLayoutProjection = mobileResolveHorizonRideLayout(
+            input: MobileHorizonRideLayoutInputDto(
+                connectionGeneration: connectionGeneration ?? 0,
+                vehicleKind: vehicle?.vehicleKind ?? .unknown,
+                isRefloatPackage: vehicle?.displayKind == .balanceVesc,
+                speedAvailable: speedAvailable,
+                batteryAvailable: telemetryFresh
+                    && RideCockpitTelemetryFormatter.horizonBatteryReading(
+                        telemetry: telemetry,
+                        now: now
+                    ) != nil,
+                headroomAvailable: headroomAvailable,
+                powerAvailable: powerAvailable,
+                footpadAvailable: footpadAvailable,
+                accelerationGuidance: telemetry?.riderDashboardProjection.accelerationGuidance
+            )
+        )
+        let targetIdentity = model.effectiveRideDisplayDeviceIdentity
+        let operatingProjection = operatingProjection(
+            model: model,
+            telemetry: telemetry,
+            vehicleKind: rideLayoutProjection.resolvedVehicleKind,
+            displayKind: vehicle?.displayKind ?? .unknown,
+            isStale: !telemetryFresh,
+            now: now
+        )
+        let configuration = HorizonRideScreenConfiguration(
+            bmsSnapshot: model.bmsSnapshot,
+            displayPreferences: model.rideDisplayPreferences,
+            scenePreferences: model.horizonScenePreferences,
+            rideLayoutProjection: rideLayoutProjection,
+            efficiencyProjection: model.rideEfficiencyTracker.rideProjection(
+                nowMs: now.rawValue,
+                isStale: !telemetryFresh
+            ),
+            operatingProjection: operatingProjection,
+            headroomProjection: headroomProjection,
+            sessionPeaks: model.cockpitSessionPeaks,
+            rideDistanceMillimetres: model.cockpitRideDistanceMillimetres,
+            isLoadingDisplayPreferences: model.isRideDisplayPreferencesLoading,
+            displayPreferencesLoadError: model.rideDisplayPreferencesLoadError,
+            displayPreferencesError: model.rideDisplayPreferencesError,
+            forceTelemetryStale: model.isDemoTelemetryLost,
+            onRetryLoadDisplayPreferences: model.loadRideDisplayPreferencesForSetup,
+            onSaveDisplayPreferences: { updated in
+                model.saveRideDisplayPreferences(updated, expectedDeviceIdentity: targetIdentity)
+            },
+            onSaveScenePreferences: { updated in
+                model.saveHorizonScenePreferences(updated, expectedDeviceIdentity: targetIdentity)
+            }
+        )
+        let identityKey = HorizonCockpitIdentityKey(
+            connectionGeneration: connectionGeneration,
+            vehicleIdentifier: model.currentCockpitDeviceIdentity,
+            resolvedVehicleKind: rideLayoutProjection.resolvedVehicleKind,
+            rideMode: rideLayoutProjection.mode,
+            isDemo: model.isDemoActive
+        )
+        return HorizonRideRouteContext(
+            now: now,
+            rideLayoutProjection: rideLayoutProjection,
+            configuration: configuration,
+            cockpitIdentityKey: identityKey
+        )
+    }
+
+    @MainActor
+    fileprivate static func operatingProjection(
+        model: CutoutAppModel,
+        telemetry: TelemetrySnapshot?,
+        vehicleKind: MobileVehicleKindDto,
+        displayKind: MobileRideDisplayKindDto,
+        isStale: Bool,
+        now: MonotonicMilliseconds
+    ) -> MobileHorizonOperatingProjectionDto {
+        let batteryPercent = RideCockpitTelemetryFormatter.horizonBatteryReading(
+            telemetry: telemetry,
+            now: now
+        )?.percent
+        return model.resolveHorizonOperatingProjection(
+            vehicleKind: vehicleKind,
+            telemetry: telemetry,
+            batteryPercent: batteryPercent,
+            displayKind: displayKind,
+            isStale: isStale,
+            linkStage: model.device.link.stage,
+            freshReadingsAt: now
+        )
+    }
     static func eucSpeedAvailable(
         state: EucRideScreenState?,
         aggregateIsFresh: Bool,
@@ -451,19 +574,13 @@ enum HorizonRideRouteProjection {
         isStale: Bool,
         now: MonotonicMilliseconds
     ) -> MobileHorizonOperatingProjectionDto {
-        let telemetry = state?.telemetry
-        let batteryPercent = RideCockpitTelemetryFormatter.horizonBatteryReading(
-            telemetry: telemetry,
-            now: now
-        )?.percent
-        return model.resolveHorizonOperatingProjection(
+        operatingProjection(
+            model: model,
+            telemetry: state?.telemetry,
             vehicleKind: vehicleKind,
-            telemetry: telemetry,
-            batteryPercent: batteryPercent,
             displayKind: displayKind,
             isStale: isStale,
-            linkStage: model.device.link.stage,
-            freshReadingsAt: now
+            now: now
         )
     }
 
@@ -1209,142 +1326,81 @@ struct VescRideRouteView: View {
         let sessionSnapshot = model.device.deviceSessionSnapshot
         let classification = sessionSnapshot?.identity?.classificationRequirement
         let connectionGeneration = sessionSnapshot?.connection.token?.generation
-        return TimelineView(.periodic(from: .now, by: 1)) { _ in
+        return HorizonRideRouteContainer(
+            model: model,
+            accessibilityIdentifier: "dashboard.screen.vescRide",
+            resolveContext: { now in
+                let snapshot = rideSnapshot(at: now)
+                let identity = sessionSnapshot?.identity
+                let vehicle = identity?.rideVehicle
+                let telemetry = model.displayState.telemetry
+                let telemetryFresh =
+                    !model.isDemoTelemetryLost
+                    && model.device.phase == .live
+                    && RideDisplayPolicy.telemetryIsFresh(
+                        observedAt: telemetry?.at ?? model.displayState.lastUpdate,
+                        now: now
+                    )
+                let projection = HorizonRideRouteProjection.headroomProjection(
+                    model: model,
+                    hasCurrentHeadroom: snapshot?.dutyHeadroom != nil,
+                    fallbackPermille: snapshot?.dutyHeadroom.map { Int($0.value) * 10 },
+                    at: now
+                )
+                return HorizonRideRouteProjection.routeContext(
+                    model: model,
+                    now: now,
+                    connectionGeneration: connectionGeneration,
+                    vehicle: vehicle,
+                    telemetry: telemetry,
+                    telemetryFresh: telemetryFresh,
+                    speedAvailable: HorizonRideRouteProjection.vescSpeedAvailable(
+                        snapshot: snapshot,
+                        telemetry: telemetry,
+                        aggregateIsFresh: telemetryFresh,
+                        now: now
+                    ),
+                    headroomAvailable: snapshot?.dutyHeadroom != nil && telemetryFresh,
+                    powerAvailable: telemetryFresh
+                        && RideCockpitTelemetryFormatter.powerIsFresh(telemetry: telemetry, now: now),
+                    footpadAvailable: snapshot?.footpad != nil && telemetryFresh,
+                    headroomProjection: projection
+                )
+            }
+        ) { context in
+            let snapshot = rideSnapshot(at: context.now)
+            let identity = sessionSnapshot?.identity
             VStack(spacing: 0) {
-                if model.isDemoActive {
-                    DemoSessionHeaderStrip(
-                        isParked: model.isDemoParked,
-                        onToggleParked: { model.setDemoParked(!model.isDemoParked) },
-                        isCharging: model.isDemoCharging,
-                        onToggleCharging: model.demoSupportsCharging
-                            ? { model.setDemoCharging(!model.isDemoCharging) } : nil,
-                        onInjectDropout: { model.demoInjectDropout() },
-                        onExit: { model.exitDemoSession() }
-                    )
-                }
-                Group {
-                    let now = model.currentMonotonicTime
-                    let snapshot = rideSnapshot(at: now)
-                    let identity = sessionSnapshot?.identity
-                    let vehicle = identity?.rideVehicle
-                    let telemetry = model.displayState.telemetry
-                    let telemetryFresh =
-                        !model.isDemoTelemetryLost
-                        && model.device.phase == .live
-                        && RideDisplayPolicy.telemetryIsFresh(
-                            observedAt: telemetry?.at ?? model.displayState.lastUpdate,
-                            now: now
-                        )
-                    let rideLayoutProjection = mobileResolveHorizonRideLayout(
-                        input: MobileHorizonRideLayoutInputDto(
-                            connectionGeneration: connectionGeneration ?? 0,
-                            vehicleKind: vehicle?.vehicleKind ?? .unknown,
-                            isRefloatPackage: vehicle?.displayKind == .balanceVesc,
-                            speedAvailable: HorizonRideRouteProjection.vescSpeedAvailable(
-                                snapshot: snapshot,
-                                telemetry: telemetry,
-                                aggregateIsFresh: telemetryFresh,
-                                now: now
-                            ),
-                            batteryAvailable: telemetryFresh
-                                && RideCockpitTelemetryFormatter.horizonBatteryReading(
-                                    telemetry: telemetry,
-                                    now: now
-                                ) != nil,
-                            headroomAvailable: snapshot?.dutyHeadroom != nil && telemetryFresh,
-                            powerAvailable: telemetryFresh
-                                && RideCockpitTelemetryFormatter.powerIsFresh(telemetry: telemetry, now: now),
-                            footpadAvailable: snapshot?.footpad != nil && telemetryFresh,
-                            accelerationGuidance: telemetry?.riderDashboardProjection.accelerationGuidance
-                        )
-                    )
-                    let resolvedVehicleKind = rideLayoutProjection.resolvedVehicleKind
-                    VStack(spacing: 0) {
-                        VescRideScreenView(
-                            liveSnapshot: snapshot,
-                            phase: model.device.phase,
-                            now: now,
-                            captureStatusText: model.capture.status.flatMap {
-                                $0.isRecording ? $0.rideDisplayText : nil
-                            },
-                            connectionStatusText: model.device.connectionStatusText,
-                            classificationRequirement: identity?.classificationRequirement,
-                            disconnect: !isPreview && showsOwnHeaderDisconnect ? disconnect : nil,
-                            makeDrivetrainEditor: previewSafeDrivetrainEditor,
-                            allowsVehicleKindEdit: !isPreview && model.device.editableVehicleKindToken != nil,
-                            currentConnectionToken: previewSafeConnectionToken,
-                            onSelectVehicleKind: previewSafeVehicleSelection,
-                            phoneDrive: isPreview ? nil : model.phoneDrive,
-                            telemetry: telemetry,
-                            bmsSnapshot: model.bmsSnapshot,
-                            phoneLocationReadback: model.device.phoneLocationReadback,
-                            displayPreferences: model.rideDisplayPreferences,
-                            scenePreferences: model.horizonScenePreferences,
-                            rideLayoutProjection: rideLayoutProjection,
-                            efficiencyProjection: model.rideEfficiencyTracker.rideProjection(
-                                nowMs: now.rawValue,
-                                isStale: !telemetryFresh
-                            ),
-                            operatingProjection: {
-                                let stale = !telemetryFresh
-                                let battery = RideCockpitTelemetryFormatter.horizonBatteryReading(
-                                    telemetry: telemetry,
-                                    now: now
-                                )?.percent
-                                return model.resolveHorizonOperatingProjection(
-                                    vehicleKind: resolvedVehicleKind,
-                                    telemetry: telemetry,
-                                    batteryPercent: battery,
-                                    displayKind: vehicle?.displayKind ?? .unknown,
-                                    isStale: stale,
-                                    linkStage: model.device.link.stage,
-                                    freshReadingsAt: now
-                                )
-                            }(),
-                            vescMotorConfiguration: model.device.vescMotorConfiguration,
-                            headroomProjection: resolvedVescProjection(for: snapshot, at: now),
-                            sessionPeaks: model.cockpitSessionPeaks,
-                            rideDistanceMillimetres: model.cockpitRideDistanceMillimetres,
-                            isLoadingDisplayPreferences: model.isRideDisplayPreferencesLoading,
-                            displayPreferencesLoadError: model.rideDisplayPreferencesLoadError,
-                            displayPreferencesError: model.rideDisplayPreferencesError,
-                            forceTelemetryStale: model.isDemoTelemetryLost,
-                            onRetryLoadDisplayPreferences: model.loadRideDisplayPreferencesForSetup,
-                            onSaveDisplayPreferences: {
-                                [targetIdentity = model.effectiveRideDisplayDeviceIdentity] updated in
-                                model.saveRideDisplayPreferences(
-                                    updated,
-                                    expectedDeviceIdentity: targetIdentity
-                                )
-                            },
-                            onSaveScenePreferences: {
-                                [targetIdentity = model.effectiveRideDisplayDeviceIdentity] updated in
-                                model.saveHorizonScenePreferences(updated, expectedDeviceIdentity: targetIdentity)
-                            }
-                        )
-                        .id(
-                            HorizonCockpitIdentityKey(
-                                connectionGeneration: connectionGeneration,
-                                vehicleIdentifier: model.currentCockpitDeviceIdentity,
-                                resolvedVehicleKind: rideLayoutProjection.resolvedVehicleKind,
-                                rideMode: rideLayoutProjection.mode,
-                                isDemo: model.isDemoActive
-                            )
-                        )
+                VescRideScreenView(
+                    liveSnapshot: snapshot,
+                    phase: model.device.phase,
+                    now: context.now,
+                    captureStatusText: model.capture.status.flatMap {
+                        $0.isRecording ? $0.rideDisplayText : nil
+                    },
+                    connectionStatusText: model.device.connectionStatusText,
+                    classificationRequirement: identity?.classificationRequirement,
+                    disconnect: !isPreview && showsOwnHeaderDisconnect ? disconnect : nil,
+                    makeDrivetrainEditor: previewSafeDrivetrainEditor,
+                    allowsVehicleKindEdit: !isPreview && model.device.editableVehicleKindToken != nil,
+                    currentConnectionToken: previewSafeConnectionToken,
+                    onSelectVehicleKind: previewSafeVehicleSelection,
+                    phoneDrive: isPreview ? nil : model.phoneDrive,
+                    telemetry: model.displayState.telemetry,
+                    phoneLocationReadback: model.device.phoneLocationReadback,
+                    vescMotorConfiguration: model.device.vescMotorConfiguration,
+                    configuration: context.configuration
+                )
+                .id(context.cockpitIdentityKey)
 
-                        if classification == .pending {
-                            applicationDiscoveryBanner
-                        } else if classification == .userSelectionRequired,
-                            sessionSnapshot?.connection.token != nil
-                        {
-                            classificationActionBanner
-                        }
-                    }
+                if classification == .pending {
+                    applicationDiscoveryBanner
+                } else if classification == .userSelectionRequired,
+                    sessionSnapshot?.connection.token != nil
+                {
+                    classificationActionBanner
                 }
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("dashboard.screen.vescRide")
-            .rideUITestEnvironmentReadback()
         }
         .sheet(isPresented: $showsVehicleKindChoice) {
             if let token = model.device.deviceSessionSnapshot?.connection.token {
@@ -1363,33 +1419,6 @@ struct VescRideRouteView: View {
                 showsVehicleKindChoice = false
             }
         }
-    }
-
-    private func resolvedVescProjection(
-        for snapshot: VescRideSnapshot?,
-        at now: MonotonicMilliseconds
-    ) -> MobileHeadroomTraceProjectionDto {
-        let trackerProjection = model.cockpitHeadroomProjection(at: now)
-        if !trackerProjection.points.isEmpty || trackerProjection.isStale {
-            if snapshot?.dutyHeadroom == nil && !trackerProjection.isStale {
-                return MobileHeadroomTraceProjectionDto(
-                    windowMs: trackerProjection.windowMs,
-                    points: trackerProjection.points,
-                    latestHeadroomPermille: nil,
-                    trailingGapMs: trackerProjection.trailingGapMs,
-                    isStale: false,
-                    trend: .unavailable,
-                    alarmThresholdPermille: trackerProjection.alarmThresholdPermille
-                )
-            }
-            return trackerProjection
-        }
-        let permille = snapshot?.dutyHeadroom.map { Int($0.value) * 10 }
-        return RideCockpitTelemetryFormatter.singleSampleProjection(
-            headroomPermille: permille,
-            isStale: false,
-            alarmThresholdPermille: model.rideDisplayPreferences.alarmHeadroomPermille
-        )
     }
 }
 

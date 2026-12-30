@@ -4,12 +4,6 @@ import Foundation
 import OSLog
 import Observation
 
-struct MusicHistoryQueryResult: Equatable, Sendable {
-    let events: [MobileMusicRideEventDto]
-    let state: MobileMusicHistoryStateDto?
-    let error: MobileRideMapError?
-}
-
 typealias RideHistoryQueryProvider = @MainActor () -> (any RideHistoryQuerying)?
 typealias RideHistoryDateProvider = @MainActor () -> Date
 

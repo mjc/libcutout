@@ -1,6 +1,5 @@
 import CutoutMobile
 import CutoutMobileFFI
-import MapKit
 import SwiftUI
 
 struct RideMapVehicleOption: Hashable, Identifiable {
@@ -140,89 +139,6 @@ struct RideMapHistoryFilterBar: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-    }
-}
-
-struct RideMapHistoryRouteSection: View {
-    let displayPoints: [MobileRideMapRouteDisplayPoint]
-    let routeID: String
-    let projectionVersion: UInt64
-    let endpointMetadata: MobileRideMapRouteEndpointMetadata
-    let cameraRegion: MobileRideMapCameraRegion?
-    let segments: [MobileRideMapSegmentDisplayMetadata]
-    let mapHeight: CGFloat
-    let state: RideMapHistoryRouteState
-    let pointsTruncated: Bool
-    let segmentsOmittedByBudget: Bool
-    @Binding var mapPosition: MapCameraPosition
-    @Binding var isApplyingCamera: Bool
-    @State private var fittedRouteID: String?
-    let cameraDidChange: (MKCoordinateRegion) -> Void
-    let cameraSpanDidChange: (MKCoordinateSpan) -> Void
-    let defaultCameraSpan: MKCoordinateSpan
-    let previouslyFittedCameraID: String?
-    let cameraFitDidApply: (String) -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                RideMapCanvasView(
-                    points: displayPoints,
-                    routeID: routeID,
-                    projectionVersion: projectionVersion,
-                    showsStartMarker: true,
-                    showsEndMarker: true,
-                    showsCurrentMarker: false,
-                    endpointMetadata: endpointMetadata,
-                    cameraRegion: cameraRegion,
-                    segments: segments,
-                    contextRoutes: [],
-                    fitsRouteOnChange: true,
-                    cameraFitID: RideMapCanvasView.cameraFitID(routeID: routeID),
-                    interactionModes: .zoom,
-                    mapPosition: $mapPosition,
-                    isApplyingCamera: $isApplyingCamera,
-                    cameraDidChange: cameraDidChange,
-                    cameraSpanDidChange: cameraSpanDidChange,
-                    defaultCameraSpan: defaultCameraSpan,
-                    previouslyFittedCameraID: previouslyFittedCameraID,
-                    cameraFitDidApply: cameraFitDidApply
-                )
-
-                if state == .loading {
-                    RideMapHistoryLoadingSurface(identifier: "ride-map.history-map-loading")
-                } else if state == .error {
-                    Label(
-                        localizedAppText("ride_map.route_load_failed"),
-                        systemImage: "exclamationmark.triangle"
-                    )
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(RideHorizonTheme.peach)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(RideHorizonTheme.cardSurface, in: Capsule())
-                    .accessibilityIdentifier("ride-map.history-map-error")
-                } else if state == .empty {
-                    ContentUnavailableView(
-                        localizedAppText("ride_map.no_points"),
-                        systemImage: "location.slash"
-                    )
-                    .accessibilityIdentifier("ride-map.history-map-empty")
-                }
-            }
-            .frame(height: mapHeight)
-            .frame(maxWidth: .infinity)
-
-            if pointsTruncated || segmentsOmittedByBudget {
-                Text(localizedAppText("ride_map.history_map_preview"))
-                    .font(.caption)
-                    .foregroundStyle(RideHorizonTheme.mutedInk)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("ride-map.history-preview")
-            }
-        }
     }
 }
 

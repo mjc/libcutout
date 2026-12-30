@@ -55,8 +55,6 @@ public func opensBoardRideShell(
     }
 }
 
-public typealias PevConnectionRoute = DevicePickerConnectionRoute
-
 public enum PevAccent: String, Equatable, Hashable, Sendable {
     case cyan
     case green
@@ -377,8 +375,6 @@ public enum DevicePickerRowState: Equatable, Hashable, Sendable {
     case manual(action: String)
 }
 
-public typealias PevPickerRowState = DevicePickerRowState
-
 public enum DevicePickerRowSection: Equatable, Hashable, Sendable {
     case supported
     case probeFirst
@@ -452,8 +448,6 @@ public struct DevicePickerRow: Equatable, Hashable, Sendable, Identifiable {
         self.protocolFamily = protocolFamily
     }
 }
-
-public typealias PevPickerRow = DevicePickerRow
 
 extension DevicePickerRow {
     public var secondaryIdentity: String? {
@@ -570,8 +564,6 @@ public struct DevicePickerSections: Equatable, Hashable, Sendable {
         manual = rows.first { $0.section == .manual }
     }
 }
-
-public typealias PevPickerSections = DevicePickerSections
 
 public enum DevicePickerCandidateSupport: Equatable, Hashable, Sendable {
     case supported(connectionRoute: DevicePickerConnectionRoute?, electricUnicycleModel: ElectricUnicycleModel?)

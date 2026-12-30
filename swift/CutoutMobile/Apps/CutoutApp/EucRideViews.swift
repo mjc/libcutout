@@ -12,35 +12,11 @@ struct EucRideScreenView: View {
     let connectionStatusText: String
     let phoneLocationReadback: PhoneLocationReadback
     var disconnect: (() -> Void)? = nil
-    var bmsSnapshot: BmsSnapshot? = nil
-    var displayPreferences: MobileRideDisplayPreferencesDto? = nil
-    var scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
-    var rideLayoutProjection: MobileHorizonRideLayoutProjectionDto? = nil
-    var efficiencyProjection: MobileRideEfficiencyProjectionDto? = nil
-    var operatingProjection: MobileHorizonOperatingProjectionDto? = nil
-    var headroomProjection: MobileHeadroomTraceProjectionDto? = nil
-    var sessionPeaks: MobileRideSessionPeaksDto = MobileRideSessionPeaksDto(
-        maxSpeedMmPerS: nil,
-        minHeadroomPermille: nil,
-        peakPwmPermille: nil,
-        startBatteryPercent: nil,
-        latestBatteryPercent: nil,
-        batteryUsedPercent: nil,
-        maxPowerMilliwatts: nil,
-        maxTemperatureMillicelsius: nil
-    )
-    var rideDistanceMillimetres: UInt64? = nil
-    var isLoadingDisplayPreferences: Bool = false
-    var displayPreferencesLoadError: String? = nil
-    var displayPreferencesError: String? = nil
-    var forceTelemetryStale: Bool = false
-    var onRetryLoadDisplayPreferences: (() -> Void)? = nil
-    var onSaveDisplayPreferences: ((MobileRideDisplayPreferencesDto) -> Void)? = nil
-    var onSaveScenePreferences: ((MobileHorizonScenePreferencesDto) -> Void)? = nil
+    var configuration: HorizonRideScreenConfiguration = .init()
 
     private var reduceAcceleration: Bool {
         guard !headroomIsStale else { return false }
-        if let rideLayoutProjection {
+        if let rideLayoutProjection = configuration.rideLayoutProjection {
             return rideLayoutProjection.accelerationGuidance == .reduceAcceleration
         }
         return rideState?.warningState.severity == .reduceAcceleration
@@ -119,7 +95,7 @@ struct EucRideScreenView: View {
     }
 
     private var isTelemetryStale: Bool {
-        if forceTelemetryStale { return true }
+        if configuration.forceTelemetryStale { return true }
         guard let rideState, rideState.phase == .live else { return false }
         return rideState.updateAge(
             at: now,
@@ -128,11 +104,11 @@ struct EucRideScreenView: View {
     }
 
     private var headroomIsStale: Bool {
-        isTelemetryStale || (headroomProjection?.isStale == true)
+        isTelemetryStale || (configuration.headroomProjection?.isStale == true)
     }
 
     private var effectivePreferences: MobileRideDisplayPreferencesDto {
-        displayPreferences ?? mobileDefaultRideDisplayPreferences(vehicleKind: .electricUnicycle)
+        configuration.displayPreferences ?? mobileDefaultRideDisplayPreferences(vehicleKind: .electricUnicycle)
     }
 
     private var warningTitle: String? {
@@ -160,12 +136,12 @@ struct EucRideScreenView: View {
             return RideCockpitTelemetryFormatter.tileReadings(
                 for: preferences.tiles,
                 telemetry: rideState?.telemetry,
-                bmsSnapshot: bmsSnapshot,
+                bmsSnapshot: configuration.bmsSnapshot,
                 phoneLocation: phoneLocationReadback,
                 now: now,
                 isStale: isTelemetryStale,
                 useMetricUnits: preferences.useMetricUnits,
-                rideDistanceMillimetres: rideDistanceMillimetres
+                rideDistanceMillimetres: configuration.rideDistanceMillimetres
             )
         }
         return RideCockpitTelemetryFormatter.tileReadings(
@@ -179,7 +155,7 @@ struct EucRideScreenView: View {
     var body: some View {
         let preferences = effectivePreferences
         let projection =
-            headroomProjection
+            configuration.headroomProjection
             ?? RideCockpitTelemetryFormatter.singleSampleProjection(
                 headroomPermille: isTelemetryStale ? nil : rideState?.pwmHeadroomPermille.map { Int($0) },
                 isStale: headroomIsStale,
@@ -189,7 +165,7 @@ struct EucRideScreenView: View {
         let summary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
             telemetry: rideState?.telemetry,
             legacyTiles: dashboardTiles,
-            rideDistanceMillimetres: rideDistanceMillimetres,
+            rideDistanceMillimetres: configuration.rideDistanceMillimetres,
             isStale: isTelemetryStale,
             warning: rideState?.telemetry?.vescWarning,
             useMetricUnits: preferences.useMetricUnits,
@@ -206,14 +182,14 @@ struct EucRideScreenView: View {
 
         let telemetry = rideState?.telemetry
         let vehicleContext = VescRideScreenPresentation.vehicleContext(
-            vehicleKind: rideLayoutProjection?.resolvedVehicleKind ?? .electricUnicycle,
+            vehicleKind: configuration.rideLayoutProjection?.resolvedVehicleKind ?? .electricUnicycle,
             telemetry: currentTelemetry && !isTelemetryStale && warningTitle == nil ? telemetry : nil,
             now: now
         )
         let powerMilliwatts: Int64? = telemetry?.powerPresentation.power?.value ?? telemetry?.power?.value
         let speedMmPerS: UInt32? = telemetry?.speed.map { UInt32(clamping: $0.value) }
         let isCharging: Bool =
-            operatingProjection?.usesChargeHero == true
+            configuration.operatingProjection?.usesChargeHero == true
             || telemetry?.operatingState == .charging
             || telemetry?.chargeMode == .charging
         let headroomAccessibilityValue: String =
@@ -236,20 +212,20 @@ struct EucRideScreenView: View {
             $0.kind != .tripDistance && $0.kind != .power && $0.kind != .temperature
         }
         let resolvedRideDistanceMm: UInt64? =
-            rideDistanceMillimetres ?? (isTelemetryStale ? nil : telemetry?.tripDistance?.value)
+            configuration.rideDistanceMillimetres ?? (isTelemetryStale ? nil : telemetry?.tripDistance?.value)
 
         RideHorizonCockpitView(
             heroSpeed: heroSpeed,
-            vehicleKind: rideLayoutProjection?.resolvedVehicleKind ?? .electricUnicycle,
-            rideLayoutProjection: rideLayoutProjection,
+            vehicleKind: configuration.rideLayoutProjection?.resolvedVehicleKind ?? .electricUnicycle,
+            rideLayoutProjection: configuration.rideLayoutProjection,
             vehicleContext: vehicleContext,
             powerMilliwatts: powerMilliwatts,
             telemetry: telemetry,
             now: now,
             speedMmPerS: speedMmPerS,
             isCharging: isCharging,
-            scenePreferences: scenePreferences,
-            efficiencyProjection: efficiencyProjection,
+            scenePreferences: configuration.scenePreferences,
+            efficiencyProjection: configuration.efficiencyProjection,
             rangeLearningEligible: RideCockpitTelemetryFormatter.rangeLearningEligible(
                 telemetry: telemetry,
                 isLive: rideState?.phase == .live,
@@ -265,7 +241,7 @@ struct EucRideScreenView: View {
             batteryPercent: batteryPercent,
             isBatteryEstimated: isBatteryEstimated,
             packVoltageText: packVoltageText,
-            cellSpreadMillivolts: bmsSnapshot?.cellDelta?.value,
+            cellSpreadMillivolts: configuration.bmsSnapshot?.cellDelta?.value,
             tripMetric: summary.trip,
             powerMetric: summary.power,
             temperatureMetric: summary.temperature,
@@ -274,20 +250,19 @@ struct EucRideScreenView: View {
             showSessionStrip: preferences.showSessionStrip,
             showEstimatedRange: preferences.showEstimatedRange,
             rideDistanceMillimetres: resolvedRideDistanceMm,
-            sessionPeaks: sessionPeaks,
+            sessionPeaks: configuration.sessionPeaks,
             useMetricUnits: preferences.useMetricUnits,
-            operatingProjection: operatingProjection,
+            operatingProjection: configuration.operatingProjection,
             onOpenReadings: { showsReadings = true }
         ) {
+            let scenePalette = RideHorizonSceneColors.resolve(configuration.scenePreferences)
             RideHorizonTopBar(
                 title: titleText,
                 statusText: captureStatusText ?? phaseText,
                 isWarning: statusTone == .warning,
                 isRecordingOrLive: statusTone != .warning,
-                inkColor: RideHorizonSceneColors.resolve(scenePreferences).ink,
-                logoColor: RideHorizonSceneColors.resolve(scenePreferences).isDay
-                    ? RideHorizonSceneColors.resolve(scenePreferences).ink
-                    : RideHorizonSceneColors.resolve(scenePreferences).accent,
+                inkColor: scenePalette.ink,
+                logoColor: scenePalette.isDay ? scenePalette.ink : scenePalette.accent,
                 onDisconnect: disconnect
             )
         }

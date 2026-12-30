@@ -171,54 +171,30 @@ struct VescRideScreenView: View {
     var onSelectVehicleKind: (@MainActor (VehicleKind, ConnectionAttemptToken) async throws -> Void)? = nil
     var phoneDrive: PhoneDriveModel? = nil
     var telemetry: TelemetrySnapshot? = nil
-    var bmsSnapshot: BmsSnapshot? = nil
     var phoneLocationReadback: PhoneLocationReadback = PhoneLocationReadback(
         snapshot: MobilePhoneLocationSnapshotDto(latestSample: nil, gpsSpeed: nil)
     )
-    var displayPreferences: MobileRideDisplayPreferencesDto? = nil
-    var scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
-    var rideLayoutProjection: MobileHorizonRideLayoutProjectionDto? = nil
-    var efficiencyProjection: MobileRideEfficiencyProjectionDto? = nil
-    var operatingProjection: MobileHorizonOperatingProjectionDto? = nil
     var vescMotorConfiguration: MobileVescMotorConfigurationDto? = nil
-    var headroomProjection: MobileHeadroomTraceProjectionDto? = nil
-    var sessionPeaks: MobileRideSessionPeaksDto = MobileRideSessionPeaksDto(
-        maxSpeedMmPerS: nil,
-        minHeadroomPermille: nil,
-        peakPwmPermille: nil,
-        startBatteryPercent: nil,
-        latestBatteryPercent: nil,
-        batteryUsedPercent: nil,
-        maxPowerMilliwatts: nil,
-        maxTemperatureMillicelsius: nil
-    )
-    var rideDistanceMillimetres: UInt64? = nil
-    var isLoadingDisplayPreferences: Bool = false
-    var displayPreferencesLoadError: String? = nil
-    var displayPreferencesError: String? = nil
-    var forceTelemetryStale: Bool = false
-    var onRetryLoadDisplayPreferences: (() -> Void)? = nil
-    var onSaveDisplayPreferences: ((MobileRideDisplayPreferencesDto) -> Void)? = nil
-    var onSaveScenePreferences: ((MobileHorizonScenePreferencesDto) -> Void)? = nil
+    var configuration: HorizonRideScreenConfiguration = .init()
     @State private var showsRefloatReadings = false
     @State private var showsPhoneDriveSettings = false
     @State private var drivetrainEditor: VescDrivetrainEditor?
 
     private var effectiveVehicleKind: MobileVehicleKindDto {
-        rideLayoutProjection?.resolvedVehicleKind ?? liveSnapshot?.rideVehicle.vehicleKind ?? .unknown
+        configuration.rideLayoutProjection?.resolvedVehicleKind ?? liveSnapshot?.rideVehicle.vehicleKind ?? .unknown
     }
 
     private var supportsFootpad: Bool {
-        rideLayoutProjection?.showsFootpad ?? liveSnapshot?.rideVehicle.showsFootpad ?? false
+        configuration.rideLayoutProjection?.showsFootpad ?? liveSnapshot?.rideVehicle.showsFootpad ?? false
     }
 
     private var effectivePreferences: MobileRideDisplayPreferencesDto {
-        displayPreferences
+        configuration.displayPreferences
             ?? mobileDefaultRideDisplayPreferences(vehicleKind: liveSnapshot?.vehicleKind ?? .onewheel)
     }
 
     private var isTelemetryStale: Bool {
-        if forceTelemetryStale { return true }
+        if configuration.forceTelemetryStale { return true }
         guard phase == .live, let liveSnapshot else { return false }
         return liveSnapshot.staleTelemetryElapsed(
             at: now,
@@ -227,7 +203,7 @@ struct VescRideScreenView: View {
     }
 
     private var effectiveProjection: MobileHeadroomTraceProjectionDto {
-        if let headroomProjection { return headroomProjection }
+        if let headroomProjection = configuration.headroomProjection { return headroomProjection }
         let permille = liveSnapshot?.dutyHeadroom.map { Int($0.value) * 10 }
         return RideCockpitTelemetryFormatter.singleSampleProjection(
             headroomPermille: permille,
@@ -303,12 +279,12 @@ struct VescRideScreenView: View {
             for: preferences.tiles,
             vescSnapshot: liveSnapshot,
             telemetry: telemetry,
-            bmsSnapshot: bmsSnapshot,
+            bmsSnapshot: configuration.bmsSnapshot,
             phoneLocation: phoneLocationReadback,
             now: now,
             isStale: isTelemetryStale,
             useMetricUnits: preferences.useMetricUnits,
-            rideDistanceMillimetres: rideDistanceMillimetres
+            rideDistanceMillimetres: configuration.rideDistanceMillimetres
         )
         let gpsTile = readings.first { $0.kind == .gpsSpeed }
         let heroSpeed = RideCockpitHeroSpeed.from(
@@ -325,7 +301,7 @@ struct VescRideScreenView: View {
         let summary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
             telemetry: telemetry,
             vescSnapshot: liveSnapshot,
-            rideDistanceMillimetres: rideDistanceMillimetres,
+            rideDistanceMillimetres: configuration.rideDistanceMillimetres,
             isStale: isTelemetryStale,
             warning: liveSnapshot?.warning,
             useMetricUnits: preferences.useMetricUnits,
@@ -369,7 +345,7 @@ struct VescRideScreenView: View {
 
         let cockpitPowerMilliwatts: Int64? = {
             guard !isTelemetryStale,
-                rideLayoutProjection?.powerAvailable != false,
+                configuration.rideLayoutProjection?.powerAvailable != false,
                 RideCockpitTelemetryFormatter.powerIsFresh(telemetry: telemetry, now: now)
             else { return nil }
             return telemetry?.powerPresentation.power?.value
@@ -387,12 +363,12 @@ struct VescRideScreenView: View {
             ? { if let makeDrivetrainEditor { drivetrainEditor = makeDrivetrainEditor() } }
             : nil
         let rideDistanceValue: UInt64? =
-            rideDistanceMillimetres ?? (isTelemetryStale ? nil : liveSnapshot?.tripDistance?.value)
+            configuration.rideDistanceMillimetres ?? (isTelemetryStale ? nil : liveSnapshot?.tripDistance?.value)
         let cockpitFootpad: FootpadTelemetry? =
             supportsFootpad
-                && (rideLayoutProjection?.footpadAvailable ?? (liveSnapshot?.footpad != nil))
+                && (configuration.rideLayoutProjection?.footpadAvailable ?? (liveSnapshot?.footpad != nil))
                 && !isTelemetryStale ? liveSnapshot?.footpad : nil
-        let scenePalette = RideHorizonSceneColors.resolve(scenePreferences)
+        let scenePalette = RideHorizonSceneColors.resolve(configuration.scenePreferences)
         let topBar = RideHorizonTopBar(
             title: presentation.title,
             statusText: captureStatusText ?? warningTitle ?? presentation.subtitle,
@@ -405,13 +381,13 @@ struct VescRideScreenView: View {
         )
 
         let horizonCharging: Bool =
-            operatingProjection?.usesChargeHero == true
+            configuration.operatingProjection?.usesChargeHero == true
             || liveSnapshot?.operatingState == .charging
             || telemetry?.chargeMode == .charging
         let cockpit = RideHorizonCockpitView(
             heroSpeed: heroSpeed,
             vehicleKind: effectiveVehicleKind,
-            rideLayoutProjection: rideLayoutProjection,
+            rideLayoutProjection: configuration.rideLayoutProjection,
             vehicleContext: controllerContext,
             speedActionTitle: speedActionTitleValue,
             onSpeedAction: speedActionHandler,
@@ -420,8 +396,8 @@ struct VescRideScreenView: View {
             now: now,
             speedMmPerS: cockpitSpeedMmPerS,
             isCharging: horizonCharging,
-            scenePreferences: scenePreferences,
-            efficiencyProjection: efficiencyProjection,
+            scenePreferences: configuration.scenePreferences,
+            efficiencyProjection: configuration.efficiencyProjection,
             rangeLearningEligible: rangeEligible,
             projection: projection,
             isStale: isTelemetryStale,
@@ -431,7 +407,7 @@ struct VescRideScreenView: View {
             batteryPercent: batteryPercent,
             isBatteryEstimated: batteryEstimated,
             packVoltageText: packVoltageText,
-            cellSpreadMillivolts: bmsSnapshot?.cellDelta?.value,
+            cellSpreadMillivolts: configuration.bmsSnapshot?.cellDelta?.value,
             tripMetric: summary.trip,
             powerMetric: summary.power,
             temperatureMetric: summary.temperature,
@@ -440,11 +416,11 @@ struct VescRideScreenView: View {
             showSessionStrip: preferences.showSessionStrip,
             showEstimatedRange: preferences.showEstimatedRange,
             rideDistanceMillimetres: rideDistanceValue,
-            sessionPeaks: sessionPeaks,
+            sessionPeaks: configuration.sessionPeaks,
             useMetricUnits: preferences.useMetricUnits,
             footpad: cockpitFootpad,
             showsFootpads: showsFootpads,
-            operatingProjection: operatingProjection,
+            operatingProjection: configuration.operatingProjection,
             onOpenReadings: { showsRefloatReadings = true }
         ) {
             topBar

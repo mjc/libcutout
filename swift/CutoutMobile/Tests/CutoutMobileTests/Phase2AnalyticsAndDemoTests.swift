@@ -280,15 +280,6 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
         XCTAssertEqual(sections[0].totalDistanceMm, 12_500_000)
         XCTAssertEqual(sections[1].rides.map(\.id), ["n1"])
         XCTAssertEqual(sections[1].totalDistanceMm, 10_000_000)
-
-        let header = RideHistoryMonthSectionHeader(
-            title: sections[0].title,
-            rideCount: sections[0].rides.count,
-            totalDistanceMm: sections[0].totalDistanceMm
-        )
-        .frame(width: 340)
-        .padding(8)
-        try assertRendersNonEmptyImage(header)
     }
 
     func testRideDetailRouteTraceClassificationAndPeakTelemetryGrid() throws {
@@ -426,13 +417,9 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
         XCTAssertEqual(gpsCells.first(where: { $0.id == "peak_pwm" })?.value, "—")
         XCTAssertEqual(gpsCells.first(where: { $0.id == "elevation" })?.value, "—")
 
-        let section = VStack(spacing: 12) {
-            RideMapLayerSwitcher(selection: .constant(.hybrid))
-            RideSpeedIntensityLegendPill()
-            RideDetailPeakTelemetrySection(aggregates: fullAggregates)
-        }
-        .frame(width: 340)
-        .padding(8)
+        let section = RideDetailPeakTelemetrySection(aggregates: fullAggregates)
+            .frame(width: 340)
+            .padding(8)
         try assertRendersNonEmptyImage(section)
     }
 

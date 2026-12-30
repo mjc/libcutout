@@ -33,9 +33,7 @@ public struct RideHistoryRollupMetrics: Equatable, Sendable {
 /// Period rollup summary card (`7D` / `30D` / `All`) backed by Rust's `rideHistoryRollup` or
 /// `mobileComputeRideHistoryRollup`.
 public struct RideHistoryPeriodRollupCard: View {
-    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ResolvedRideCockpitPalette private var palette
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public let items: [MobileRideHistoryRollupInputDto]
@@ -67,15 +65,6 @@ public struct RideHistoryPeriodRollupCard: View {
         self._period = period
         self.nowWallClockMs = 0
         self.speedUnit = speedUnit
-    }
-
-    private var palette: RideCockpitPaletteTokens {
-        environmentPalette
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
     }
 
     public static func computeRollup(
@@ -434,9 +423,7 @@ public struct RideDetailGapBand: Equatable, Sendable {
 public struct RideDetailSyncedTimelineView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ResolvedRideCockpitPalette private var palette
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public let timeline: MobileRideDetailTimelineDto
@@ -464,15 +451,6 @@ public struct RideDetailSyncedTimelineView: View {
         self._cursorElapsedMs = cursorElapsedMs
         self.speedUnit = speedUnit
         self.onCursorChange = onCursorChange
-    }
-
-    private var palette: RideCockpitPaletteTokens {
-        environmentPalette
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
     }
 
     public static func projectCursor(
@@ -1063,70 +1041,11 @@ public enum RideMapLayerStyle: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Accessible segmented pill switcher for Standard / Satellite / Hybrid map imagery.
-public struct RideMapLayerSwitcher: View {
-    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-
-    @Binding public var selection: RideMapLayerStyle
-
-    public init(selection: Binding<RideMapLayerStyle>) {
-        self._selection = selection
-    }
-
-    private var palette: RideCockpitPaletteTokens {
-        environmentPalette
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
-    }
-
-    public var body: some View {
-        HStack(spacing: 4) {
-            ForEach(RideMapLayerStyle.allCases) { style in
-                let isSelected = selection == style
-                Button {
-                    selection = style
-                } label: {
-                    Text(style.title)
-                        .font(.caption.weight(isSelected ? .bold : .semibold))
-                        .foregroundStyle(isSelected ? palette.accentInk : palette.ink)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 36)
-                        .background(
-                            Capsule()
-                                .fill(isSelected ? palette.accent : Color.clear)
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                .accessibilityIdentifier("ride-map.layer.\(style.rawValue)")
-            }
-        }
-        .padding(4)
-        .frame(minHeight: 44)
-        .background(
-            Capsule()
-                .fill(palette.card.opacity(0.94))
-                .overlay(Capsule().stroke(palette.border, lineWidth: palette.borderWidth))
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(pevLocalizedText("ride_analytics.map_layer.label"))
-        .accessibilityIdentifier("ride-map.layer-switcher")
-    }
-}
-
 // MARK: - 8-Week History Chart
 
 /// Interactive 8-week mileage bar chart backed by Rust's `mobileComputeWeeklyRideSeries`.
 public struct RideHistoryWeeklyChartView: View {
-    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ResolvedRideCockpitPalette private var palette
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public let items: [MobileRideHistoryRollupInputDto]
@@ -1158,15 +1077,6 @@ public struct RideHistoryWeeklyChartView: View {
         self._selectedWeek = selectedWeek
         self.nowWallClockMs = 0
         self.speedUnit = speedUnit
-    }
-
-    private var palette: RideCockpitPaletteTokens {
-        environmentPalette
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
     }
 
     public static func computeSeries(
@@ -1326,9 +1236,7 @@ public struct RideHistoryPersonalRecordChip: Identifiable, Equatable, Sendable {
 
 /// Horizontal scrollable PR chips backed by `mobileComputeRidePersonalRecords`, omitting nil records.
 public struct RideHistoryPersonalRecordsBar: View {
-    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ResolvedRideCockpitPalette private var palette
 
     public let candidates: [MobileRideHistoryRecordCandidateDto]
     private let precomputedRecords: MobileRideHistoryPersonalRecordsDto?
@@ -1359,15 +1267,6 @@ public struct RideHistoryPersonalRecordsBar: View {
         self.vehicleKindFilter = nil
         self.speedUnit = speedUnit
         self.onSelectRide = onSelectRide
-    }
-
-    private var palette: RideCockpitPaletteTokens {
-        environmentPalette
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
     }
 
     public static func chips(
@@ -1483,9 +1382,7 @@ public struct RideHistoryPersonalRecordsBar: View {
 
 /// Compact Canvas thumbnail rendering `mobileBuildRouteThumbnailPolyline` with intensity colors and gap breaks.
 public struct RideRouteThumbnailView: View {
-    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ResolvedRideCockpitPalette private var palette
 
     public let points: [MobileRouteThumbnailPointDto]
     public let lineWidth: CGFloat
@@ -1493,15 +1390,6 @@ public struct RideRouteThumbnailView: View {
     public init(points: [MobileRouteThumbnailPointDto], lineWidth: CGFloat = 2.5) {
         self.points = points
         self.lineWidth = lineWidth
-    }
-
-    private var palette: RideCockpitPaletteTokens {
-        environmentPalette
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
     }
 
     nonisolated public static func buildPolyline(
@@ -1669,82 +1557,6 @@ public enum RideHistoryMonthGrouping {
                 rides: itemsByKey[key] ?? []
             )
         }
-    }
-}
-
-/// Monthly section header displaying month title, ride count, and total distance without truncation.
-public struct RideHistoryMonthSectionHeader: View {
-    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-
-    public let title: String
-    public let rideCount: Int
-    public let totalDistanceMm: UInt64
-    public let speedUnit: String
-
-    public init(
-        title: String,
-        rideCount: Int,
-        totalDistanceMm: UInt64,
-        speedUnit: String = RideUnits.speedUnit
-    ) {
-        self.title = title
-        self.rideCount = rideCount
-        self.totalDistanceMm = totalDistanceMm
-        self.speedUnit = speedUnit
-    }
-
-    private var palette: RideCockpitPaletteTokens {
-        environmentPalette
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
-    }
-
-    public var body: some View {
-        let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: speedUnit)
-        let countText =
-            rideCount == 1
-            ? pevLocalizedText("ride_analytics.weekly.ride_count.one")
-            : pevLocalizedText("ride_analytics.weekly.ride_count.other", Int64(rideCount))
-        let distanceText =
-            "\(RideUnits.distanceText(millimetres: totalDistanceMm, unit: distanceUnit)) \(distanceUnit)"
-        let summaryText = pevLocalizedText("ride_analytics.month.summary", countText, distanceText)
-
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(RideHorizonTheme.peach)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                Text(summaryText)
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(RideHorizonTheme.mutedInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(RideHorizonTheme.peach)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(summaryText)
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(RideHorizonTheme.mutedInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(RideHorizonTheme.elevatedSurface, in: Capsule())
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -1924,52 +1736,6 @@ public enum RideDetailRouteTraceBuilder {
     }
 }
 
-/// Crisp floating legend pill showing Cruise / Fast / Send colors over the Ride Detail map.
-public struct RideSpeedIntensityLegendPill: View {
-    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-
-    public init() {}
-
-    private var palette: RideCockpitPaletteTokens {
-        environmentPalette
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
-    }
-
-    public var body: some View {
-        HStack(spacing: 10) {
-            ForEach(
-                [MobileRideSpeedIntensityTierDto.cruise, .fast, .send],
-                id: \.self
-            ) { tier in
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(RideSpeedIntensityStyle.color(for: tier, palette: palette))
-                        .frame(width: 8, height: 8)
-                        .accessibilityHidden(true)
-                    Text(RideSpeedIntensityStyle.label(for: tier))
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(palette.ink)
-                }
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(
-            Capsule()
-                .fill(palette.card.opacity(0.94))
-                .overlay(Capsule().stroke(palette.border, lineWidth: palette.borderWidth))
-        )
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("ride-map.intensity-legend")
-    }
-}
-
 // MARK: - Ride Detail Intensity Bar & Peak Telemetry Grid
 
 /// One cell in the hairline-divided Ride Detail peak telemetry grid.
@@ -2117,9 +1883,7 @@ public enum RideDetailPeakTelemetryFormatter {
 
 /// Proportional Cruise / Fast / Send speed intensity bar backed by Rust's aggregate permille shares.
 public struct RideSpeedIntensityBar: View {
-    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ResolvedRideCockpitPalette private var palette
 
     public let cruiseSharePermille: UInt16
     public let fastSharePermille: UInt16
@@ -2136,15 +1900,6 @@ public struct RideSpeedIntensityBar: View {
         self.fastSharePermille = fastSharePermille
         self.sendSharePermille = sendSharePermille
         self.unknownSharePermille = unknownSharePermille
-    }
-
-    private var palette: RideCockpitPaletteTokens {
-        environmentPalette
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
     }
 
     private var knownTotalPermille: Int {
@@ -2214,11 +1969,112 @@ public struct RideSpeedIntensityBar: View {
     }
 }
 
+private struct RideDetailMetricGridItem: Identifiable {
+    let id: String
+    let label: String
+    let value: String
+    let detail: String?
+    let isAvailable: Bool
+    let isSpikeWarning: Bool
+
+    init(
+        id: String,
+        label: String,
+        value: String,
+        detail: String? = nil,
+        isAvailable: Bool,
+        isSpikeWarning: Bool = false
+    ) {
+        self.id = id
+        self.label = label
+        self.value = value
+        self.detail = detail
+        self.isAvailable = isAvailable
+        self.isSpikeWarning = isSpikeWarning
+    }
+}
+
+private struct RideDetailMetricGrid: View {
+    let items: [RideDetailMetricGridItem]
+    let columnsCount: Int
+    let identifierPrefix: String
+    let palette: RideCockpitPaletteTokens
+
+    var body: some View {
+        let rows = stride(from: 0, to: items.count, by: columnsCount).map { start in
+            Array(items[start..<min(start + columnsCount, items.count)])
+        }
+
+        VStack(spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, rowCells in
+                if rowIndex > 0 {
+                    Rectangle()
+                        .fill(palette.border)
+                        .frame(height: 1)
+                        .accessibilityHidden(true)
+                }
+                HStack(spacing: 0) {
+                    ForEach(Array(rowCells.enumerated()), id: \.element.id) { colIndex, cell in
+                        if colIndex > 0 {
+                            Rectangle()
+                                .fill(palette.border)
+                                .frame(width: 1)
+                                .accessibilityHidden(true)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(cell.label)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.mutedInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(cell.value)
+                                .font(.subheadline.weight(.bold).monospacedDigit())
+                                .foregroundStyle(
+                                    cell.isSpikeWarning
+                                        ? palette.caution
+                                        : (cell.isAvailable ? palette.ink : palette.mutedInk)
+                                )
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let detail = cell.detail {
+                                Text(detail)
+                                    .font(.caption2.weight(.medium).monospacedDigit())
+                                    .foregroundStyle(cell.isSpikeWarning ? palette.caution : palette.mutedInk)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(cell.label)
+                        .accessibilityValue(
+                            cell.isAvailable
+                                ? (cell.detail.map { "\(cell.value), \($0)" } ?? cell.value)
+                                : pevLocalizedText("metric.availability.unavailable")
+                        )
+                        .accessibilityIdentifier("\(identifierPrefix).\(cell.id)")
+                    }
+                    if rowCells.count < columnsCount {
+                        Spacer(minLength: 0)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(palette.card)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(palette.border, lineWidth: palette.borderWidth)
+                )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
 /// Hairline-divided peak telemetry grid and intensity overview backed by `mobileComputeRideDetailAggregates`.
 public struct RideDetailPeakTelemetrySection: View {
-    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ResolvedRideCockpitPalette private var palette
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public let aggregates: MobileRideDetailTelemetryAggregatesDto
@@ -2232,21 +2088,9 @@ public struct RideDetailPeakTelemetrySection: View {
         self.speedUnit = speedUnit
     }
 
-    private var palette: RideCockpitPaletteTokens {
-        environmentPalette
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
-    }
-
     public var body: some View {
         let cells = RideDetailPeakTelemetryFormatter.cells(for: aggregates, speedUnit: speedUnit)
         let columnsCount = dynamicTypeSize.isAccessibilitySize ? 1 : 2
-        let rows = stride(from: 0, to: cells.count, by: columnsCount).map { start in
-            Array(cells[start..<min(start + columnsCount, cells.count)])
-        }
 
         VStack(alignment: .leading, spacing: 12) {
             Text(pevLocalizedText("ride_analytics.peaks.title"))
@@ -2260,60 +2104,19 @@ public struct RideDetailPeakTelemetrySection: View {
                 unknownSharePermille: aggregates.unknownSharePermille
             )
 
-            VStack(spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, rowCells in
-                    if rowIndex > 0 {
-                        Rectangle()
-                            .fill(palette.border)
-                            .frame(height: 1)
-                            .accessibilityHidden(true)
-                    }
-                    HStack(spacing: 0) {
-                        ForEach(Array(rowCells.enumerated()), id: \.element.id) { colIndex, cell in
-                            if colIndex > 0 {
-                                Rectangle()
-                                    .fill(palette.border)
-                                    .frame(width: 1)
-                                    .accessibilityHidden(true)
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(cell.label)
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(palette.mutedInk)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Text(cell.value)
-                                    .font(.subheadline.weight(.bold).monospacedDigit())
-                                    .foregroundStyle(cell.isAvailable ? palette.ink : palette.mutedInk)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(cell.label)
-                            .accessibilityValue(
-                                cell.isAvailable
-                                    ? cell.value
-                                    : pevLocalizedText("metric.availability.unavailable")
-                            )
-                            .accessibilityIdentifier("ride-detail.peak.\(cell.id)")
-                        }
-                        if rowCells.count < columnsCount {
-                            Spacer(minLength: 0)
-                                .frame(maxWidth: .infinity)
-                        }
-                    }
-                }
-            }
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(palette.card)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(palette.border, lineWidth: palette.borderWidth)
+            RideDetailMetricGrid(
+                items: cells.map {
+                    RideDetailMetricGridItem(
+                        id: $0.id,
+                        label: $0.label,
+                        value: $0.value,
+                        isAvailable: $0.isAvailable
                     )
+                },
+                columnsCount: columnsCount,
+                identifierPrefix: "ride-detail.peak",
+                palette: palette
             )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2589,9 +2392,7 @@ public enum RideDetailMeasurementsFormatter {
 /// Hairline-divided energy, plug-in recharge stop, sustained duty, and verified speed section
 /// backed by Rust `MobileRideMeasurementsDto`.
 public struct RideDetailMeasurementsSection: View {
-    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ResolvedRideCockpitPalette private var palette
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public let measurements: MobileRideMeasurementsDto?
@@ -2603,15 +2404,6 @@ public struct RideDetailMeasurementsSection: View {
     ) {
         self.measurements = measurements
         self.speedUnit = speedUnit
-    }
-
-    private var palette: RideCockpitPaletteTokens {
-        environmentPalette
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
     }
 
     public var body: some View {
@@ -2687,77 +2479,24 @@ public struct RideDetailMeasurementsSection: View {
         .accessibilityIdentifier("ride-detail.measurements")
     }
 
-    @ViewBuilder
     private func measurementGrid(
         cells: [RideDetailMeasurementCell],
         columnsCount: Int
     ) -> some View {
-        let rows = stride(from: 0, to: cells.count, by: columnsCount).map { start in
-            Array(cells[start..<min(start + columnsCount, cells.count)])
-        }
-        VStack(spacing: 0) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, rowCells in
-                if rowIndex > 0 {
-                    Rectangle()
-                        .fill(palette.border)
-                        .frame(height: 1)
-                        .accessibilityHidden(true)
-                }
-                HStack(spacing: 0) {
-                    ForEach(Array(rowCells.enumerated()), id: \.element.id) { colIndex, cell in
-                        if colIndex > 0 {
-                            Rectangle()
-                                .fill(palette.border)
-                                .frame(width: 1)
-                                .accessibilityHidden(true)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(cell.label)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(palette.mutedInk)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(cell.value)
-                                .font(.subheadline.weight(.bold).monospacedDigit())
-                                .foregroundStyle(
-                                    cell.isSpikeWarning
-                                        ? palette.caution
-                                        : (cell.isAvailable ? palette.ink : palette.mutedInk)
-                                )
-                                .fixedSize(horizontal: false, vertical: true)
-                            if let detail = cell.detail {
-                                Text(detail)
-                                    .font(.caption2.weight(.medium).monospacedDigit())
-                                    .foregroundStyle(cell.isSpikeWarning ? palette.caution : palette.mutedInk)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(cell.label)
-                        .accessibilityValue(
-                            cell.isAvailable
-                                ? (cell.detail.map { "\(cell.value), \($0)" } ?? cell.value)
-                                : pevLocalizedText("metric.availability.unavailable")
-                        )
-                        .accessibilityIdentifier("ride-detail.measurement.\(cell.id)")
-                    }
-                    if rowCells.count < columnsCount {
-                        Spacer(minLength: 0)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-            }
-        }
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(palette.card)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(palette.border, lineWidth: palette.borderWidth)
+        RideDetailMetricGrid(
+            items: cells.map {
+                RideDetailMetricGridItem(
+                    id: $0.id,
+                    label: $0.label,
+                    value: $0.value,
+                    detail: $0.detail,
+                    isAvailable: $0.isAvailable,
+                    isSpikeWarning: $0.isSpikeWarning
                 )
+            },
+            columnsCount: columnsCount,
+            identifierPrefix: "ride-detail.measurement",
+            palette: palette
         )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }

@@ -140,6 +140,26 @@ extension EnvironmentValues {
     }
 }
 
+/// Resolves the active `RideCockpitPaletteTokens` from the SwiftUI environment,
+/// falling back to the default Horizon palette for the current scheme and contrast.
+@propertyWrapper
+public struct ResolvedRideCockpitPalette: DynamicProperty {
+    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    public init() {}
+
+    public var wrappedValue: RideCockpitPaletteTokens {
+        environmentPalette
+            ?? RideCockpitPaletteTokens.resolve(
+                palette: .systemAdaptive,
+                colorScheme: colorScheme,
+                contrast: colorSchemeContrast
+            )
+    }
+}
+
 func rideAccessibilityValue(_ parts: [String]) -> String {
     parts.filter { !$0.isEmpty }.formatted(.list(type: .and))
 }

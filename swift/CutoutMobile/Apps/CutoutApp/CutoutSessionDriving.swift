@@ -108,6 +108,7 @@ protocol CutoutSessionDriving: DeviceLinkReading {
     func saveRideMap(expected: MobileRideMapCommandTokenDto) async throws -> MobileRideMapSnapshotDto
     func discardRideMap(expected: MobileRideMapCommandTokenDto) async throws -> MobileRideMapSnapshotDto
     func checkpointRideMap() async throws
+    var rideMapUnavailableError: MobileRideMapError { get }
 }
 
 extension ConnectionSelection {
@@ -125,22 +126,197 @@ extension ConnectionSelection {
 }
 
 extension CutoutSessionDriving {
-    func currentRideDisplay() -> RideDisplayState? { nil }
+    // MARK: - Link & state defaults
+
+    var settings: DeviceSettings { rideSessionStateHandle.settings() }
     var faultHistoryReadback: FaultHistoryReadback? { nil }
-    func currentBms() -> BmsSnapshot? {
-        rideSessionStateHandle.bmsSnapshot().map(BmsSnapshot.init)
-    }
-
-    func motorConfiguration(for token: ConnectionAttemptToken) -> MobileVescMotorConfigurationDto? {
-        rideSessionStateHandle.connectionVescMotorConfiguration(token: token)
-    }
-
-    func currentLink() -> MobileLinkViewDto { rideSessionStateHandle.linkView() }
+    var protocolIdentityCandidate: DevicePickerDiscoveryCandidate? { nil }
+    var electricUnicycleModel: ElectricUnicycleModel? { nil }
+    var usesRustSessionCockpitTracking: Bool { false }
+    var rideMapStateHandle: MobileRideMapState? { nil }
     var scanState: DevicePickerScanState {
         DevicePickerScanState(status: .idle, discoverySnapshot: rideSessionStateHandle.discoverySnapshot())
     }
+    var connectionSnapshot: ConnectionSnapshot {
+        rideSessionStateHandle.connectionAttemptSnapshot()
+    }
 
+    func currentRideDisplay() -> RideDisplayState? { nil }
+    func currentBms() -> BmsSnapshot? {
+        rideSessionStateHandle.bmsSnapshot().map(BmsSnapshot.init)
+    }
+    func motorConfiguration(for token: ConnectionAttemptToken) -> MobileVescMotorConfigurationDto? {
+        rideSessionStateHandle.connectionVescMotorConfiguration(token: token)
+    }
+    func currentLink() -> MobileLinkViewDto { rideSessionStateHandle.linkView() }
+
+    // MARK: - Callback defaults
+
+    var onPhoneAlarmActionsAvailable: ((MobilePhoneAlarmActionsDto) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onDeviceSessionSnapshotChange: ((MobileDeviceSessionSnapshotDto) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onPhoneDriveSnapshotChange: ((MobilePhoneDriveSnapshotDto) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onDisplayStateChange: ((RideDisplayState) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onPhaseChange: ((SessionConnectionPresentation) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onReconnectScheduled: ((SessionConnectionRetry) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onCaptureEvent: ((CaptureEvent) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onScanStateChange: ((DevicePickerScanState) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onSettingsChange: ((DeviceSettings) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onFaultHistoryReadbackChange: ((FaultHistoryReadback?) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onBmsSnapshotChange: ((BmsSnapshot?) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onPhoneLocationSnapshotChange: ((MobilePhoneLocationSnapshotDto, MonotonicMilliseconds) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onRideMapDecisionChange: ((MobileRideMapSnapshotDto, MobileRideMapDecisionDto) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onRideMapSnapshotChange: ((MobileRideMapSnapshotDto) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onRideMapErrorChange: ((MobileRideMapErrorEvent) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onRideMapAvailabilityChange: ((MobileRideMapAvailability) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onProtocolIdentityCandidateChange: ((DevicePickerDiscoveryCandidate?) -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onBluetoothRestorationResolved: ((String?) -> Void)? {
+        get { nil }
+        set {}
+    }
+
+    // MARK: - Device & capture defaults
+
+    func setPresentationActive(_ active: Bool) {}
+    func start() {}
     func beginNearbyScan() {}
+    func disconnectAndScan() {}
+    func disconnectAndScan(expectedGeneration: UInt64) -> Bool {
+        guard connectionSnapshot.generation == expectedGeneration else { return false }
+        disconnectAndScan()
+        return true
+    }
+
+    func pair(platformIdentifier: String) -> Bool { false }
+    func pair(platformIdentifier: String, model: ElectricUnicycleModel) -> Bool { false }
+    func connectSavedVehicle(platformIdentifier: String, displayName: String?) -> Bool {
+        pair(platformIdentifier: platformIdentifier)
+    }
+    func probe(platformIdentifier: String) -> Bool { false }
+    func recordOnly(platformIdentifier: String, note: String?, annotations: [String]) -> Bool { false }
+    func changeCaptureLabel(generation: CaptureGeneration, action: MobileCaptureLabelActionDto) throws
+        -> [MobileCaptureLabelDto]
+    {
+        throw MobileCaptureAnnotationError.NotRecording
+    }
+    func recordCaptureSettingsObservation(
+        generation: CaptureGeneration, draft: MobileCaptureSettingsDraftDto
+    ) async throws -> MobileCaptureSettingsObservationDto {
+        throw MobileCaptureResearchError.NotRecording
+    }
+    func captureSettingsObservations(generation: CaptureGeneration) throws -> [MobileCaptureSettingsObservationDto] {
+        throw MobileCaptureResearchError.NotRecording
+    }
+    func captureSettingsReadbackBatch(
+        generation: CaptureGeneration, requests: [MobileCaptureResearchReadbackRequestDto]
+    ) async throws -> [MobileCaptureResearchReadbackDto] {
+        throw MobileCaptureResearchError.NotRecording
+    }
+    func annotateCapture(key: String, value: String) -> Bool { false }
+    func flushCapture() async -> Bool { false }
+    func finishCapture() async -> Bool { false }
+    func setAutomaticDiagnosticRecordingEnabled(_ enabled: Bool) async throws {
+        let state = rideSessionStateHandle
+        _ = try await Task.detached(priority: .userInitiated) {
+            try state.setAutomaticDiagnosticRecordingEnabled(enabled: enabled)
+        }.value
+    }
+
+    func submitDeviceSetting(token: ConnectionAttemptToken, id: DeviceSettingID, value: DeviceSettingValue) throws {
+        throw DeviceSettingSubmissionError.ConnectionUnavailable
+    }
+    func submitDeviceAction(token: ConnectionAttemptToken, id: DeviceActionID) throws {
+        throw DeviceActionSubmissionError.ConnectionUnavailable
+    }
+    func setDeviceControlsValidation(token: ConnectionAttemptToken, authorized: Bool) throws {
+        throw DeviceSettingSubmissionError.ConnectionUnavailable
+    }
+    func selectVehicleKind(_ kind: MobileVehicleKindDto, token: ConnectionAttemptToken) async throws
+        -> MobileDeviceSessionSnapshotDto
+    {
+        throw DeviceVehicleSelectionError.connectionUnavailable
+    }
+    func loadVescDrivetrain(token: ConnectionAttemptToken) async throws -> MobileVescDrivetrainDraft? { nil }
+    func saveVescDrivetrain(_ draft: MobileVescDrivetrainDraft, token: ConnectionAttemptToken) async throws
+        -> MobileVescDrivetrainDraft
+    {
+        throw MobileVescDrivetrainError.ConnectionUnavailable
+    }
+    @discardableResult
+    func resetTripMeterForNewRide(token: ConnectionAttemptToken) -> Bool { false }
+
+    // MARK: - Phone drive defaults
+
+    func activatePhoneDrive(
+        token: ConnectionAttemptToken, expectedInputGeneration: UInt64
+    ) throws -> MobilePhoneDriveSnapshotDto {
+        try rideSessionStateHandle.activatePhoneDrive(
+            token: token, expectedInputGeneration: expectedInputGeneration, monotonicMs: now().rawValue)
+    }
+    func observePhoneDriveContacts(
+        token: ConnectionAttemptToken, generation: UInt64, contacts: MobilePhoneDriveContactsDto, observedAtMs: UInt64
+    ) -> MobilePhoneDriveSnapshotDto {
+        _ = rideSessionStateHandle.observePhoneDriveContactsAt(
+            token: token, generation: generation, contacts: contacts,
+            observedAtMs: observedAtMs, monotonicMs: now().rawValue
+        )
+        return rideSessionStateHandle.phoneDriveSnapshot()
+    }
+    func cancelPhoneDrive(reason: MobilePhoneDriveCancelReasonDto) -> MobilePhoneDriveSnapshotDto {
+        rideSessionStateHandle.cancelPhoneDriveAt(reason: reason, monotonicMs: now().rawValue)
+    }
+
+    // MARK: - Battery estimator defaults
 
     func observeBatteryEstimatorProjection(
         after snapshot: MobileBatteryEstimatorProjectionSnapshotDto?,
@@ -156,6 +332,56 @@ extension CutoutSessionDriving {
         } onCancel: {
             observer.cancel()
         }
+    }
+    func batteryEstimatorPreferences() -> MobileBatteryEstimatorPreferencesDto? { nil }
+    func syncBatteryEstimator(deviceIdentity: String) throws {}
+    func saveBatteryEstimatorPreferences(
+        deviceIdentity: String,
+        preferences: MobileBatteryEstimatorPreferencesDto
+    ) throws {}
+    func persistBatteryEstimatorState(deviceIdentity: String, updatedAtMs: UInt64) throws {}
+
+    // MARK: - Ride map defaults
+
+    var rideMapUnavailableError: MobileRideMapError {
+        .storageError("Rust ride database is unavailable")
+    }
+    var rideMapStorageError: String? {
+        guard let state = rideMapStateHandle else { return "Rust ride database is unavailable" }
+        guard case .storageError(let message)? = state.initializationError else { return nil }
+        return message
+    }
+    var rideMapAvailability: MobileRideMapAvailability {
+        guard let state = rideMapStateHandle else { return .storageUnavailable }
+        if rideMapStorageError != nil { return .storageUnavailable }
+        return state.isReady ? .ready : .checking
+    }
+
+    func resetRideMapLocationAdmission() {}
+    func checkpointRideMap() async throws {}
+    func prepareRideMapForDisconnect(
+        expectedRecordingToken: MobileRideMapRecordingTokenDto?,
+        connectionGeneration: UInt64
+    ) async throws {}
+    func startRideMapGpsOnly(atMs: UInt64, musicHistoryPolicy: MobileMusicHistoryPolicyDto) async throws
+        -> MobileRideMapSnapshotDto
+    {
+        throw rideMapUnavailableError
+    }
+    func pauseRideMap(expected: MobileRideMapCommandTokenDto, atMs: UInt64) async throws -> MobileRideMapSnapshotDto {
+        throw rideMapUnavailableError
+    }
+    func resumeRideMap(expected: MobileRideMapCommandTokenDto, atMs: UInt64) async throws -> MobileRideMapSnapshotDto {
+        throw rideMapUnavailableError
+    }
+    func stopRideMap(expected: MobileRideMapCommandTokenDto, atMs: UInt64) async throws -> MobileRideMapSnapshotDto {
+        throw rideMapUnavailableError
+    }
+    func saveRideMap(expected: MobileRideMapCommandTokenDto) async throws -> MobileRideMapSnapshotDto {
+        throw rideMapUnavailableError
+    }
+    func discardRideMap(expected: MobileRideMapCommandTokenDto) async throws -> MobileRideMapSnapshotDto {
+        throw rideMapUnavailableError
     }
 }
 
@@ -185,148 +411,6 @@ extension CutoutSessionCore: CutoutSessionDriving {
             deviceIdentity: deviceIdentity,
             updatedAtMs: updatedAtMs
         )
-    }
-}
-
-extension CutoutSessionDriving {
-    var usesRustSessionCockpitTracking: Bool { false }
-
-    var onPhoneDriveSnapshotChange: ((MobilePhoneDriveSnapshotDto) -> Void)? {
-        get { nil }
-        set {}
-    }
-
-    func activatePhoneDrive(
-        token: ConnectionAttemptToken, expectedInputGeneration: UInt64
-    ) throws -> MobilePhoneDriveSnapshotDto {
-        try rideSessionStateHandle.activatePhoneDrive(
-            token: token, expectedInputGeneration: expectedInputGeneration, monotonicMs: now().rawValue)
-    }
-
-    func observePhoneDriveContacts(
-        token: ConnectionAttemptToken, generation: UInt64, contacts: MobilePhoneDriveContactsDto, observedAtMs: UInt64
-    ) -> MobilePhoneDriveSnapshotDto {
-        _ = rideSessionStateHandle.observePhoneDriveContactsAt(
-            token: token, generation: generation, contacts: contacts,
-            observedAtMs: observedAtMs, monotonicMs: now().rawValue
-        )
-        return rideSessionStateHandle.phoneDriveSnapshot()
-    }
-
-    func cancelPhoneDrive(reason: MobilePhoneDriveCancelReasonDto) -> MobilePhoneDriveSnapshotDto {
-        rideSessionStateHandle.cancelPhoneDriveAt(reason: reason, monotonicMs: now().rawValue)
-    }
-
-    var onDeviceSessionSnapshotChange: ((MobileDeviceSessionSnapshotDto) -> Void)? {
-        get { nil }
-        set {}
-    }
-
-    func setAutomaticDiagnosticRecordingEnabled(_ enabled: Bool) async throws {
-        let state = rideSessionStateHandle
-        _ = try await Task.detached(priority: .userInitiated) {
-            try state.setAutomaticDiagnosticRecordingEnabled(enabled: enabled)
-        }.value
-    }
-
-    func setPresentationActive(_ active: Bool) {}
-    func connectSavedVehicle(platformIdentifier: String, displayName: String?) -> Bool {
-        pair(platformIdentifier: platformIdentifier)
-    }
-    func checkpointRideMap() async throws {}
-    func prepareRideMapForDisconnect(
-        expectedRecordingToken: MobileRideMapRecordingTokenDto?,
-        connectionGeneration: UInt64
-    ) async throws {}
-
-    func disconnectAndScan(expectedGeneration: UInt64) -> Bool {
-        guard connectionSnapshot.generation == expectedGeneration else { return false }
-        disconnectAndScan()
-        return true
-    }
-
-    var connectionSnapshot: ConnectionSnapshot {
-        rideSessionStateHandle.connectionAttemptSnapshot()
-    }
-    var onPhoneAlarmActionsAvailable: ((MobilePhoneAlarmActionsDto) -> Void)? {
-        get { nil }
-        set {}
-    }
-
-    func setDeviceControlsValidation(token: ConnectionAttemptToken, authorized: Bool) throws {
-        throw DeviceSettingSubmissionError.ConnectionUnavailable
-    }
-
-    func selectVehicleKind(_ kind: MobileVehicleKindDto, token: ConnectionAttemptToken) async throws
-        -> MobileDeviceSessionSnapshotDto
-    {
-        throw DeviceVehicleSelectionError.connectionUnavailable
-    }
-
-    func loadVescDrivetrain(token: ConnectionAttemptToken) async throws -> MobileVescDrivetrainDraft? { nil }
-
-    func saveVescDrivetrain(_ draft: MobileVescDrivetrainDraft, token: ConnectionAttemptToken) async throws
-        -> MobileVescDrivetrainDraft
-    {
-        throw MobileVescDrivetrainError.ConnectionUnavailable
-    }
-
-    var rideMapStateHandle: MobileRideMapState? { nil }
-
-    @discardableResult
-    func resetTripMeterForNewRide(token: ConnectionAttemptToken) -> Bool { false }
-
-    func batteryEstimatorPreferences() -> MobileBatteryEstimatorPreferencesDto? { nil }
-    func syncBatteryEstimator(deviceIdentity: String) throws {}
-    func saveBatteryEstimatorPreferences(
-        deviceIdentity: String,
-        preferences: MobileBatteryEstimatorPreferencesDto
-    ) throws {}
-    func persistBatteryEstimatorState(deviceIdentity: String, updatedAtMs: UInt64) throws {}
-
-    var rideMapStorageError: String? {
-        guard let state = rideMapStateHandle else { return "Rust ride database is unavailable" }
-        guard case .storageError(let message)? = state.initializationError else { return nil }
-        return message
-    }
-
-    var rideMapAvailability: MobileRideMapAvailability {
-        guard let state = rideMapStateHandle else { return .storageUnavailable }
-        if rideMapStorageError != nil { return .storageUnavailable }
-        return state.isReady ? .ready : .checking
-    }
-
-    private func requireRideMapState() throws -> MobileRideMapState {
-        guard let state = rideMapStateHandle else {
-            throw MobileRideMapError.storageError("Rust ride database is unavailable")
-        }
-        return state
-    }
-
-    func resetRideMapLocationAdmission() {}
-
-    func startRideMapGpsOnly(atMs: UInt64) throws -> MobileRideMapSnapshotDto {
-        try requireRideMapState().startGpsOnly(atMs: atMs)
-    }
-
-    func pauseRideMap(atMs: UInt64) throws -> MobileRideMapSnapshotDto {
-        try requireRideMapState().pause(atMs: atMs)
-    }
-
-    func resumeRideMap(atMs: UInt64) throws -> MobileRideMapSnapshotDto {
-        try requireRideMapState().resume(atMs: atMs)
-    }
-
-    func stopRideMap(atMs: UInt64) throws -> MobileRideMapSnapshotDto {
-        try requireRideMapState().stop(atMs: atMs)
-    }
-
-    func saveRideMap() throws -> MobileRideMapSnapshotDto {
-        try requireRideMapState().save()
-    }
-
-    func discardRideMap() throws -> MobileRideMapSnapshotDto {
-        try requireRideMapState().discard()
     }
 }
 
@@ -557,6 +641,7 @@ final class SessionDriverProxy: CutoutSessionDriving {
         try await current.discardRideMap(expected: expected)
     }
     func checkpointRideMap() async throws { try await current.checkpointRideMap() }
+    var rideMapUnavailableError: MobileRideMapError { current.rideMapUnavailableError }
 }
 
 /// Fake-Rust-device session driver backing Demo Mode with `MobileFakeDemoDevice` and zero SQLite writes.
@@ -595,25 +680,11 @@ final class DemoFakeSessionDriver: CutoutSessionDriving {
     @ObservationIgnored private var tickerTask: Task<Void, Never>?
     @ObservationIgnored private let onExit: (@MainActor () -> Void)?
 
-    @ObservationIgnored var onPhoneAlarmActionsAvailable: ((MobilePhoneAlarmActionsDto) -> Void)?
     @ObservationIgnored var onDeviceSessionSnapshotChange: ((MobileDeviceSessionSnapshotDto) -> Void)?
     @ObservationIgnored var onPhoneDriveSnapshotChange: ((MobilePhoneDriveSnapshotDto) -> Void)?
     @ObservationIgnored var onDisplayStateChange: ((RideDisplayState) -> Void)?
-    @ObservationIgnored var onPhaseChange: ((SessionConnectionPresentation) -> Void)?
-    @ObservationIgnored var onReconnectScheduled: ((SessionConnectionRetry) -> Void)?
-    @ObservationIgnored var onCaptureEvent: ((CaptureEvent) -> Void)?
-    @ObservationIgnored var onScanStateChange: ((DevicePickerScanState) -> Void)?
     @ObservationIgnored var onSettingsChange: ((DeviceSettings) -> Void)?
-    @ObservationIgnored var onFaultHistoryReadbackChange: ((FaultHistoryReadback?) -> Void)?
     @ObservationIgnored var onBmsSnapshotChange: ((BmsSnapshot?) -> Void)?
-    @ObservationIgnored var onPhoneLocationSnapshotChange:
-        ((MobilePhoneLocationSnapshotDto, MonotonicMilliseconds) -> Void)?
-    @ObservationIgnored var onRideMapDecisionChange: ((MobileRideMapSnapshotDto, MobileRideMapDecisionDto) -> Void)?
-    @ObservationIgnored var onRideMapSnapshotChange: ((MobileRideMapSnapshotDto) -> Void)?
-    @ObservationIgnored var onRideMapErrorChange: ((MobileRideMapErrorEvent) -> Void)?
-    @ObservationIgnored var onRideMapAvailabilityChange: ((MobileRideMapAvailability) -> Void)?
-    @ObservationIgnored var onProtocolIdentityCandidateChange: ((DevicePickerDiscoveryCandidate?) -> Void)?
-    @ObservationIgnored var onBluetoothRestorationResolved: ((String?) -> Void)?
 
     init(
         profile: MobileDemoVehicleProfileDto,
@@ -644,13 +715,9 @@ final class DemoFakeSessionDriver: CutoutSessionDriving {
     }
 
     var rideSessionStateHandle: CutoutSessionStateHandle { fakeDevice.sessionState() }
-    var usesRustSessionCockpitTracking: Bool { false }
-    var rideMapStateHandle: MobileRideMapState? { nil }
-    var protocolIdentityCandidate: DevicePickerDiscoveryCandidate? { nil }
     var electricUnicycleModel: ElectricUnicycleModel? {
         profile == .electricUnicycle ? .aero : nil
     }
-    var settings: DeviceSettings { fakeDevice.sessionState().settings() }
     var token: ConnectionAttemptToken { fakeDevice.token() }
     var bmsSnapshot: BmsSnapshot? {
         fakeDevice.sessionState().bmsSnapshot().map(BmsSnapshot.init)
@@ -821,52 +888,7 @@ final class DemoFakeSessionDriver: CutoutSessionDriving {
         return saved
     }
 
-    // MARK: - Live-only / persistence-backed capabilities (no-op or unavailable in Demo Mode)
-
-    func pair(platformIdentifier: String) -> Bool { false }
-    func pair(platformIdentifier: String, model: ElectricUnicycleModel) -> Bool { false }
-    func probe(platformIdentifier: String) -> Bool { false }
-    func recordOnly(platformIdentifier: String, note: String?, annotations: [String]) -> Bool { false }
-    func changeCaptureLabel(generation: CaptureGeneration, action: MobileCaptureLabelActionDto) throws
-        -> [MobileCaptureLabelDto]
-    {
-        throw MobileCaptureAnnotationError.NotRecording
-    }
-    func recordCaptureSettingsObservation(
-        generation: CaptureGeneration, draft: MobileCaptureSettingsDraftDto
-    ) async throws -> MobileCaptureSettingsObservationDto {
-        throw MobileCaptureResearchError.NotRecording
-    }
-    func captureSettingsObservations(generation: CaptureGeneration) throws -> [MobileCaptureSettingsObservationDto] {
-        throw MobileCaptureResearchError.NotRecording
-    }
-    func captureSettingsReadbackBatch(
-        generation: CaptureGeneration, requests: [MobileCaptureResearchReadbackRequestDto]
-    ) async throws -> [MobileCaptureResearchReadbackDto] {
-        throw MobileCaptureResearchError.NotRecording
-    }
-    func annotateCapture(key: String, value: String) -> Bool { false }
-    func flushCapture() async -> Bool { false }
-    func finishCapture() async -> Bool { false }
-
-    func startRideMapGpsOnly(atMs: UInt64, musicHistoryPolicy: MobileMusicHistoryPolicyDto) async throws
-        -> MobileRideMapSnapshotDto
-    {
-        throw MobileRideMapError.storageError("Demo mode is isolated from ride storage")
-    }
-    func pauseRideMap(expected: MobileRideMapCommandTokenDto, atMs: UInt64) async throws -> MobileRideMapSnapshotDto {
-        throw MobileRideMapError.storageError("Demo mode is isolated from ride storage")
-    }
-    func resumeRideMap(expected: MobileRideMapCommandTokenDto, atMs: UInt64) async throws -> MobileRideMapSnapshotDto {
-        throw MobileRideMapError.storageError("Demo mode is isolated from ride storage")
-    }
-    func stopRideMap(expected: MobileRideMapCommandTokenDto, atMs: UInt64) async throws -> MobileRideMapSnapshotDto {
-        throw MobileRideMapError.storageError("Demo mode is isolated from ride storage")
-    }
-    func saveRideMap(expected: MobileRideMapCommandTokenDto) async throws -> MobileRideMapSnapshotDto {
-        throw MobileRideMapError.storageError("Demo mode is isolated from ride storage")
-    }
-    func discardRideMap(expected: MobileRideMapCommandTokenDto) async throws -> MobileRideMapSnapshotDto {
-        throw MobileRideMapError.storageError("Demo mode is isolated from ride storage")
+    var rideMapUnavailableError: MobileRideMapError {
+        .storageError("Demo mode is isolated from ride storage")
     }
 }
