@@ -45,6 +45,40 @@ pub use capture_research::*;
 mod capture_finalization_tests;
 mod capture_lifecycle;
 #[cfg(test)]
+pub(crate) mod bms_snapshot_test_hooks {
+    use std::cell::RefCell;
+
+    pub(crate) type Hook = Box<dyn FnOnce()>;
+
+    thread_local! {
+        static BEFORE_RECORD: RefCell<Option<Hook>> = const { RefCell::new(None) };
+        static AFTER_CLEAR: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn set_before_record(hook: Hook) {
+        BEFORE_RECORD.with(|slot| *slot.borrow_mut() = Some(hook));
+    }
+
+    pub(crate) fn run_before_record() {
+        let hook = BEFORE_RECORD.with(|slot| slot.borrow_mut().take());
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    pub(crate) fn set_after_clear(hook: Hook) {
+        AFTER_CLEAR.with(|slot| *slot.borrow_mut() = Some(hook));
+    }
+
+    pub(crate) fn run_after_clear() {
+        let hook = AFTER_CLEAR.with(|slot| slot.borrow_mut().take());
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+}
+
+#[cfg(test)]
 pub(crate) mod test_support;
 pub use capture_lifecycle::*;
 mod capture_completion;
@@ -2007,6 +2041,7 @@ pub struct CutoutSessionStateHandle {
     configuration_updates: Mutex<()>,
     diagnostic_database: Option<persistence::RideDatabase>,
     demo_in_memory: Option<Mutex<DemoInMemoryPersistence>>,
+    /// Lock order: acquire `inner` before `latest_bms_snapshot`.
     latest_bms_snapshot: Mutex<Option<MobileBmsSnapshotDto>>,
     battery_estimator_projection_revisions: Mutex<BatteryEstimatorProjectionRevisionState>,
     battery_estimator_projection_changes: watch::Sender<u64>,
@@ -2363,6 +2398,8 @@ impl CutoutSessionStateHandle {
             .rev()
             .find_map(|output| output.bms_snapshot.as_ref())
         {
+            #[cfg(test)]
+            bms_snapshot_test_hooks::run_before_record();
             *self
                 .latest_bms_snapshot
                 .lock()
@@ -2375,6 +2412,8 @@ impl CutoutSessionStateHandle {
             .latest_bms_snapshot
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
+        #[cfg(test)]
+        bms_snapshot_test_hooks::run_after_clear();
     }
 
     fn retain_novatek_snapshot(

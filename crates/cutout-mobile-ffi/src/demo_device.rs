@@ -1617,6 +1617,27 @@ fn vesc_frame_payload(frame: &[u8]) -> Option<&[u8]> {
 }
 
 #[cfg(test)]
+pub(crate) fn verified_euc_bms_fixture() -> (
+    Arc<CutoutSessionStateHandle>,
+    MobileConnectionAttemptTokenDto,
+    MobileSessionInputDto,
+) {
+    let device = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricUnicycle);
+    let session = device.session_state();
+    let token = session
+        .connection_attempt_snapshot()
+        .token
+        .expect("verified EUC demo token");
+    let bytes = {
+        let inner = device.lock_inner();
+        let frame = cutout_core::sample_demo_telemetry(inner.profile, 0);
+        encode_veteran_frame(&frame, &inner.aero, 1, 1, true)
+    };
+    let input = veteran_notification(25_000, bytes);
+    (session, token, input)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{

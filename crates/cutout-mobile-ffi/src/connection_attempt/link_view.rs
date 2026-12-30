@@ -426,9 +426,9 @@ impl CutoutSessionStateHandle {
 
     /// Retire the old decoder and retain the last admitted target under one lock.
     pub fn finish_transport_drain(&self) -> Option<String> {
-        self.clear_bms_snapshot();
         let target = {
             let mut inner = self.lock_inner();
+            self.clear_bms_snapshot();
             let view = inner.session_state().connection.link_view();
             let replacement = if view.drain == Some(cutout_core::DrainAction::Replace) {
                 view.platform_identifier.clone()

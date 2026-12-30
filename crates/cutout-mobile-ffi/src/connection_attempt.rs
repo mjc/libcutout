@@ -265,9 +265,9 @@ impl CutoutSessionStateHandle {
         platform_identifier: String,
         now_ms: u64,
     ) -> MobileConnectionAttemptSnapshotDto {
-        self.clear_bms_snapshot();
         let snapshot = {
             let mut inner = self.lock_inner();
+            self.clear_bms_snapshot();
             inner.begin_attempt(platform_identifier, MonotonicTimestamp::new(now_ms));
             inner.session_state().connection.snapshot().into()
         };
@@ -458,9 +458,9 @@ impl CutoutSessionStateHandle {
 
     /// Invalidates before native cancellation so queued consumers reject old work.
     pub fn disconnect_connection_attempt(&self) -> MobileConnectionAttemptSnapshotDto {
-        self.clear_bms_snapshot();
         let snapshot = {
             let mut inner = self.lock_inner();
+            self.clear_bms_snapshot();
             inner.disconnect();
             inner.session_state().connection.snapshot().into()
         };

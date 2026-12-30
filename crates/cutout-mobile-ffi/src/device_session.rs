@@ -1054,7 +1054,7 @@ impl CutoutSessionStateHandle {
     ) -> Option<MobileDeviceSessionStepDto> {
         let token = token.into();
         let core_input = cutout_core::OwnedSessionInput::from(&input);
-        let (step, battery_projection_changed) = {
+        let (projected, telemetry, battery_projection_changed) = {
             let mut inner = self.lock_inner();
             let step = inner.ingest(&token, &core_input);
             // Only wake a waiting estimator observer when its revisions actually advanced.
@@ -1066,21 +1066,26 @@ impl CutoutSessionStateHandle {
                         input.monotonic_ms.milliseconds,
                     )
                     .2;
-            (step, changed)
+            let (projected, telemetry) = match step {
+                Some(step) => {
+                    let telemetry = step.telemetry;
+                    let evidence = capture_notification_evidence(&input, &step);
+                    let mut projected = MobileDeviceSessionStepDto::from(step);
+                    projected.capture_notification_evidence = evidence;
+                    self.record_bms_snapshot_from_step(&projected);
+                    (Some(projected), Some(telemetry))
+                }
+                None => (None, None),
+            };
+            (projected, telemetry, changed)
         };
         if battery_projection_changed {
             self.signal_battery_estimator_projection_changed();
         }
-        if let Some(step) = &step {
-            self.apply_phone_alarm_step(&input, &step.telemetry, true);
+        if let Some(telemetry) = &telemetry {
+            self.apply_phone_alarm_step(&input, telemetry, true);
         }
-        step.map(|step| {
-            let evidence = capture_notification_evidence(&input, &step);
-            let mut projected = MobileDeviceSessionStepDto::from(step);
-            projected.capture_notification_evidence = evidence;
-            self.record_bms_snapshot_from_step(&projected);
-            projected
-        })
+        projected
     }
 
     /// Projects the active device session's rolling headroom trace.
@@ -3419,5 +3424,187 @@ mod tests {
             handle.connection_battery_setup(token).unwrap().capacity_wh,
             Some(1_110)
         );
+    }
+
+    fn assert_stale_ingest_loses_to_clear(
+        clear_op: impl FnOnce(&CutoutSessionStateHandle) + Send + 'static,
+    ) {
+        let (handle, token, bms_input) = crate::demo_device::verified_euc_bms_fixture();
+        handle.clear_bms_snapshot();
+        assert_eq!(handle.bms_snapshot(), None);
+
+        let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+
+        let ingest_handle = std::sync::Arc::clone(&handle);
+        let ingest_thread = std::thread::spawn(move || {
+            crate::bms_snapshot_test_hooks::set_before_record(Box::new(move || {
+                paused_tx.send(()).expect("signal ingest paused");
+                resume_rx.recv().expect("wait for ingest resume");
+            }));
+            ingest_handle.ingest_device_session(token, bms_input)
+        });
+
+        paused_rx.recv().expect("ingest thread reached BMS write");
+
+        // While the ingest thread is paused at the BMS write boundary:
+        // - If `inner` was released (bug), clear runs immediately and finishes before ingest
+        //   resumes, so the resumed ingest deterministically overwrites the cleared snapshot.
+        // - If `inner` is still held (fix), signal resume before calling clear so clear blocks
+        //   until ingest finishes writing and releases `inner`, avoiding deadlock.
+        let inner_unlocked = handle.inner.try_lock().is_ok();
+        let clear_handle = std::sync::Arc::clone(&handle);
+        let clear_thread = std::thread::spawn(move || {
+            if inner_unlocked {
+                clear_op(&clear_handle);
+                resume_tx.send(()).expect("resume ingest after clear");
+            } else {
+                resume_tx.send(()).expect("resume ingest before clear");
+                clear_op(&clear_handle);
+            }
+        });
+
+        let step = ingest_thread.join().expect("ingest thread join");
+        clear_thread.join().expect("clear thread join");
+
+        assert!(step.is_some(), "expected old ingest step to decode");
+        assert_eq!(
+            handle.bms_snapshot(),
+            None,
+            "stale ingest must not restore BMS snapshot after attempt change"
+        );
+        assert!(
+            !inner_unlocked,
+            "ingest_device_session must hold inner while recording latest_bms_snapshot"
+        );
+    }
+
+    fn assert_clear_blocks_stale_ingest(
+        clear_op: impl FnOnce(&CutoutSessionStateHandle) + Send + 'static,
+    ) {
+        let (handle, old_token, bms_input) = crate::demo_device::verified_euc_bms_fixture();
+        assert!(
+            handle.bms_snapshot().is_some(),
+            "fixture should start with a populated BMS snapshot"
+        );
+
+        let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+
+        let clear_handle = std::sync::Arc::clone(&handle);
+        let clear_thread = std::thread::spawn(move || {
+            crate::bms_snapshot_test_hooks::set_after_clear(Box::new(move || {
+                paused_tx.send(()).expect("signal clear paused");
+                resume_rx.recv().expect("wait for clear resume");
+            }));
+            clear_op(&clear_handle);
+        });
+
+        paused_rx.recv().expect("clear thread cleared BMS snapshot");
+
+        // While the clear thread is paused right after clearing latest_bms_snapshot:
+        // - If `inner` is not yet held (bug), old-token ingest runs immediately and writes
+        //   the old device's BMS snapshot back before the attempt changes.
+        // - If `inner` is held (fix), signal resume before calling ingest so ingest blocks
+        //   until the attempt change completes and then rejects the old token.
+        let inner_unlocked = handle.inner.try_lock().is_ok();
+        let ingest_handle = std::sync::Arc::clone(&handle);
+        let ingest_thread = std::thread::spawn(move || {
+            if inner_unlocked {
+                let step = ingest_handle.ingest_device_session(old_token, bms_input);
+                resume_tx.send(()).expect("resume clear after ingest");
+                step
+            } else {
+                resume_tx.send(()).expect("resume clear before ingest");
+                ingest_handle.ingest_device_session(old_token, bms_input)
+            }
+        });
+
+        clear_thread.join().expect("clear thread join");
+        let old_step = ingest_thread.join().expect("ingest thread join");
+
+        assert_eq!(
+            handle.bms_snapshot(),
+            None,
+            "old-token ingest must not repopulate BMS snapshot during clear"
+        );
+        assert!(
+            old_step.is_none(),
+            "old-token ingest must be rejected after clear finishes"
+        );
+        assert!(
+            !inner_unlocked,
+            "clear operation must hold inner while clearing latest_bms_snapshot"
+        );
+    }
+
+    #[test]
+    fn bms_snapshot_ingest_stores_current_attempt_and_rejects_old_token() {
+        let (handle, old_token, bms_input) = crate::demo_device::verified_euc_bms_fixture();
+        handle.clear_bms_snapshot();
+        assert_eq!(handle.bms_snapshot(), None);
+
+        let step = handle
+            .ingest_device_session(old_token.clone(), bms_input.clone())
+            .expect("current-attempt BMS ingest should decode");
+        let expected = step
+            .result
+            .outputs
+            .iter()
+            .rev()
+            .find_map(|output| output.bms_snapshot.clone())
+            .expect("EUC selector-1 frame should carry a BMS snapshot");
+        assert_eq!(handle.bms_snapshot(), Some(expected));
+
+        let _ = handle.begin_connection_attempt("other-device".to_owned(), 30_000);
+        assert_eq!(handle.bms_snapshot(), None);
+
+        assert!(
+            handle.ingest_device_session(old_token, bms_input).is_none(),
+            "old-token ingest must be rejected"
+        );
+        assert_eq!(handle.bms_snapshot(), None);
+    }
+
+    #[test]
+    fn bms_snapshot_stale_ingest_does_not_overwrite_after_begin_connection_attempt() {
+        assert_stale_ingest_loses_to_clear(|handle| {
+            let _ = handle.begin_connection_attempt("other-device".to_owned(), 30_000);
+        });
+    }
+
+    #[test]
+    fn bms_snapshot_stale_ingest_does_not_overwrite_after_disconnect_connection_attempt() {
+        assert_stale_ingest_loses_to_clear(|handle| {
+            let _ = handle.disconnect_connection_attempt();
+        });
+    }
+
+    #[test]
+    fn bms_snapshot_stale_ingest_does_not_overwrite_after_finish_transport_drain() {
+        assert_stale_ingest_loses_to_clear(|handle| {
+            let _ = handle.finish_transport_drain();
+        });
+    }
+
+    #[test]
+    fn bms_snapshot_begin_connection_attempt_clear_blocks_old_ingest() {
+        assert_clear_blocks_stale_ingest(|handle| {
+            let _ = handle.begin_connection_attempt("other-device".to_owned(), 30_000);
+        });
+    }
+
+    #[test]
+    fn bms_snapshot_disconnect_connection_attempt_clear_blocks_old_ingest() {
+        assert_clear_blocks_stale_ingest(|handle| {
+            let _ = handle.disconnect_connection_attempt();
+        });
+    }
+
+    #[test]
+    fn bms_snapshot_finish_transport_drain_clear_blocks_old_ingest() {
+        assert_clear_blocks_stale_ingest(|handle| {
+            let _ = handle.finish_transport_drain();
+        });
     }
 }
