@@ -1,6 +1,7 @@
 package lol.cutout.local
 
 import lol.cutout.ffitest.fixtureLink
+import lol.cutout.ffitest.testLocationSample
 import lol.cutout.ffitest.viewTree
 import android.app.Activity
 import android.content.Intent
@@ -29,12 +30,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
-import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
 import java.time.Duration
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
@@ -242,35 +240,11 @@ class LocalProductionAppTest : ProductionAppTest() {
         }
     }
 
-    private fun locationSample(lat: Double, lon: Double, wallMs: ULong) = MobilePhoneLocationSampleDto(
-        wallClockUnixMs = wallMs,
-        sourceTimestampUnixSeconds = null,
-        latitudeDegrees = lat,
-        longitudeDegrees = lon,
-        altitudeMeters = 10.0,
-        horizontalAccuracyMeters = 4.0,
-        verticalAccuracyMeters = 5.0,
-        speedMetersPerSecond = 6.0,
-        speedAccuracyMetersPerSecond = 0.2,
-        courseDegrees = 45.0,
-        courseAccuracyDegrees = 2.0,
-    )
+    private fun locationSample(lat: Double, lon: Double, wallMs: ULong) =
+        testLocationSample(lat, lon, wallMs, altitudeMeters = 10.0)
 
-    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): T {
-        val latch = CountDownLatch(1)
-        var outcome: Result<T>? = null
-        start { result ->
-            outcome = result
-            latch.countDown()
-        }
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (!latch.await(10, TimeUnit.MILLISECONDS)) {
-            shadowOf(android.os.Looper.getMainLooper()).idle()
-            check(System.nanoTime() < deadline) { "Timed out waiting for async callback" }
-        }
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        return checkNotNull(outcome).getOrThrow()
-    }
+    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): T =
+        awaitMain(timeoutSeconds = 10, message = "Timed out waiting for async callback", start = start)
 
     private fun clickDescription(activity: Activity, text: String) {
         val target = viewTree(activity.window.decorView).single {

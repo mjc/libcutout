@@ -52,7 +52,6 @@ import uniffi.cutout_mobile_ffi.RideDatabaseHandle
 import uniffi.cutout_mobile_ffi.mobileMelkCommandStatus
 import uniffi.cutout_mobile_ffi.openRgbLightingAccessoryStore
 import java.util.UUID
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -107,7 +106,7 @@ class AndroidMelkLightingClient(
     private var scanCallback: ScanCallback? = null
     private val timers = mutableMapOf<MobileMelkLightingTimerDto, Runnable>()
     @Volatile private var listener: ((LightingPresentation) -> Unit)? = null
-    private val observers = CopyOnWriteArrayList<(LightingPresentation) -> Unit>()
+    private val observers = MainThreadObservers<(LightingPresentation) -> Unit>(main)
     @Volatile private var presentation = makePresentation()
     private var lastColorPreview = 0L
     private var restoreAttempted = false
@@ -191,11 +190,8 @@ class AndroidMelkLightingClient(
         main.post { callback?.invoke(presentation) }
     }
 
-    fun addObserver(callback: (LightingPresentation) -> Unit): AutoCloseable {
-        observers += callback
-        main.post { if (callback in observers) callback(presentation) }
-        return AutoCloseable { observers.remove(callback) }
-    }
+    fun addObserver(callback: (LightingPresentation) -> Unit): AutoCloseable =
+        observers.add(callback) { it(presentation) }
 
     fun currentPresentation(): LightingPresentation = presentation
 
@@ -503,7 +499,7 @@ class AndroidMelkLightingClient(
     private fun publish(error: String? = null, permissionMissing: Boolean = !hasPermissions()) {
         presentation = makePresentation(error, permissionMissing)
         val value = presentation
-        main.post { listener?.invoke(value); observers.forEach { it(value) } }
+        main.post { listener?.invoke(value); observers.dispatch { it(value) } }
     }
     private fun hasPermissions() = context.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
         context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED

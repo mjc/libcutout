@@ -280,23 +280,25 @@ internal class CaptureEvidenceDialog(
             },
         )
 
-        val dialog = AlertDialog.Builder(context)
-            .setTitle(R.string.capture_evidence_dialog_title)
-            .setView(ScrollView(context).apply { addView(content) })
-            .setNegativeButton(R.string.capture_evidence_close, null)
-            .create()
-        currentDialog = dialog
-        dialog.setOnDismissListener {
-            onDismissedDraft(saveDraftState())
-            dismissed = true
-            confirmationDialog?.dismiss()
-            confirmationDialog = null
-            removalConfirmationDialog?.dismiss()
-            removalConfirmationDialog = null
-            sendProgress.clear()
-        }
-        dialog.show()
-        HorizonScreenChrome.styleDialog(context, dialog)
+        currentDialog = HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setTitle(R.string.capture_evidence_dialog_title)
+                .setView(ScrollView(context).apply { addView(content) })
+                .setNegativeButton(R.string.capture_evidence_close, null),
+            onCreate = { dialog ->
+                currentDialog = dialog
+                dialog.setOnDismissListener {
+                    onDismissedDraft(saveDraftState())
+                    dismissed = true
+                    confirmationDialog?.dismiss()
+                    confirmationDialog = null
+                    removalConfirmationDialog?.dismiss()
+                    removalConfirmationDialog = null
+                    sendProgress.clear()
+                }
+            },
+        )
         update()
         refresh()
     }
@@ -524,24 +526,7 @@ internal class CaptureEvidenceDialog(
             return
         }
         val selected = screenshots
-        val testSave = testOperations?.save
-        if (testSave != null) {
-            runTestOperation({ testSave(text, selected) }) { (next, evidence) ->
-                status = next
-                setNoteTextPreservingCursor(evidence.note)
-                screenshots = evidence.screenshots
-                noteDirty = false
-                screenshotsDirty = false
-                message.text = context.getString(R.string.capture_evidence_saved)
-            }
-            return
-        }
-        run({ database ->
-            CaptureSubmissionClientHandle(database).use { client ->
-                val evidence = client.saveEvidence(source, text, selected)
-                client.status(source) to evidence
-            }
-        }) { (next, evidence) ->
+        val applySavedEvidence: (Pair<MobileCaptureSubmissionStatusDto?, MobileCaptureEvidenceDto>) -> Unit = { (next, evidence) ->
             status = next
             setNoteTextPreservingCursor(evidence.note)
             screenshots = evidence.screenshots
@@ -549,6 +534,17 @@ internal class CaptureEvidenceDialog(
             screenshotsDirty = false
             message.text = context.getString(R.string.capture_evidence_saved)
         }
+        val testSave = testOperations?.save
+        if (testSave != null) {
+            runTestOperation({ testSave(text, selected) }, done = applySavedEvidence)
+            return
+        }
+        run({ database ->
+            CaptureSubmissionClientHandle(database).use { client ->
+                val evidence = client.saveEvidence(source, text, selected)
+                client.status(source) to evidence
+            }
+        }, done = applySavedEvidence)
     }
 
     private fun review() {
@@ -568,41 +564,43 @@ internal class CaptureEvidenceDialog(
             add(context.getString(R.string.capture_evidence_raw_bluetooth))
             addAll(captureDisclosurePhrases(prepared.categories, screenshots.size.toUInt()))
         }
-        val confirmation = AlertDialog.Builder(context)
-            .setTitle(R.string.capture_evidence_send_confirm_title)
-            .setMessage(
-                context.getString(
-                    R.string.capture_evidence_send_confirm_message,
-                    captureSubmissionOriginLabel(context, prepared.origin),
-                    captureSubmissionIntegrityLabel(context, prepared.integrity),
-                    categories.joinToString(", "),
-                ),
-            )
-            .setNegativeButton(R.string.capture_evidence_not_now, null)
-            .setPositiveButton(R.string.capture_evidence_send_privately, null)
-            .create()
-        confirmationDialog = confirmation
-        confirmation.setOnDismissListener {
-            if (confirmationDialog === confirmation) confirmationDialog = null
-        }
-        confirmation.setOnShowListener {
-            HorizonScreenChrome.styleDialog(context, confirmation)
-            confirmation.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                confirmation.dismiss()
-                message.text = ""
-                val listener = sendProgress.begin(prepared.operationId)
-                val test = testOperations
-                if (test != null) {
-                    runTestOperation(
-                        { test.send(prepared.operationId, listener) },
-                        onFinished = { sendProgress.clear() },
-                    ) { publishSendResult(it) }
-                } else {
-                    sendPrepared(prepared, listener)
+        confirmationDialog = HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setTitle(R.string.capture_evidence_send_confirm_title)
+                .setMessage(
+                    context.getString(
+                        R.string.capture_evidence_send_confirm_message,
+                        captureSubmissionOriginLabel(context, prepared.origin),
+                        captureSubmissionIntegrityLabel(context, prepared.integrity),
+                        categories.joinToString(", "),
+                    ),
+                )
+                .setNegativeButton(R.string.capture_evidence_not_now, null)
+                .setPositiveButton(R.string.capture_evidence_send_privately, null),
+            onCreate = { confirmation ->
+                confirmationDialog = confirmation
+                confirmation.setOnDismissListener {
+                    if (confirmationDialog === confirmation) confirmationDialog = null
                 }
-            }
-        }
-        confirmation.show()
+            },
+            onShow = { confirmation ->
+                confirmation.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    confirmation.dismiss()
+                    message.text = ""
+                    val listener = sendProgress.begin(prepared.operationId)
+                    val test = testOperations
+                    if (test != null) {
+                        runTestOperation(
+                            { test.send(prepared.operationId, listener) },
+                            onFinished = { sendProgress.clear() },
+                        ) { publishSendResult(it) }
+                    } else {
+                        sendPrepared(prepared, listener)
+                    }
+                }
+            },
+        )
     }
 
     private fun sendPrepared(
@@ -681,10 +679,7 @@ internal class CaptureEvidenceDialog(
         onStatusChanged()
     }
 
-    private fun <T> runTestOperation(operation: () -> T, done: (T) -> Unit) =
-        runTestOperation(operation, onFinished = {}, done = done)
-
-    private fun <T> runTestOperation(operation: () -> T, onFinished: () -> Unit, done: (T) -> Unit) {
+    private fun <T> runTestOperation(operation: () -> T, onFinished: () -> Unit = {}, done: (T) -> Unit) {
         if (working || dismissed) return
         working = true
         update()

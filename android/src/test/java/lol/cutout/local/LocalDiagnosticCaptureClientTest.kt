@@ -22,7 +22,6 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import java.util.UUID
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.DeviceConnectionIntentDto
@@ -105,7 +104,7 @@ class LocalDiagnosticCaptureClientTest {
                     }) historyLoaded.countDown()
             }
             client.refreshHistory()
-            check(awaitCallback(historyLoaded, 10, TimeUnit.SECONDS)) { "saved Rust history did not arrive" }
+            check(awaitWithMainLooper(historyLoaded, 10, TimeUnit.SECONDS)) { "saved Rust history did not arrive" }
             observer.close()
             val capture = checkNotNull(client.current().captures.firstOrNull {
                 it.recording?.platformIdentifier == platformId
@@ -163,7 +162,7 @@ class LocalDiagnosticCaptureClientTest {
                 }
                 try {
                     client.refreshHistory()
-                    check(awaitCallback(loaded, 10, TimeUnit.SECONDS)) { "VESC capture history did not arrive" }
+                    check(awaitWithMainLooper(loaded, 10, TimeUnit.SECONDS)) { "VESC capture history did not arrive" }
                 } finally { observer.close() }
                 val capture = checkNotNull(client.current().captures.firstOrNull {
                     it.recording?.platformIdentifier == platformId
@@ -253,7 +252,7 @@ class LocalDiagnosticCaptureClientTest {
                 }
                 try {
                     client.refreshHistory()
-                    check(awaitCallback(loaded, 10, TimeUnit.SECONDS)) { "Conflict capture history did not arrive" }
+                    check(awaitWithMainLooper(loaded, 10, TimeUnit.SECONDS)) { "Conflict capture history did not arrive" }
                 } finally { observer.close() }
                 val capture = checkNotNull(client.current().captures.firstOrNull {
                     it.recording?.platformIdentifier == platformId
@@ -516,17 +515,9 @@ class LocalDiagnosticCaptureClientTest {
     private fun drainOwner() {
         val drained = CountDownLatch(1)
         owner.post { drained.countDown() }
-        check(awaitCallback(drained, 5, TimeUnit.SECONDS)) { "Owner observer queue did not drain" }
+        check(awaitWithMainLooper(drained, 5, TimeUnit.SECONDS)) { "Owner observer queue did not drain" }
     }
 
-    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): Result<T> {
-        val latch = CountDownLatch(1)
-        val result = AtomicReference<Result<T>?>()
-        start { value -> result.set(value); latch.countDown() }
-        check(awaitCallback(latch, 15, TimeUnit.SECONDS)) { "Capture callback did not complete" }
-        return checkNotNull(result.get())
-    }
-
-    private fun awaitCallback(latch: CountDownLatch, timeout: Long, unit: TimeUnit): Boolean =
-        awaitWithMainLooper(latch, timeout, unit)
+    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): Result<T> =
+        awaitMainResult(message = "Capture callback did not complete", start = start)
 }

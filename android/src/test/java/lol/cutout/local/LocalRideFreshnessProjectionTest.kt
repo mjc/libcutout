@@ -1,6 +1,12 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.reportedVoltage
+import lol.cutout.ffitest.reportedCurrent
+import lol.cutout.ffitest.reportedPower
+
+import lol.cutout.ffitest.findViewByTag
 import lol.cutout.ffitest.fixtureLink
+import lol.cutout.ffitest.readPrivateField
 import android.app.Activity
 import android.graphics.drawable.GradientDrawable
 import android.os.Looper
@@ -604,58 +610,17 @@ class LocalRideFreshnessProjectionTest {
         assertNotEquals(activity.getString(R.string.ride_cockpit_telemetry_lost), status)
     }
 
-    private fun withRide(block: (Activity, RideDashboardView) -> Unit) {
-        val controller = Robolectric.buildActivity(Activity::class.java).setup()
-        val activity = controller.get()
-        val ride = RideDashboardView(activity, {}, {})
-        try {
-            activity.setContentView(ride)
-            controller.visible()
-            block(activity, ride)
-        } finally {
-            (ride.parent as? ViewGroup)?.removeView(ride)
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
-            controller.pause().stop().destroy()
-        }
-    }
+    private fun withRide(block: (Activity, RideDashboardView) -> Unit) = lol.cutout.local.withRide(block)
 
-    private fun layoutRide(ride: RideDashboardView) {
-        ride.measure(
-            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(2200, View.MeasureSpec.EXACTLY),
-        )
-        ride.layout(0, 0, 1080, 2200)
-    }
+    private fun layoutRide(ride: RideDashboardView) = lol.cutout.local.layoutRide(ride)
 
-    private fun <T : View> tagged(root: View, tag: String): T {
-        if (root.tag == tag) {
-            @Suppress("UNCHECKED_CAST")
-            return root as T
-        }
-        if (root is ViewGroup) {
-            for (index in 0 until root.childCount) {
-                findTagged<T>(root.getChildAt(index), tag)?.let { return it }
-            }
-        }
-        throw AssertionError("No view tagged $tag")
-    }
-
-    private fun <T : View> findTagged(root: View, tag: String): T? {
-        if (root.tag == tag) {
-            @Suppress("UNCHECKED_CAST")
-            return root as T
-        }
-        if (root is ViewGroup) {
-            for (index in 0 until root.childCount) {
-                findTagged<T>(root.getChildAt(index), tag)?.let { return it }
-            }
-        }
-        return null
-    }
+    private fun <T : View> tagged(root: View, tag: String): T =
+        findTagged(root, tag) ?: throw AssertionError("No view tagged $tag")
 
     @Suppress("UNCHECKED_CAST")
-    private fun <T> privateField(target: Any, name: String): T =
-        target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target) as T
+    private fun <T : View> findTagged(root: View, tag: String): T? = findViewByTag(root, tag) as? T
+
+    private fun <T> privateField(target: Any, name: String): T = readPrivateField(target, name)
 
     private fun powerFlowProjection(view: HorizonPowerFlowView): MobileHorizonPowerFlowDto? =
         privateField(view, "projection")
@@ -706,27 +671,12 @@ class LocalRideFreshnessProjectionTest {
             ),
             speedObservedAtMs = MobileMonotonicMillisDto(speedObservedAtMs),
             operatingState = RideOperatingState.RIDING,
-            power = PowerReading(
-                Power(720_000),
-                MobileValueSourceDto.REPORTED,
-                MobileValueQualityDto.KNOWN,
-                MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            power = reportedPower(720_000),
             powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
             powerObservedAtMs = MobileMonotonicMillisDto(powerObservedAtMs),
-            batteryCurrent = BatteryCurrentReading(
-                BatteryCurrent.CurrentOut(100u),
-                MobileValueSourceDto.REPORTED,
-                MobileValueQualityDto.KNOWN,
-                MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            batteryCurrent = reportedCurrent(BatteryCurrent.CurrentOut(100u)),
             batteryCurrentObservedAtMs = MobileMonotonicMillisDto(batteryCurrentObservedAtMs),
-            voltage = VoltageReading(
-                Voltage(72_000),
-                MobileValueSourceDto.REPORTED,
-                MobileValueQualityDto.KNOWN,
-                MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            voltage = reportedVoltage(72_000),
             voltageObservedAtMs = MobileMonotonicMillisDto(voltageObservedAtMs),
         )
     }

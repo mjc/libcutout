@@ -295,38 +295,41 @@ internal class RidePhotoSection(
         if (disposed) return
         val token = lifetimeGeneration
         previewFallbackBitmap = item.bitmap
-        val dialog = AlertDialog.Builder(context)
-            .setTitle(context.getString(R.string.ride_photo_preview_title, index + 1))
-            .setView(previewContent(item))
-            .setPositiveButton(R.string.ride_photo_remove, null)
-            .setNegativeButton(R.string.ride_photo_close, null)
-            .create()
-        previewDialog = dialog
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                if (isCurrentLifetime(token)) confirmRemoval(item.photo)
-            }
-        }
-        dialog.setOnDismissListener {
-            if (previewDialog === dialog) {
-                previewDialog = null
-                previewJob?.cancel()
-                previewImage?.setImageDrawable(null)
-                previewImage = null
-                previewMessage = null
-                val thumbnailBitmaps = thumbnails.mapNotNull(PhotoThumbnail::bitmap).toSet()
-                val toRecycle = buildList {
-                    previewBitmap?.let { if (it !in thumbnailBitmaps) add(it) }
-                    deferredPreviewBitmaps.forEach { if (it !in thumbnailBitmaps) add(it) }
+        val dialog = HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setTitle(context.getString(R.string.ride_photo_preview_title, index + 1))
+                .setView(previewContent(item))
+                .setPositiveButton(R.string.ride_photo_remove, null)
+                .setNegativeButton(R.string.ride_photo_close, null),
+            positiveColor = HorizonTokens.CORAL,
+            onCreate = { created ->
+                previewDialog = created
+                created.setOnDismissListener {
+                    if (previewDialog === created) {
+                        previewDialog = null
+                        previewJob?.cancel()
+                        previewImage?.setImageDrawable(null)
+                        previewImage = null
+                        previewMessage = null
+                        val thumbnailBitmaps = thumbnails.mapNotNull(PhotoThumbnail::bitmap).toSet()
+                        val toRecycle = buildList {
+                            previewBitmap?.let { if (it !in thumbnailBitmaps) add(it) }
+                            deferredPreviewBitmaps.forEach { if (it !in thumbnailBitmaps) add(it) }
+                        }
+                        previewBitmap = null
+                        previewFallbackBitmap = null
+                        deferredPreviewBitmaps.clear()
+                        recycle(toRecycle)
+                    }
                 }
-                previewBitmap = null
-                previewFallbackBitmap = null
-                deferredPreviewBitmaps.clear()
-                recycle(toRecycle)
-            }
-        }
-        dialog.show()
-        HorizonScreenChrome.styleDialog(context, dialog, positiveColor = HorizonTokens.CORAL)
+            },
+            onShow = { created ->
+                created.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    if (isCurrentLifetime(token)) confirmRemoval(item.photo)
+                }
+            },
+        )
         loadPreview(item, token, dialog)
     }
 
@@ -392,16 +395,18 @@ internal class RidePhotoSection(
     private fun confirmRemoval(photo: MobileRidePhotoDto) {
         if (disposed) return
         val token = lifetimeGeneration
-        val dialog = AlertDialog.Builder(context)
-            .setTitle(R.string.ride_photo_remove_title)
-            .setMessage(R.string.ride_photo_remove_message)
-            .setPositiveButton(R.string.ride_photo_remove) { _, _ -> removePhoto(photo, token) }
-            .setNegativeButton(R.string.ride_photo_cancel, null)
-            .create()
-        removeDialog = dialog
-        dialog.setOnDismissListener { if (removeDialog === dialog) removeDialog = null }
-        dialog.show()
-        HorizonScreenChrome.styleDialog(context, dialog, positiveColor = HorizonTokens.CORAL)
+        removeDialog = HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setTitle(R.string.ride_photo_remove_title)
+                .setMessage(R.string.ride_photo_remove_message)
+                .setPositiveButton(R.string.ride_photo_remove) { _, _ -> removePhoto(photo, token) }
+                .setNegativeButton(R.string.ride_photo_cancel, null),
+            positiveColor = HorizonTokens.CORAL,
+            onCreate = { dialog ->
+                dialog.setOnDismissListener { if (removeDialog === dialog) removeDialog = null }
+            },
+        )
     }
 
     private fun removePhoto(photo: MobileRidePhotoDto, token: Long) {

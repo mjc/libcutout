@@ -1,6 +1,16 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.reportedVoltage
+import lol.cutout.ffitest.reportedCurrent
+import lol.cutout.ffitest.reportedSpeed
+import lol.cutout.ffitest.reportedPower
+import lol.cutout.ffitest.reportedTemperature
+import lol.cutout.ffitest.reportedDistance
+
+import lol.cutout.ffitest.findViewByTag
 import lol.cutout.ffitest.fixtureLink
+import lol.cutout.ffitest.readPrivateField
+import lol.cutout.ffitest.uuidBytes as sharedUuidBytes
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -30,7 +40,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
@@ -96,10 +105,7 @@ import uniffi.cutout_mobile_ffi.Voltage
 import uniffi.cutout_mobile_ffi.VoltageReading
 import uniffi.cutout_mobile_ffi.rideTemperatureDisplay
 import uniffi.cutout_mobile_ffi.mobileProjectHorizonFootpadRidgeTimed
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.time.Duration
-import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
@@ -176,14 +182,7 @@ private fun jbdFingerprint(): MobileGattFingerprintDto = MobileGattFingerprintDt
     verification = MobileVerificationStatusDto.SOURCE_VERIFIED,
 )
 
-private fun uuidBytes(value: String): ByteArray {
-    val uuid = UUID.fromString(value)
-    return ByteBuffer.allocate(Long.SIZE_BYTES * 2)
-        .order(ByteOrder.BIG_ENDIAN)
-        .putLong(uuid.mostSignificantBits)
-        .putLong(uuid.leastSignificantBits)
-        .array()
-}
+private fun uuidBytes(value: String): ByteArray = sharedUuidBytes(value)
 
 private fun jbdSummaryFrame(): ByteArray {
     val frame = ByteArray(34)
@@ -346,23 +345,13 @@ class LocalHorizonClassificationAndInvalidationTest {
         voltageObservedAtMs = null,
         batteryCurrent = null,
         batteryCurrentObservedAtMs = null,
-        power = PowerReading(
-            Power(powerMilliwatts),
-            MobileValueSourceDto.REPORTED,
-            MobileValueQualityDto.KNOWN,
-            MobileVerificationStatusDto.HARDWARE_VERIFIED,
-        ),
+        power = reportedPower(powerMilliwatts),
         powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
         powerObservedAtMs = powerObservedAtMs?.let(::MobileMonotonicMillisDto),
     )
 
-    private fun layoutRide(ride: RideDashboardView, width: Int = 1080, height: Int = 2200) {
-        ride.measure(
-            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
-        )
-        ride.layout(0, 0, width, height)
-    }
+    private fun layoutRide(ride: RideDashboardView, width: Int = 1080, height: Int = 2200) =
+        lol.cutout.local.layoutRide(ride, width, height)
 
     private fun footpadBothActive(): MobileFootpadTelemetryDto = MobileFootpadTelemetryDto(
         state = 3u,
@@ -371,16 +360,9 @@ class LocalHorizonClassificationAndInvalidationTest {
         adc2Milliunits = 3_100,
     )
 
-    private fun distanceMm(millimetres: ULong): DistanceReading = DistanceReading(
-        Distance(millimetres),
-        MobileValueSourceDto.REPORTED,
-        MobileValueQualityDto.KNOWN,
-        MobileVerificationStatusDto.SOURCE_VERIFIED,
-    )
+    private fun distanceMm(millimetres: ULong): DistanceReading = reportedDistance(millimetres)
 
-    @Suppress("UNCHECKED_CAST")
-    private fun <T> privateField(target: Any, name: String): T =
-        target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target) as T
+    private fun <T> privateField(target: Any, name: String): T = readPrivateField(target, name)
 
     private fun currentTrip(ride: RideDashboardView) =
         privateField<MobileHorizonOperatingTrackerHandle>(ride, "operatingTracker")
@@ -389,30 +371,9 @@ class LocalHorizonClassificationAndInvalidationTest {
     private fun operatingFrame(ride: RideDashboardView) =
         checkNotNull(privateField<MobileHorizonOperatingTrackerHandle>(ride, "operatingTracker").snapshot())
 
-    private fun findTag(root: View, tag: String): View? {
-        if (root.tag == tag) return root
-        if (root is ViewGroup) {
-            for (index in 0 until root.childCount) {
-                findTag(root.getChildAt(index), tag)?.let { return it }
-            }
-        }
-        return null
-    }
+    private fun findTag(root: View, tag: String): View? = findViewByTag(root, tag)
 
-    private fun withRide(block: (Activity, RideDashboardView) -> Unit) {
-        val controller = Robolectric.buildActivity(Activity::class.java).setup()
-        val activity = controller.get()
-        val ride = RideDashboardView(activity, {}, {})
-        try {
-            activity.setContentView(ride)
-            controller.visible()
-            block(activity, ride)
-        } finally {
-            (ride.parent as? ViewGroup)?.removeView(ride)
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
-            controller.pause().stop().destroy()
-        }
-    }
+    private fun withRide(block: (Activity, RideDashboardView) -> Unit) = lol.cutout.local.withRide(block)
 
     @Test
     fun landscapeKeepsIndependentTimeAcrossTravelerLoopsAndPausesWhenHidden() = withRide { _, ride ->
@@ -1103,26 +1064,11 @@ class LocalHorizonClassificationAndInvalidationTest {
         val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
         val telemetry = checkNotNull(base.telemetry).copy(
             atMs = MobileMonotonicMillisDto(nowMs),
-            batteryCurrent = BatteryCurrentReading(
-                value = BatteryCurrent.CurrentOut(100u),
-                source = MobileValueSourceDto.REPORTED,
-                quality = MobileValueQualityDto.KNOWN,
-                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            batteryCurrent = reportedCurrent(BatteryCurrent.CurrentOut(100u)),
             batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs - 8_000UL),
-            voltage = VoltageReading(
-                value = Voltage(50_000),
-                source = MobileValueSourceDto.REPORTED,
-                quality = MobileValueQualityDto.KNOWN,
-                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            voltage = reportedVoltage(50_000),
             voltageObservedAtMs = MobileMonotonicMillisDto(nowMs),
-            power = PowerReading(
-                value = Power(-640_000L),
-                source = MobileValueSourceDto.REPORTED,
-                quality = MobileValueQualityDto.KNOWN,
-                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            power = reportedPower(-640_000L),
             powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
             powerObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )
@@ -1171,12 +1117,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             ).copy(
                 operatingState = RideOperatingState.RIDING,
                 powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
-                speed = SpeedReading(
-                    value = Speed(5_000),
-                    source = MobileValueSourceDto.REPORTED,
-                    quality = MobileValueQualityDto.KNOWN,
-                    verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                ),
+                speed = reportedSpeed(5_000),
                 speedObservedAtMs = MobileMonotonicMillisDto(nowMs),
                 batteryCurrent = current?.let {
                     BatteryCurrentReading(
@@ -1278,12 +1219,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertEquals(MobileRideEfficiencyStatusDto.UNAVAILABLE, viewTracker.projection(nowMs, false).status)
 
         val trustedPackPower = packPower.copy(
-            batteryCurrent = BatteryCurrentReading(
-                value = BatteryCurrent.CurrentOut(100u),
-                source = MobileValueSourceDto.REPORTED,
-                quality = MobileValueQualityDto.KNOWN,
-                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            batteryCurrent = reportedCurrent(BatteryCurrent.CurrentOut(100u)),
             batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )
         ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = trustedPackPower))
@@ -1297,19 +1233,9 @@ class LocalHorizonClassificationAndInvalidationTest {
             operatingState = RideOperatingState.RIDING,
             speed = efficiencySpeed(),
             speedObservedAtMs = MobileMonotonicMillisDto(nowMs),
-            batteryCurrent = BatteryCurrentReading(
-                value = BatteryCurrent.CurrentOut(100u),
-                source = MobileValueSourceDto.REPORTED,
-                quality = MobileValueQualityDto.KNOWN,
-                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            batteryCurrent = reportedCurrent(BatteryCurrent.CurrentOut(100u)),
             batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs),
-            voltage = VoltageReading(
-                value = Voltage(50_000),
-                source = MobileValueSourceDto.REPORTED,
-                quality = MobileValueQualityDto.KNOWN,
-                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            voltage = reportedVoltage(50_000),
             voltageObservedAtMs = MobileMonotonicMillisDto(nowMs),
             power = null,
             powerDomain = MobilePowerMeasurementDomainDto.UNKNOWN,
@@ -1342,19 +1268,9 @@ class LocalHorizonClassificationAndInvalidationTest {
             operatingState = RideOperatingState.RIDING,
             speed = efficiencySpeed(),
             speedObservedAtMs = MobileMonotonicMillisDto(firstAtMs),
-            batteryCurrent = BatteryCurrentReading(
-                value = BatteryCurrent.CurrentOut(100u),
-                source = MobileValueSourceDto.REPORTED,
-                quality = MobileValueQualityDto.KNOWN,
-                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            batteryCurrent = reportedCurrent(BatteryCurrent.CurrentOut(100u)),
             batteryCurrentObservedAtMs = MobileMonotonicMillisDto(firstAtMs),
-            voltage = VoltageReading(
-                value = Voltage(50_000),
-                source = MobileValueSourceDto.REPORTED,
-                quality = MobileValueQualityDto.KNOWN,
-                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            voltage = reportedVoltage(50_000),
             voltageObservedAtMs = MobileMonotonicMillisDto(firstAtMs),
             power = null,
             powerDomain = MobilePowerMeasurementDomainDto.UNKNOWN,
@@ -1443,12 +1359,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             operatingState = RideOperatingState.RIDING,
             speed = efficiencySpeed(),
             powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
-            batteryCurrent = BatteryCurrentReading(
-                value = BatteryCurrent.CurrentOut(100u),
-                source = MobileValueSourceDto.REPORTED,
-                quality = MobileValueQualityDto.KNOWN,
-                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            batteryCurrent = reportedCurrent(BatteryCurrent.CurrentOut(100u)),
             batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )
         ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = trusted))
@@ -1479,19 +1390,9 @@ class LocalHorizonClassificationAndInvalidationTest {
                 speedObservedAtMs = MobileMonotonicMillisDto(nowMs),
                 voltage = null,
                 voltageObservedAtMs = null,
-                batteryCurrent = BatteryCurrentReading(
-                    value = BatteryCurrent.CurrentOut(100u),
-                    source = MobileValueSourceDto.REPORTED,
-                    quality = MobileValueQualityDto.KNOWN,
-                    verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                ),
+                batteryCurrent = reportedCurrent(BatteryCurrent.CurrentOut(100u)),
                 batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs),
-                power = PowerReading(
-                    value = Power(640_000L),
-                    source = MobileValueSourceDto.REPORTED,
-                    quality = MobileValueQualityDto.KNOWN,
-                    verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                ),
+                power = reportedPower(640_000L),
                 powerDomain = domain,
                 powerObservedAtMs = MobileMonotonicMillisDto(nowMs),
             )
@@ -1525,12 +1426,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         ).copy(
             operatingState = RideOperatingState.RIDING,
             powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
-            batteryCurrent = BatteryCurrentReading(
-                value = BatteryCurrent.CurrentOut(100u),
-                source = MobileValueSourceDto.REPORTED,
-                quality = MobileValueQualityDto.KNOWN,
-                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            batteryCurrent = reportedCurrent(BatteryCurrent.CurrentOut(100u)),
             batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )
         ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = telemetry))
@@ -1780,20 +1676,10 @@ class LocalHorizonClassificationAndInvalidationTest {
         ).copy(tripDistance = distanceMm(2_000UL))
         val chargingTelemetry = telemetryWithTrip.copy(
             operatingState = RideOperatingState.CHARGING,
-            speed = SpeedReading(
-                Speed(0),
-                MobileValueSourceDto.REPORTED,
-                MobileValueQualityDto.KNOWN,
-                MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            speed = reportedSpeed(0),
             speedObservedAtMs = MobileMonotonicMillisDto(nowMs),
             tripDistance = null,
-            batteryCurrent = BatteryCurrentReading(
-                BatteryCurrent.CurrentIn(100u),
-                MobileValueSourceDto.REPORTED,
-                MobileValueQualityDto.KNOWN,
-                MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            batteryCurrent = reportedCurrent(BatteryCurrent.CurrentIn(100u)),
             batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )
 
@@ -2064,12 +1950,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             vescApplicationQuery = null,
         )
         val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong()
-        fun temperature(celsius: Int) = TemperatureReading(
-            Temperature(celsius * 1_000),
-            MobileValueSourceDto.REPORTED,
-            MobileValueQualityDto.KNOWN,
-            MobileVerificationStatusDto.HARDWARE_VERIFIED,
-        )
+        fun temperature(celsius: Int) = reportedTemperature(celsius )
         val telemetry = checkNotNull(base.telemetry).copy(
             atMs = MobileMonotonicMillisDto(nowMs),
             speedObservedAtMs = MobileMonotonicMillisDto(nowMs),

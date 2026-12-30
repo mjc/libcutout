@@ -1,12 +1,12 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.configuredContext as sharedConfiguredContext
 import lol.cutout.ffitest.viewTree
 
 import lol.cutout.ffitest.fixtureLink
 import lol.cutout.ffitest.hasFootpadRidge
 import android.app.Activity
 import android.content.Context
-import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Insets
@@ -480,14 +480,8 @@ class NativeProductionSurfaceScreenshotTest {
                 pitch = null, balanceAngle = null, roll = null, footpad = null, pwm = null))
     }
 
-    private fun configuredContext(context: Context, dark: Boolean, fontScale: Float? = null): Context {
-        val configuration = Configuration(context.resources.configuration)
-        fontScale?.let { configuration.fontScale = it }
-        val nightMask = Configuration.UI_MODE_NIGHT_MASK
-        configuration.uiMode = (configuration.uiMode and nightMask.inv()) or
-            (if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
-        return context.createConfigurationContext(configuration)
-    }
+    private fun configuredContext(context: Context, dark: Boolean, fontScale: Float? = null): Context =
+        sharedConfiguredContext(context, dark, fontScale)
 
     private fun mode(dark: Boolean) = if (dark) "dark" else "light"
 

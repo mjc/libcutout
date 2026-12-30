@@ -26,7 +26,6 @@ import uniffi.cutout_mobile_ffi.MobilePhoneAlarmTargetOwner
 import uniffi.cutout_mobile_ffi.MobileVescRideStopReasonDto
 import uniffi.cutout_mobile_ffi.MobileVescRideWarningDto
 import java.lang.ref.WeakReference
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -60,9 +59,9 @@ class AndroidPhoneAlarmClient(private val context: Context) {
     private val notificationManager = appContext.getSystemService(NotificationManager::class.java)
     private val targetOwner = MobilePhoneAlarmTargetOwner()
     private val permissions = appContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-    private val observers = CopyOnWriteArrayList<(PhoneAlarmPresentation) -> Unit>()
-    private val alarmObservers = CopyOnWriteArrayList<(ULong, MobilePhoneAlarmEventDto) -> Unit>()
-    private val alarmCancellationObservers = CopyOnWriteArrayList<(ULong) -> Unit>()
+    private val observers = MainThreadObservers<(PhoneAlarmPresentation) -> Unit>(main)
+    private val alarmObservers = MainThreadObservers<(ULong, MobilePhoneAlarmEventDto) -> Unit>(main)
+    private val alarmCancellationObservers = MainThreadObservers<(ULong) -> Unit>(main)
     private val pendingObservation = AtomicReference<Pair<BlePresentation, CutoutSessionStateHandle>?>(null)
     private val observationScheduled = AtomicBoolean(false)
     @Volatile private var presentation = PhoneAlarmPresentation()
@@ -78,21 +77,14 @@ class AndroidPhoneAlarmClient(private val context: Context) {
 
     fun currentPresentation(): PhoneAlarmPresentation = presentation
 
-    fun addObserver(callback: (PhoneAlarmPresentation) -> Unit): AutoCloseable {
-        observers += callback
-        main.post { if (callback in observers) callback(presentation) }
-        return AutoCloseable { observers.remove(callback) }
-    }
+    fun addObserver(callback: (PhoneAlarmPresentation) -> Unit): AutoCloseable =
+        observers.add(callback) { it(presentation) }
 
-    fun addAlarmObserver(callback: (ULong, MobilePhoneAlarmEventDto) -> Unit): AutoCloseable {
-        alarmObservers += callback
-        return AutoCloseable { alarmObservers.remove(callback) }
-    }
+    fun addAlarmObserver(callback: (ULong, MobilePhoneAlarmEventDto) -> Unit): AutoCloseable =
+        alarmObservers.add(callback)
 
-    fun addAlarmCancellationObserver(callback: (ULong) -> Unit): AutoCloseable {
-        alarmCancellationObservers += callback
-        return AutoCloseable { alarmCancellationObservers.remove(callback) }
-    }
+    fun addAlarmCancellationObserver(callback: (ULong) -> Unit): AutoCloseable =
+        alarmCancellationObservers.add(callback)
 
     /** Called by the BLE app owner after each Rust-backed presentation update. */
     fun onSessionObservation(value: BlePresentation, state: CutoutSessionStateHandle) {
@@ -290,11 +282,11 @@ class AndroidPhoneAlarmClient(private val context: Context) {
     private fun execute(actions: MobilePhoneAlarmActionsDto, state: CutoutSessionStateHandle): Boolean {
         actions.cancelRequestIds.forEach { id ->
             cancel(id)
-            main.post { alarmCancellationObservers.forEach { observer ->
+            alarmCancellationObservers.post { observer ->
                 try { observer(id) } catch (error: Exception) {
                     Log.w(TAG, "Could not forward ride alarm cancellation", error)
                 }
-            } }
+            }
         }
         var hadFailure = false
         actions.schedule.forEach { if (!deliver(it, state)) hadFailure = true }
@@ -340,11 +332,11 @@ class AndroidPhoneAlarmClient(private val context: Context) {
                 publish(presentation.copy(error = appContext.getString(R.string.phone_alarm_receipt_failed)))
             }
         } else if (posted && accepted) {
-            main.post { alarmObservers.forEach { observer ->
+            alarmObservers.post { observer ->
                 try { observer(request.id, request.event) } catch (error: Exception) {
                     Log.w(TAG, "Could not forward accepted ride alarm", error)
                 }
-            } }
+            }
             publish(presentation.copy(error = null))
         }
         return posted && accepted
@@ -461,7 +453,7 @@ class AndroidPhoneAlarmClient(private val context: Context) {
     private fun publish(value: PhoneAlarmPresentation = presentation) {
         val next = value.copy(authorization = authorization(), permissionRequestAvailable = canRequestRuntimePermission())
         presentation = next
-        main.post { observers.forEach { it(next) } }
+        observers.post { it(next) }
     }
 
     companion object {

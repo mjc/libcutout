@@ -351,10 +351,7 @@ class LocalCaptureEvidenceDialogTest {
         }
     }
 
-    private fun find(dialog: AlertDialog?, tag: String): View {
-        val root = checkNotNull(dialog?.window?.decorView)
-        return checkNotNull(root.findViewWithTag(tag))
-    }
+    private fun find(dialog: AlertDialog?, tag: String): View = findInDialog(dialog, tag)
 
     private fun findText(dialog: AlertDialog?, prefix: String): View {
         val root = checkNotNull(dialog?.window?.decorView)

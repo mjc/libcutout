@@ -1,5 +1,12 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.reportedVoltage
+
+import lol.cutout.ffitest.FakeRideMapSurface
+import lol.cutout.ffitest.findViewByTag
+import lol.cutout.ffitest.layoutAtPhoneSize
+import lol.cutout.ffitest.testLocationSample
+import lol.cutout.ffitest.uuidBytes as sharedUuidBytes
 import lol.cutout.ffitest.viewTree
 
 import lol.cutout.ffitest.fixtureLink
@@ -13,7 +20,6 @@ import android.os.SystemClock
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import java.nio.ByteBuffer
@@ -21,7 +27,6 @@ import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import lol.cutout.BlePresentation
 import lol.cutout.CutoutUi
 import lol.cutout.DevicePickerPanel
@@ -31,7 +36,6 @@ import lol.cutout.RideDetailTimelineView
 import lol.cutout.RideHistoryController
 import lol.cutout.RideHistoryPanel
 import lol.cutout.RideMapRuntime
-import lol.cutout.RideMapSurface
 import lol.cutout.buildTimelineRenderGeometry
 import lol.cutout.ffitest.productionReplayPresentation
 import lol.cutout.formatGarageReadingAge
@@ -43,7 +47,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -56,14 +59,12 @@ import org.robolectric.shadows.ShadowSystemClock
 import uniffi.cutout_mobile_ffi.BatteryLevel
 import uniffi.cutout_mobile_ffi.BatteryLevelReading
 import uniffi.cutout_mobile_ffi.DiscoveryServiceUuid
-import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.MobileGarageRecordOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileGarageCommand
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleUpsertDto
-import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
 import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobileMusicCapabilitiesDto
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyDto
@@ -72,15 +73,11 @@ import uniffi.cutout_mobile_ffi.MobileMusicPlaybackStateDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
 import uniffi.cutout_mobile_ffi.MobileMusicRideEventKindDto
 import uniffi.cutout_mobile_ffi.MobileMusicSnapshotDto
-import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailListeningEventInputDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailSampleInputDto
-import uniffi.cutout_mobile_ffi.MobileRideEventDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryPeriodDto
-import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
-import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
 import uniffi.cutout_mobile_ffi.MobileValueQualityDto
 import uniffi.cutout_mobile_ffi.MobileValueSourceDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
@@ -1055,12 +1052,7 @@ class LocalGarageAndRideAnalyticsTest {
                     atMs = MobileMonotonicMillisDto(1_000uL),
                     batteryLevelReported = null,
                     batteryLevelEstimated = null,
-                    voltage = VoltageReading(
-                        Voltage(50_400),
-                        MobileValueSourceDto.REPORTED,
-                        MobileValueQualityDto.KNOWN,
-                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                    ),
+                    voltage = reportedVoltage(50_400),
                 ),
             )
 
@@ -1115,12 +1107,7 @@ class LocalGarageAndRideAnalyticsTest {
                         MobileValueQualityDto.KNOWN,
                         MobileVerificationStatusDto.HARDWARE_VERIFIED,
                     ),
-                    voltage = VoltageReading(
-                        Voltage(84_000),
-                        MobileValueSourceDto.REPORTED,
-                        MobileValueQualityDto.KNOWN,
-                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                    ),
+                    voltage = reportedVoltage(84_000),
                 ),
             )
             val battery = checkNotNull(garageObservationForPresentation(bothInitial, 100_000uL, 2_200uL))
@@ -1138,12 +1125,7 @@ class LocalGarageAndRideAnalyticsTest {
                 telemetry = checkNotNull(bothInitial.telemetry).copy(
                     atMs = MobileMonotonicMillisDto(2_800uL),
                     voltageObservedAtMs = MobileMonotonicMillisDto(2_600uL),
-                    voltage = VoltageReading(
-                        Voltage(83_500),
-                        MobileValueSourceDto.REPORTED,
-                        MobileValueQualityDto.KNOWN,
-                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                    ),
+                    voltage = reportedVoltage(83_500),
                 ),
             )
             val speedOnlyAfterVoltage = coalescedVoltageAndSpeed.copy(
@@ -1186,58 +1168,11 @@ class LocalGarageAndRideAnalyticsTest {
         }
     }
 
-    private fun uuidBytes(id: String): ByteArray {
-        val uuid = UUID.fromString(id)
-        return ByteBuffer.allocate(16)
-            .putLong(uuid.mostSignificantBits)
-            .putLong(uuid.leastSignificantBits)
-            .array()
-    }
+    private fun uuidBytes(id: String): ByteArray = sharedUuidBytes(id)
 
-    private fun cleanupRide(runtime: RideMapRuntime) {
-        val current = try {
-            await<MobileRideMapCoreSnapshotDto?> { done ->
-                runtime.withCore({ it.currentSnapshot(SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()) }, done)
-            }
-        } catch (_: Exception) {
-            null
-        } ?: return
-        if (current.state == MobileRideLifecycleStateDto.ACTIVE || current.state == MobileRideLifecycleStateDto.PAUSED) {
-            try {
-                await<MobileRideMapCoreSnapshotDto> { done -> runtime.stop(done) }
-            } catch (_: Exception) {
-                // Best-effort cleanup.
-            }
-        }
-        val afterStop = try {
-            await<MobileRideMapCoreSnapshotDto?> { done ->
-                runtime.withCore({ it.currentSnapshot(SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()) }, done)
-            }
-        } catch (_: Exception) {
-            null
-        }
-        if (afterStop != null && MobileRideEventDto.DISCARD in afterStop.allowedActions) {
-            try {
-                await<MobileRideMapCoreSnapshotDto> { done -> runtime.discard(done) }
-            } catch (_: Exception) {
-                // Best-effort cleanup.
-            }
-        }
-    }
+    private fun cleanupRide(runtime: RideMapRuntime) = lol.cutout.local.cleanupRide(runtime)
 
-    private fun locationSample(lat: Double, lon: Double, wallMs: ULong) = MobilePhoneLocationSampleDto(
-        wallClockUnixMs = wallMs,
-        sourceTimestampUnixSeconds = null,
-        latitudeDegrees = lat,
-        longitudeDegrees = lon,
-        altitudeMeters = 12.0,
-        horizontalAccuracyMeters = 4.0,
-        verticalAccuracyMeters = 5.0,
-        speedMetersPerSecond = 6.0,
-        speedAccuracyMetersPerSecond = 0.2,
-        courseDegrees = 45.0,
-        courseAccuracyDegrees = 2.0,
-    )
+    private fun locationSample(lat: Double, lon: Double, wallMs: ULong) = testLocationSample(lat, lon, wallMs)
 
     @Test
     fun devicePickerDeduplicatesGarageVehiclesFromNearbyRows() {
@@ -1304,37 +1239,18 @@ class LocalGarageAndRideAnalyticsTest {
         assertEquals(View.GONE, tagged<View>(panel, "picker_recovery").visibility)
     }
 
-    private fun layoutAtPhoneSize(context: Context, view: View) {
-        val density = context.resources.displayMetrics.density
-        val w = (393 * density).toInt()
-        val h = (852 * density).toInt()
-        view.measure(
-            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
-        )
-        view.layout(0, 0, w, h)
-    }
+    private fun layoutAtPhoneSize(context: Context, view: View) =
+        lol.cutout.ffitest.layoutAtPhoneSize(context, view)
 
-    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): T {
-        val latch = CountDownLatch(1)
-        val result = AtomicReference<Result<T>?>()
-        start { result.set(it); latch.countDown() }
-        check(awaitWithMainLooper(latch, 15, TimeUnit.SECONDS)) { "Async database callback timed out" }
-        return checkNotNull(result.get()).getOrThrow()
-    }
+    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): T = awaitMain(start = start)
 
-    private fun findTag(root: View, tag: String): View? = viewTree(root).firstOrNull { it.tag == tag }
+    private fun findTag(root: View, tag: String): View? = findViewByTag(root, tag)
 
     private inline fun <reified T : View> tagged(root: View, tag: String): T =
         findTag(root, tag) as? T ?: error("Missing ${T::class.java.simpleName} tagged $tag")
 
-    private class RecordingRideMapSurface(context: Context) : FrameLayout(context), RideMapSurface {
+    private class RecordingRideMapSurface(context: Context) : FakeRideMapSurface(context) {
         var detailCursorMarker: LatLng? = null
-        override val view: View get() = this
-        override var onViewportChanged: ((MobileGeoBoundsDto) -> Unit)? = null
-        override var onChargingSpotSelected: ((String) -> Unit)? = null
-        override fun show(projection: MobileRideMapRouteProjectionDto) = Unit
-        override fun showCurrentLocation(latitude: Double, longitude: Double) = Unit
         override fun showDetailCursorMarker(latitude: Double, longitude: Double) {
             detailCursorMarker = LatLng(latitude, longitude)
         }
@@ -1344,17 +1260,5 @@ class LocalGarageAndRideAnalyticsTest {
         override fun clearRoute() {
             clearDetailCursorMarker()
         }
-        override fun currentMapCenter(): LatLng? = null
-        override fun currentCameraPosition(): CameraPosition? = null
-        override fun restoreCameraPosition(position: CameraPosition?) = Unit
-        override fun showChargingSpots(spots: List<MobileChargingSpotDto>, selectedId: String?) = Unit
-        override fun recenter() = Unit
-        override fun setActive(value: Boolean) = Unit
-        override fun onHostStart() = Unit
-        override fun onHostResume() = Unit
-        override fun onHostPause() = Unit
-        override fun onHostStop() = Unit
-        override fun onHostDestroy() = Unit
-        override fun onHostLowMemory() = Unit
     }
 }

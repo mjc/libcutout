@@ -29,13 +29,11 @@
     <string name="music_previous">Anterior</string>
     <string name="music_next">Siguiente</string>
     <string name="music_nothing_playing">Nada en reproducción</string>
-    <string name="music_session_active">Sesión multimedia activa</string>
     <string name="music_no_active_session">No hay ninguna sesión activa en la app de música elegida.</string>
     <string name="music_session_unavailable">La sesión de música elegida no está disponible.</string>
     <string name="music_observation_failed">No se pudo actualizar la información de música actual.</string>
     <string name="music_command_unavailable">Este comando no está disponible ahora mismo.</string>
     <string name="music_provider_unavailable">La app de música elegida no está disponible.</string>
-    <string name="music_history_title">Historial de escucha</string>
     <string name="music_history_disabled">No guardar historial de música</string>
     <string name="music_history_opaque">Guardar solo ID de pistas</string>
     <string name="music_history_human_readable">Guardar ID y títulos</string>

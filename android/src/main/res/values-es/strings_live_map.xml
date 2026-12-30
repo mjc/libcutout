@@ -8,7 +8,6 @@
     <string name="live_map_saved">Recorrido guardado</string>
     <string name="live_map_interrupted">Recorrido interrumpido</string>
     <string name="live_map_imported">Recorrido importado</string>
-    <string name="live_map_associated_vehicle">Recorrido PEV</string>
     <string name="live_map_receiving_vehicle">Recibiendo datos de la rueda</string>
     <string name="live_map_waiting_vehicle">Esperando datos de la rueda</string>
     <string name="live_map_vehicle_unavailable">Datos de la rueda no disponibles</string>

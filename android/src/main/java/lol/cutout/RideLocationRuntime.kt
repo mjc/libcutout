@@ -22,7 +22,6 @@ import uniffi.cutout_mobile_ffi.MobileRideMapLocationDemandDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationDemandReceipt
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationEnvironmentDto
 import uniffi.cutout_mobile_ffi.locationAcquisitionMinimumIntervalMs
-import java.util.concurrent.CopyOnWriteArrayList
 
 /** Applies Rust-selected location acquisition to Android's native provider. */
 class RideLocationRuntime(
@@ -40,7 +39,9 @@ class RideLocationRuntime(
     private val phoneLocationState = MobilePhoneLocationState()
     private val stateLock = Any()
     private val acquisitionLock = Any()
-    private val phoneSpeedObservers = CopyOnWriteArrayList<(MobilePhoneLocationReadbackDto) -> Unit>()
+    private val phoneSpeedObservers = MainThreadObservers<(MobilePhoneLocationReadbackDto) -> Unit>(main) {
+        !synchronized(stateLock) { closed }
+    }
     @Volatile private var phoneSpeedReadback = phoneLocationState.currentReadbackAt(elapsedRealtimeMillis())
     private var cancelPhoneSpeedStaleTimer: Runnable? = null
     @Volatile private var nativeProviderUnavailable = false
@@ -192,13 +193,8 @@ class RideLocationRuntime(
     }
 
     /** Observe normalized phone speed without substituting the wheel-selected Ride speed. */
-    fun observePhoneSpeed(observer: (MobilePhoneLocationReadbackDto) -> Unit): AutoCloseable {
-        phoneSpeedObservers += observer
-        main.post {
-            if (!synchronized(stateLock) { closed } && observer in phoneSpeedObservers) observer(phoneSpeedReadback)
-        }
-        return AutoCloseable { phoneSpeedObservers -= observer }
-    }
+    fun observePhoneSpeed(observer: (MobilePhoneLocationReadbackDto) -> Unit): AutoCloseable =
+        phoneSpeedObservers.add(observer) { it(phoneSpeedReadback) }
 
     private fun publishPhoneSpeedReadback() {
         main.post {
@@ -221,7 +217,7 @@ class RideLocationRuntime(
                 }
                 nextReadback
             }
-            phoneSpeedObservers.forEach { it(readback) }
+            phoneSpeedObservers.dispatch { it(readback) }
         }
     }
 

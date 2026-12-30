@@ -2,7 +2,6 @@ package lol.cutout
 
 import android.app.AlertDialog
 import android.content.Context
-import android.content.DialogInterface
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
@@ -45,7 +44,6 @@ import uniffi.cutout_mobile_ffi.mobileGarageActionState
 import uniffi.cutout_mobile_ffi.MobileLinkStageDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
-import uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto
 import uniffi.cutout_mobile_ffi.MobileRideRecordDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 
@@ -746,11 +744,7 @@ class DevicePickerPanel(
             lastRideTitle.text = recorded
         }
         val distanceText = RideMetricFormatting.rideDistance(appContext, ride.summary.distanceMillimetres, useMetricUnits = useMetricUnits)
-        val durationText = when (val elapsed = ride.summary.elapsedTime) {
-            is MobileRideElapsedTimeDto.Complete -> RideMetricFormatting.duration(elapsed.durationMilliseconds)
-            is MobileRideElapsedTimeDto.Partial -> "≥ ${RideMetricFormatting.duration(elapsed.durationMilliseconds)}"
-            MobileRideElapsedTimeDto.Unavailable -> "--"
-        }
+        val durationText = RideMetricFormatting.elapsed(ride.summary.elapsedTime, unavailable = "--")
         lastRideMetrics.text = "$distanceText · $durationText"
         val spokenTitle = if (vehicleName != null) "$recorded, $vehicleName" else recorded
         lastRideCard.contentDescription = "${appContext.getString(R.string.picker_last_saved_ride)}: $spokenTitle, $distanceText, $durationText"
@@ -1229,15 +1223,8 @@ class DevicePickerPanel(
         }
     }
 
-    private fun vehicleKindLabel(kind: MobileVehicleKindDto): String = when (kind) {
-        MobileVehicleKindDto.ELECTRIC_UNICYCLE -> ui.label("vesc.vehicle.electric_unicycle")
-        MobileVehicleKindDto.ONEWHEEL -> ui.label("vesc.vehicle.float")
-        MobileVehicleKindDto.EBIKE -> ui.label("vesc.vehicle.bike")
-        MobileVehicleKindDto.ESKATE -> ui.label("vesc.vehicle.skateboard")
-        MobileVehicleKindDto.SCOOTER -> ui.label("device.type.scooter")
-        MobileVehicleKindDto.EMOTO -> ui.label("device.type.emoto")
-        MobileVehicleKindDto.UNKNOWN -> ui.label("vesc.vehicle.unknown")
-    }
+    private fun vehicleKindLabel(kind: MobileVehicleKindDto): String =
+        ui.label(HorizonScreenChrome.vehicleKindLabelKey(kind))
 
     private fun horizonVehicleKind(kind: MobileVehicleKindDto): HorizonVehicleKind = when (kind) {
         MobileVehicleKindDto.ELECTRIC_UNICYCLE, MobileVehicleKindDto.UNKNOWN -> HorizonVehicleKind.EUC
@@ -1466,27 +1453,6 @@ class DevicePickerPanel(
         settingsAction.visibility = if (permissionNeeded) View.VISIBLE else View.GONE
     }
 
-    private fun styleHorizonDialog(
-        dialog: AlertDialog,
-        positiveColor: Int = HorizonChromeColors.PEACH,
-        negativeColor: Int = HorizonChromeColors.MUTED_INK,
-        hideButtonPanel: Boolean = false,
-    ) {
-        HorizonScreenChrome.styleDialog(
-            appContext,
-            dialog,
-            positiveColor = positiveColor,
-            negativeColor = negativeColor,
-            hideTitlePanel = true,
-        )
-        if (hideButtonPanel) {
-            val buttonPanelId = appContext.resources.getIdentifier("buttonPanel", "id", "android")
-            if (buttonPanelId != 0) {
-                dialog.findViewById<View>(buttonPanelId)?.visibility = View.GONE
-            }
-        }
-    }
-
     private inner class DeviceRow(private val platformId: String) : LinearLayout(appContext) {
         private val name = ui.text("", 16f, false, HorizonChromeColors.INK).apply {
             tag = "picker_name:$platformId"
@@ -1708,15 +1674,18 @@ class DevicePickerPanel(
                 outer.addView(inner)
                 addView(outer)
             }
-            val created = AlertDialog.Builder(appContext)
-                .setTitle(candidate.displayName)
-                .setView(body)
-                .setPositiveButton(appContext.getString(R.string.picker_done), null)
-                .create()
-            dialog = created
-            trackDialog(created)
-            created.show()
-            styleHorizonDialog(created)
+            dialog = HorizonScreenChrome.showStyledDialog(
+                appContext,
+                AlertDialog.Builder(appContext)
+                    .setTitle(candidate.displayName)
+                    .setView(body)
+                    .setPositiveButton(appContext.getString(R.string.picker_done), null),
+                hideTitlePanel = true,
+                onCreate = { created ->
+                    dialog = created
+                    trackDialog(created)
+                },
+            )
         }
     }
 
@@ -2052,14 +2021,18 @@ class DevicePickerPanel(
                 outer.addView(inner)
                 addView(outer)
             }
-            val created = AlertDialog.Builder(appContext)
-                .setTitle(R.string.garage_rename_title)
-                .setView(body)
-                .create()
-            dialog = created
-            trackDialog(created)
-            created.show()
-            styleHorizonDialog(created, hideButtonPanel = true)
+            dialog = HorizonScreenChrome.showStyledDialog(
+                appContext,
+                AlertDialog.Builder(appContext)
+                    .setTitle(R.string.garage_rename_title)
+                    .setView(body),
+                hideTitlePanel = true,
+                hideButtonPanel = true,
+                onCreate = { created ->
+                    dialog = created
+                    trackDialog(created)
+                },
+            )
         }
 
         private fun showRemoveDialog(vehicle: MobileGarageVehicleDto) {
@@ -2092,21 +2065,22 @@ class DevicePickerPanel(
                 }
                 addView(inner)
             }
-            val created = AlertDialog.Builder(appContext)
-                .setTitle(R.string.picker_remove_vehicle_title)
-                .setView(body)
-                .setNegativeButton("Keep vehicle", null)
-                .setPositiveButton(R.string.garage_remove) { _, _ ->
-                    onRemoveGarageVehicle(vehicle.platformIdentifier)
-                }
-                .create()
-            dialog = created
-            trackDialog(created)
-            created.show()
-            styleHorizonDialog(
-                created,
+            dialog = HorizonScreenChrome.showStyledDialog(
+                appContext,
+                AlertDialog.Builder(appContext)
+                    .setTitle(R.string.picker_remove_vehicle_title)
+                    .setView(body)
+                    .setNegativeButton("Keep vehicle", null)
+                    .setPositiveButton(R.string.garage_remove) { _, _ ->
+                        onRemoveGarageVehicle(vehicle.platformIdentifier)
+                    },
                 positiveColor = HorizonTokens.CORAL,
                 negativeColor = HorizonChromeColors.PEACH,
+                hideTitlePanel = true,
+                onCreate = { created ->
+                    dialog = created
+                    trackDialog(created)
+                },
             )
         }
     }

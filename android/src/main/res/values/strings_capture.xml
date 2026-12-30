@@ -1,8 +1,5 @@
 <resources>
-    <string name="capture_title">Diagnostic captures</string>
-    <string name="capture_automatic_recording">Automatic diagnostic recording</string>
     <string name="capture_automatic_description">Save Bluetooth diagnostics while connecting to a device. You choose when to share them.</string>
-    <string name="capture_active">Active recording</string>
     <string name="capture_starting">Starting…</string>
     <string name="capture_recording">Recording</string>
     <string name="capture_saving">Saving</string>
@@ -27,7 +24,6 @@
     <string name="capture_sent_privately">Sent privately</string>
     <string name="capture_sent_local_deleted">Sent and local copy deleted</string>
     <string name="capture_file_unavailable">Capture file is unavailable.</string>
-    <string name="capture_loading">Loading…</string>
     <string name="capture_error">Capture operation failed</string>
     <string name="capture_not_admitted">Recording is unavailable right now.</string>
     <string name="capture_start_failed">Could not start the recording.</string>
@@ -43,7 +39,6 @@
     <string name="capture_send_origin_automatic">Automatic recording</string>
     <string name="capture_send_origin_manual">Manual recording</string>
     <string name="capture_send_origin_unknown">Origin unknown</string>
-    <string name="capture_platform_identity">Device identity</string>
     <string name="capture_batch_review">Review all private sends</string>
     <string name="capture_batch_title">Review private Send</string>
     <string name="capture_batch_close">Close</string>
@@ -62,7 +57,6 @@
     <string name="capture_batch_transfer">Transfer: %1$d bytes · SHA-256 %2$s</string>
     <string name="capture_batch_unavailable">Unavailable</string>
     <string name="capture_batch_transfer_unavailable">Transfer preview unavailable.</string>
-    <string name="capture_batch_invalid_review">The reviewed transfer preview is incomplete. Retry the local review.</string>
     <string name="capture_batch_kind_live">Saved Bluetooth recording</string>
     <string name="capture_batch_kind_imported">Imported capture</string>
     <string name="capture_batch_kind_file">Managed capture file</string>
@@ -98,7 +92,6 @@
     <string name="capture_batch_stop">Stop after this capture</string>
     <string name="capture_batch_retry_failed">Review failed recordings again</string>
     <string name="capture_batch_review_again">Review captures again</string>
-    <string name="capture_batch_retry_message">Retry the failed recordings from the same reviewed plan? Captures without a matching receipt remain on this device.</string>
     <string name="capture_batch_failed">Batch send could not finish.</string>
     <string name="capture_batch_retained">Send outcome is not confirmed. Local recordings remain retained unless a matching receipt was saved.</string>
     <string name="capture_subtitle">Device diagnostics</string>

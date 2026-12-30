@@ -882,8 +882,7 @@ open class RideDashboardProjectionTest {
         }
     }
 
-    private fun hasText(root: View, expected: String): Boolean =
-        viewTree(root).filterIsInstance<TextView>().any { it.text.toString() == expected }
+    private fun hasText(root: View, expected: String): Boolean = hasViewText(root, expected)
 
     private fun hasLocalizedText(root: View, ui: CutoutUi, activity: Activity, key: String): Boolean {
         val expected = localized(ui, activity, key)

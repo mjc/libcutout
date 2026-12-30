@@ -36,18 +36,18 @@ private class CommunityAccountController(
         deleteButton.setOnClickListener {
             if (isHostGone()) return@setOnClickListener
             confirmDialog?.dismiss()
-            val dialog = AlertDialog.Builder(context)
-                .setTitle(R.string.setup_account_confirm_title)
-                .setMessage(R.string.setup_account_confirm_message)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.setup_account_confirm_delete) { _, _ -> deleteAccount() }
-                .create()
-            confirmDialog = dialog
-            dialog.setOnDismissListener {
-                if (confirmDialog === dialog) confirmDialog = null
-            }
-            dialog.show()
-            HorizonScreenChrome.styleDialog(context, dialog, positiveColor = HorizonTokens.CORAL)
+            confirmDialog = HorizonScreenChrome.showStyledDialog(
+                context,
+                AlertDialog.Builder(context)
+                    .setTitle(R.string.setup_account_confirm_title)
+                    .setMessage(R.string.setup_account_confirm_message)
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.setup_account_confirm_delete) { _, _ -> deleteAccount() },
+                positiveColor = HorizonTokens.CORAL,
+                onCreate = { dialog ->
+                    dialog.setOnDismissListener { if (confirmDialog === dialog) confirmDialog = null }
+                },
+            )
         }
     }
 

@@ -1,5 +1,15 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.reportedVoltage
+import lol.cutout.ffitest.reportedSpeed
+import lol.cutout.ffitest.reportedPower
+import lol.cutout.ffitest.reportedTemperature
+
+import lol.cutout.ffitest.configuredContext as sharedConfiguredContext
+import lol.cutout.ffitest.countNonBackgroundPixels as sharedCountNonBackgroundPixels
+import lol.cutout.ffitest.drawViewToBitmap
+import lol.cutout.ffitest.hasViewText
+import lol.cutout.ffitest.layoutAtSize
 import lol.cutout.ffitest.viewTree
 
 import lol.cutout.ffitest.fixtureLink
@@ -8,7 +18,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
@@ -153,10 +162,7 @@ class LocalRideCockpitTest {
                     telemetry = telemetry.copy(
                         atMs = MobileMonotonicMillisDto(now),
                         speedObservedAtMs = MobileMonotonicMillisDto(now),
-                        speed = SpeedReading(
-                            Speed(speedMmPerS), MobileValueSourceDto.REPORTED, MobileValueQualityDto.KNOWN,
-                            MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                        ),
+                        speed = reportedSpeed(speedMmPerS),
                         pwm = pwmPermille?.let(::DutyCycle),
                         operatingState = state,
                         vescWarning = warning,
@@ -232,12 +238,7 @@ class LocalRideCockpitTest {
                     ),
                 )),
             )
-            fun temperature(celsius: Int) = TemperatureReading(
-                Temperature(celsius * 1_000),
-                MobileValueSourceDto.REPORTED,
-                MobileValueQualityDto.KNOWN,
-                MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            )
+            fun temperature(celsius: Int) = reportedTemperature(celsius )
             fun render(warning: MobileVescRideWarningDto, motorTemperatureFresh: Boolean = false) {
                 val now = MobileMonotonicMillisDto(SystemClock.elapsedRealtime().toULong())
                 ride.render(wheel.copy(telemetry = checkNotNull(wheel.telemetry).copy(
@@ -424,12 +425,7 @@ class LocalRideCockpitTest {
                     telemetry = telemetry.copy(
                         atMs = MobileMonotonicMillisDto(now),
                         speedObservedAtMs = MobileMonotonicMillisDto(now),
-                        speed = SpeedReading(
-                            Speed(speedMmPerS),
-                            MobileValueSourceDto.REPORTED,
-                            MobileValueQualityDto.KNOWN,
-                            MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                        ),
+                        speed = reportedSpeed(speedMmPerS),
                         pwm = DutyCycle(pwmPermille),
                         tripDistance = tripReading,
                         operatingState = RideOperatingState.RIDING,
@@ -514,12 +510,7 @@ class LocalRideCockpitTest {
                     telemetry = checkNotNull(replay.telemetry).copy(
                         atMs = MobileMonotonicMillisDto(t0),
                         speedObservedAtMs = MobileMonotonicMillisDto(t0),
-                        speed = SpeedReading(
-                            Speed(12_000),
-                            MobileValueSourceDto.REPORTED,
-                            MobileValueQualityDto.KNOWN,
-                            MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                        ),
+                        speed = reportedSpeed(12_000),
                         tripDistance = DistanceReading(
                             Distance(3_218_688UL),
                             MobileValueSourceDto.REPORTED,
@@ -602,12 +593,7 @@ class LocalRideCockpitTest {
                 telemetry = checkNotNull(replay.telemetry).copy(
                     atMs = MobileMonotonicMillisDto(t0),
                     speedObservedAtMs = MobileMonotonicMillisDto(t0),
-                    speed = SpeedReading(
-                        Speed(13_411),
-                        MobileValueSourceDto.REPORTED,
-                        MobileValueQualityDto.KNOWN,
-                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                    ),
+                    speed = reportedSpeed(13_411),
                     controllerTemperature = TemperatureReading(
                         Temperature(41_000),
                         MobileValueSourceDto.REPORTED,
@@ -988,19 +974,9 @@ class LocalRideCockpitTest {
                 telemetry = checkNotNull(replay.telemetry).copy(
                     atMs = MobileMonotonicMillisDto(t0),
                     speedObservedAtMs = MobileMonotonicMillisDto(t0),
-                    speed = SpeedReading(
-                        Speed(11_176),
-                        MobileValueSourceDto.REPORTED,
-                        MobileValueQualityDto.KNOWN,
-                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                    ),
+                    speed = reportedSpeed(11_176),
                     pwm = DutyCycle(400),
-                    voltage = VoltageReading(
-                        Voltage(63_200),
-                        MobileValueSourceDto.REPORTED,
-                        MobileValueQualityDto.KNOWN,
-                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                    ),
+                    voltage = reportedVoltage(63_200),
                     batteryLevelReported = BatteryLevelReading(
                         BatteryLevel(78u),
                         MobileValueSourceDto.REPORTED,
@@ -1434,20 +1410,10 @@ class LocalRideCockpitTest {
                     telemetry = telemetry.copy(
                         atMs = MobileMonotonicMillisDto(sampleMs),
                         speedObservedAtMs = MobileMonotonicMillisDto(sampleMs),
-                        speed = SpeedReading(
-                            Speed(speedMmPerS),
-                            MobileValueSourceDto.REPORTED,
-                            MobileValueQualityDto.KNOWN,
-                            MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                        ),
+                        speed = reportedSpeed(speedMmPerS),
                         batteryCurrent = null,
                         batteryCurrentObservedAtMs = null,
-                        power = PowerReading(
-                            Power(powerMilliwatts),
-                            MobileValueSourceDto.REPORTED,
-                            MobileValueQualityDto.KNOWN,
-                            MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                        ),
+                        power = reportedPower(powerMilliwatts),
                         powerObservedAtMs = MobileMonotonicMillisDto(sampleMs),
                         operatingState = operatingState,
                         footpad = MobileFootpadTelemetryDto(
@@ -1727,38 +1693,17 @@ class LocalRideCockpitTest {
         )
     }
 
-    private fun configuredContext(context: Context, dark: Boolean): Context {
-        val config = Configuration(context.resources.configuration)
-        config.uiMode = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
-            (if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
-        return context.createConfigurationContext(config)
-    }
+    private fun configuredContext(context: Context, dark: Boolean): Context = sharedConfiguredContext(context, dark)
 
     private fun layoutView(view: View, width: Int, height: Int) {
-        view.measure(
-            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
-        )
-        view.layout(0, 0, width, height)
+        layoutAtSize(view, width, height)
         view.viewTreeObserver.dispatchOnPreDraw()
     }
 
-    private fun drawToBitmap(view: View, width: Int, height: Int): Bitmap {
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        view.draw(canvas)
-        return bitmap
-    }
+    private fun drawToBitmap(view: View, width: Int, height: Int): Bitmap = drawViewToBitmap(view, width, height)
 
-    private fun countNonBackgroundPixels(bitmap: Bitmap, bg: Int): Int {
-        var count = 0
-        for (y in 0 until bitmap.height step 6) {
-            for (x in 0 until bitmap.width step 6) {
-                if (bitmap.getPixel(x, y) != bg) count++
-            }
-        }
-        return count
-    }
+    private fun countNonBackgroundPixels(bitmap: Bitmap, bg: Int): Int =
+        sharedCountNonBackgroundPixels(bitmap, bg, step = 6)
 
     private fun bitmapPixelSignature(bitmap: Bitmap): Int {
         var hash = 17
@@ -1770,8 +1715,7 @@ class LocalRideCockpitTest {
         return hash
     }
 
-    private fun hasText(root: View, expected: String): Boolean =
-        viewTree(root).filterIsInstance<TextView>().any { it.text.toString() == expected }
+    private fun hasText(root: View, expected: String): Boolean = hasViewText(root, expected)
 
     private inline fun <reified T : View> tagged(root: View, tag: String): T =
         viewTree(root).firstOrNull { it.tag == tag } as? T ?: error("Missing ${T::class.java.simpleName} tagged $tag")

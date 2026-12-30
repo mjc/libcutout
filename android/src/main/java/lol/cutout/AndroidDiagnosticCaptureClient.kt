@@ -10,7 +10,6 @@ import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import uniffi.cutout_mobile_ffi.CaptureSubmissionClientHandle
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
@@ -109,7 +108,7 @@ class AndroidDiagnosticCaptureClient internal constructor(
     )
 
     private val main = Handler(Looper.getMainLooper())
-    private val observers = CopyOnWriteArrayList<(DiagnosticCapturePresentation) -> Unit>()
+    private val observers = MainThreadObservers<(DiagnosticCapturePresentation) -> Unit>(main)
     private val managedCaptureDeduplicationQueued = AtomicBoolean(false)
     private val managedCaptureDeduplicationRerunRequested = AtomicBoolean(false)
     private val historyOwner = MobileLiveCaptureHistoryClient()
@@ -128,11 +127,8 @@ class AndroidDiagnosticCaptureClient internal constructor(
 
     fun current(): DiagnosticCapturePresentation = presentation
 
-    fun observe(observer: (DiagnosticCapturePresentation) -> Unit): AutoCloseable {
-        observers += observer
-        main.post { if (observer in observers) observer(presentation) }
-        return AutoCloseable { observers.remove(observer) }
-    }
+    fun observe(observer: (DiagnosticCapturePresentation) -> Unit): AutoCloseable =
+        observers.add(observer) { it(presentation) }
 
     fun refresh() {
         postOwner {
@@ -646,7 +642,7 @@ class AndroidDiagnosticCaptureClient internal constructor(
 
     private fun publish(next: DiagnosticCapturePresentation) {
         presentation = next
-        main.post { observers.forEach { observer -> runCatching { observer(next) } } }
+        observers.post { observer -> runCatching { observer(next) } }
     }
 
     /** Must be called on the BLE owner. Completion runs there after queued capture I/O drains. */

@@ -199,20 +199,6 @@ class CutoutUi(val context: Context) {
     }
 
     private companion object {
-        const val CARD_DARK = 0xFF1C1C1E.toInt()
-        const val CARD_LIGHT = 0xFFF2F2F7.toInt()
-        const val STROKE_DARK = 0xFF38383A.toInt()
-        const val STROKE_LIGHT = 0xFFD1D1D6.toInt()
-        const val MUTED_DARK = 0xFFAEAEB2.toInt()
-        const val MUTED_LIGHT = 0xFF636366.toInt()
-        const val BRAND_LIGHT = 0xFF7A4A00.toInt()
-        const val DRAWER_FILL_DARK = 0xFF141517.toInt()
-        const val DRAWER_BORDER_DARK = 0xFF525258.toInt()
-        const val DRAWER_BORDER_LIGHT = 0xFF8E8E93.toInt()
-        const val HIGH_CONTRAST_GREEN_LIGHT = 0xFF126B36.toInt()
-        const val HIGH_CONTRAST_CAUTION_LIGHT = 0xFFB46900.toInt()
-        const val HIGH_CONTRAST_RED_LIGHT = 0xFFB81D24.toInt()
-
         val labelsLock = Any()
         @Volatile
         var cachedLabels: JSONObject? = null

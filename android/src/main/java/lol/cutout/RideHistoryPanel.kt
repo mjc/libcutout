@@ -55,7 +55,6 @@ import uniffi.cutout_mobile_ffi.MobileMusicRideEventKindDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
 import uniffi.cutout_mobile_ffi.mobileComputeRideDetailAggregates
 import uniffi.cutout_mobile_ffi.rideElevationDisplayForUnits
-import uniffi.cutout_mobile_ffi.spotifyContentUrl
 import kotlin.math.abs
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -1101,34 +1100,35 @@ class RideHistoryPanel(
             addView(ui.text(context.getString(R.string.ride_video_duration_note), 13f, false, HorizonChromeColors.MUTED_INK))
             addView(ui.text(context.getString(R.string.ride_video_route_privacy), 13f, false, HorizonChromeColors.MUTED_INK))
         }
-        AlertDialog.Builder(context)
-            .setTitle(R.string.ride_video_export)
-            .setView(ScrollView(context).apply { addView(options) })
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.ride_video_generate, null)
-            .create().also { dialog ->
+        rideVideoDialog = HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setTitle(R.string.ride_video_export)
+                .setView(ScrollView(context).apply { addView(options) })
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.ride_video_generate, null),
+            onCreate = { dialog ->
                 rideVideoDialog = dialog
                 dialog.setOnDismissListener { if (rideVideoDialog === dialog) rideVideoDialog = null }
-                dialog.setOnShowListener {
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        val gauges = RideVideoGauges(speed.isChecked, headroom.isChecked, battery.isChecked, includeRoute.isChecked)
-                        if (!gauges.hasTelemetry) {
-                            speed.error = context.getString(R.string.ride_video_choose_gauge)
-                            return@setOnClickListener
-                        }
-                        val sharedRoute = trimmedRoute?.takeIf { it.geoJson != null }?.points.orEmpty()
-                        if (gauges.route && sharedRoute.isEmpty()) {
-                            routePreviewStatus.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-                            routePreviewStatus.text = context.getString(R.string.ride_share_route_unavailable)
-                            return@setOnClickListener
-                        }
-                        dialog.dismiss()
-                        generateRideVideo(timeline, gauges, sharedRoute = sharedRoute)
+            },
+            onShow = { dialog ->
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val gauges = RideVideoGauges(speed.isChecked, headroom.isChecked, battery.isChecked, includeRoute.isChecked)
+                    if (!gauges.hasTelemetry) {
+                        speed.error = context.getString(R.string.ride_video_choose_gauge)
+                        return@setOnClickListener
                     }
+                    val sharedRoute = trimmedRoute?.takeIf { it.geoJson != null }?.points.orEmpty()
+                    if (gauges.route && sharedRoute.isEmpty()) {
+                        routePreviewStatus.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                        routePreviewStatus.text = context.getString(R.string.ride_share_route_unavailable)
+                        return@setOnClickListener
+                    }
+                    dialog.dismiss()
+                    generateRideVideo(timeline, gauges, sharedRoute = sharedRoute)
                 }
-                dialog.show()
-                HorizonScreenChrome.styleDialog(context, dialog)
-            }
+            },
+        )
     }
 
     private fun showImportedRideVideo(
@@ -1468,36 +1468,39 @@ class RideHistoryPanel(
         body.addView(warningBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
 
         shareDialog?.dismiss()
-        val dialog = AlertDialog.Builder(context)
-            .setView(ScrollView(context).apply { addView(body) })
-            .setPositiveButton(R.string.ride_map_share) { _, _ -> shareSummary(ride, aggregates) }
-            .setNegativeButton(R.string.ride_detail_share_return, null)
-            .create()
-        shareDialog = dialog
-        dialog.setOnDismissListener { if (shareDialog === dialog) shareDialog = null }
-        dialog.setOnShowListener {
-            HorizonScreenChrome.styleDialog(context, dialog, hideTitlePanel = true)
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
-                isAllCaps = false
-                setBackgroundColor(apricotFill)
-                setTextColor(apricotInk)
-            }
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
-                isAllCaps = false
-                setTextColor(HorizonChromeColors.INK)
-            }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
-                val preview = if (includeRouteSwitch.isChecked) trimmedRoute else null
-                val geoJson = preview?.geoJson
-                dialog.dismiss()
-                if (preview != null && geoJson != null) {
-                    shareTrimmedRoute(ride, aggregates, geoJson, route?.isSimplifiedRoutePreview() == true)
-                } else {
-                    shareSummary(ride, aggregates)
+        shareDialog = HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setView(ScrollView(context).apply { addView(body) })
+                .setPositiveButton(R.string.ride_map_share) { _, _ -> shareSummary(ride, aggregates) }
+                .setNegativeButton(R.string.ride_detail_share_return, null),
+            hideTitlePanel = true,
+            onCreate = { dialog ->
+                shareDialog = dialog
+                dialog.setOnDismissListener { if (shareDialog === dialog) shareDialog = null }
+            },
+            onShow = { dialog ->
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
+                    isAllCaps = false
+                    setBackgroundColor(apricotFill)
+                    setTextColor(apricotInk)
                 }
-            }
-        }
-        dialog.show()
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
+                    isAllCaps = false
+                    setTextColor(HorizonChromeColors.INK)
+                }
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+                    val preview = if (includeRouteSwitch.isChecked) trimmedRoute else null
+                    val geoJson = preview?.geoJson
+                    dialog.dismiss()
+                    if (preview != null && geoJson != null) {
+                        shareTrimmedRoute(ride, aggregates, geoJson, route?.isSimplifiedRoutePreview() == true)
+                    } else {
+                        shareSummary(ride, aggregates)
+                    }
+                }
+            },
+        )
     }
 
     private fun shareSummary(
@@ -1649,20 +1652,6 @@ class RideHistoryPanel(
             }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(8) })
         return detailEvents
-    }
-
-    private fun validatedSpotifyContentUrl(identifier: String): String? {
-        val url = try {
-            spotifyContentUrl(identifier)
-        } catch (_: Exception) {
-            return null
-        } ?: return null
-        val parsed = try {
-            Uri.parse(url)
-        } catch (_: IllegalArgumentException) {
-            return null
-        }
-        return url.takeIf { parsed.scheme == "https" && parsed.host == "open.spotify.com" }
     }
 
     private fun openValidatedSpotifyLink(value: String) {

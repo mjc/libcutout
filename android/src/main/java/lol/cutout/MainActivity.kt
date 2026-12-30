@@ -874,27 +874,26 @@ class MainActivity : Activity() {
                 Formatter.formatShortFileSize(this, bytes),
             )
         } ?: getString(R.string.sideload_update_message_no_size, uploadedAt)
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(R.string.sideload_update_title)
-            .setMessage(message)
-            .setPositiveButton(R.string.sideload_update_download) { _, _ ->
-                launchExternalIntent(
-                    Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl)),
-                    "sideload update download",
-                    getString(R.string.sideload_update_open_failed),
-                )
-            }
-            .setNegativeButton(R.string.sideload_update_skip) { _, _ ->
-                AndroidSideloadUpdateChecker.dismiss(this, update.versionToken)
-            }
-            .setCancelable(true)
-            .create()
-        dialog.setOnDismissListener {
-            if (sideloadUpdateDialog === dialog) sideloadUpdateDialog = null
-        }
-        sideloadUpdateDialog = dialog
-        dialog.show()
-        HorizonScreenChrome.styleDialog(this, dialog)
+        sideloadUpdateDialog = HorizonScreenChrome.showStyledDialog(
+            this,
+            AlertDialog.Builder(this)
+                .setTitle(R.string.sideload_update_title)
+                .setMessage(message)
+                .setPositiveButton(R.string.sideload_update_download) { _, _ ->
+                    launchExternalIntent(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl)),
+                        "sideload update download",
+                        getString(R.string.sideload_update_open_failed),
+                    )
+                }
+                .setNegativeButton(R.string.sideload_update_skip) { _, _ ->
+                    AndroidSideloadUpdateChecker.dismiss(this, update.versionToken)
+                }
+                .setCancelable(true),
+            onCreate = { dialog ->
+                dialog.setOnDismissListener { if (sideloadUpdateDialog === dialog) sideloadUpdateDialog = null }
+            },
+        )
     }
 
     private fun openAppSettings() = launchExternalIntent(
@@ -1676,41 +1675,34 @@ class MainActivity : Activity() {
     private fun chooseVehicleKind() {
         val token = activePresentation().session?.connection?.token ?: return
         val kinds = userSelectableVehicleKinds()
-        val labels = kinds.map { kind -> ui.label(when (kind) {
-            MobileVehicleKindDto.ONEWHEEL -> "vesc.vehicle.float"
-            MobileVehicleKindDto.EBIKE -> "vesc.vehicle.bike"
-            MobileVehicleKindDto.ESKATE -> "vesc.vehicle.skateboard"
-            MobileVehicleKindDto.ELECTRIC_UNICYCLE -> "vesc.vehicle.electric_unicycle"
-            MobileVehicleKindDto.SCOOTER -> "device.type.scooter"
-            MobileVehicleKindDto.EMOTO -> "device.type.emoto"
-            MobileVehicleKindDto.UNKNOWN -> "vesc.vehicle.unknown"
-        }) }.toTypedArray()
-        val dialog = android.app.AlertDialog.Builder(this)
-            .setTitle(ui.label("device.type.choose"))
-            .setAdapter(object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
-                override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
-                    super.getView(position, convertView, parent).apply {
-                        tag = "device.type.choice.${kinds[position].name.lowercase(java.util.Locale.ROOT)}"
-                        (this as? TextView)?.setTextColor(HorizonChromeColors.INK)
+        val labels = kinds.map { ui.label(HorizonScreenChrome.vehicleKindLabelKey(it)) }.toTypedArray()
+        HorizonScreenChrome.showStyledDialog(
+            this,
+            android.app.AlertDialog.Builder(this)
+                .setTitle(ui.label("device.type.choose"))
+                .setAdapter(object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
+                    override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
+                        super.getView(position, convertView, parent).apply {
+                            tag = "device.type.choice.${kinds[position].name.lowercase(java.util.Locale.ROOT)}"
+                            (this as? TextView)?.setTextColor(HorizonChromeColors.INK)
+                        }
+                }) { _, index ->
+                    val onResult: (Result<MobileDeviceSessionSnapshotDto>) -> Unit = { result ->
+                        if (!isFinishing && !isDestroyed) {
+                            result.onFailure { Toast.makeText(this, ui.label("device.type.save_failed"), Toast.LENGTH_LONG).show() }
+                        }
                     }
-            }) { _, index ->
-                val onResult: (Result<MobileDeviceSessionSnapshotDto>) -> Unit = { result ->
-                    if (!isFinishing && !isDestroyed) {
-                        result.onFailure { Toast.makeText(this, ui.label("device.type.save_failed"), Toast.LENGTH_LONG).show() }
+                    if (demoController.isActive) {
+                        demoController.selectVehicleKind(token, kinds[index], onResult)
+                    } else {
+                        client.selectVehicleKind(token, kinds[index], onResult)
                     }
-                }
-                if (demoController.isActive) {
-                    demoController.selectVehicleKind(token, kinds[index], onResult)
-                } else {
-                    client.selectVehicleKind(token, kinds[index], onResult)
-                }
-            }.setNegativeButton(R.string.cancel, null).create()
-        dialog.setOnShowListener {
-            dialog.listView.tag = "device.type.selection"
-            dialog.listView.setBackgroundColor(HorizonChromeColors.CANVAS)
-        }
-        dialog.show()
-        HorizonScreenChrome.styleDialog(this, dialog)
+                }.setNegativeButton(R.string.cancel, null),
+            onShow = { dialog ->
+                dialog.listView.tag = "device.type.selection"
+                dialog.listView.setBackgroundColor(HorizonChromeColors.CANVAS)
+            },
+        )
     }
 
     private fun addPanel(id: Int, panel: View) {
@@ -2855,8 +2847,6 @@ class MainActivity : Activity() {
         private const val STATE_LOCATION_DENIED_THIS_SESSION = "perm-denied.location"
         private const val STATE_BACKGROUND_LOCATION_DENIED_THIS_SESSION = "perm-denied.background-location"
         private const val STATE_NOTIFICATIONS_DENIED_THIS_SESSION = "perm-denied.notifications"
-        private const val SWITCH_TRACK_UNCHECKED = 0xFF50495C.toInt()
-        private const val SWITCH_THUMB_CHECKED = 0xFF221826.toInt()
         private const val BLUETOOTH_PERMISSION = 1
         private const val LOCATION_PERMISSION = 2
         private const val NOTIFICATION_PERMISSION = 3

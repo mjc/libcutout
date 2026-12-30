@@ -45,7 +45,6 @@ import uniffi.cutout_mobile_ffi.MobileChargingVoteDto
 import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
 import uniffi.cutout_mobile_ffi.MobileMapCoordinateDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
-import uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto
 import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
 import uniffi.cutout_mobile_ffi.mobileChargingConnectorChoices
@@ -397,11 +396,10 @@ class ChargingMapPanel(
         val paused = state == MobileRideLifecycleStateDto.PAUSED
         val statusText = context.getString(if (paused) R.string.live_map_paused else R.string.live_map_recording)
         val distanceText = formatDistanceMeters(snapshot.summary.distanceMeters)
-        val elapsedText = when (val elapsed = snapshot.summary.elapsedTime) {
-            is MobileRideElapsedTimeDto.Complete -> RideMetricFormatting.duration(elapsed.durationMilliseconds)
-            is MobileRideElapsedTimeDto.Partial -> "≥ ${RideMetricFormatting.duration(elapsed.durationMilliseconds)}"
-            MobileRideElapsedTimeDto.Unavailable -> context.getString(R.string.unavailable)
-        }
+        val elapsedText = RideMetricFormatting.elapsed(
+            snapshot.summary.elapsedTime,
+            unavailable = context.getString(R.string.unavailable),
+        )
         val metricsText = "$distanceText · $elapsedText"
         val accent = if (paused) HorizonChromeColors.PEACH else HorizonChromeColors.MINT
         val cardSurface = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, HorizonChromeColors.DIVIDER, 14f, 1f)
@@ -1641,9 +1639,6 @@ class ChargingMapPanel(
 
     private fun spaced(top: Int = 8) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(top) }
 
-    private fun firstKnownConnector(supply: MobileChargingSupplyDto): MobileChargingConnectorDto? =
-        supply.connectors.firstOrNull { it != MobileChargingConnectorDto.Unknown }
-
     private fun addSpot() {
         if (!addButton.isEnabled) return
         val fix = locationClient.freshFix()
@@ -1890,60 +1885,60 @@ class ChargingMapPanel(
             addView(message, LinearLayout.LayoutParams(-1, -2))
             addView(state, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
         }
-        val dialog = AlertDialog.Builder(context).setTitle(R.string.charging_report).setView(form)
-            .setNegativeButton(R.string.charging_cancel, null)
-            .setPositiveButton(if (retainedMessage == null) R.string.charging_report_submit else R.string.charging_report_retry, null)
-            .create()
-        var submitting = false
-        var received = false
-        dialog.setOnShowListener {
-            HorizonScreenChrome.styleDialog(context, dialog)
-            val cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
-            val submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-            cancel.setOnClickListener {
-                if (!submitting) dialog.dismiss()
-            }
-            submit.setOnClickListener {
-                if (received) {
-                    dialog.dismiss()
-                    return@setOnClickListener
+        HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context).setTitle(R.string.charging_report).setView(form)
+                .setNegativeButton(R.string.charging_cancel, null)
+                .setPositiveButton(if (retainedMessage == null) R.string.charging_report_submit else R.string.charging_report_retry, null)
+                .setCancelable(true),
+            onCreate = ::trackSecondaryDialog,
+            onShow = { dialog ->
+                var submitting = false
+                var received = false
+                val cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
+                val submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                cancel.setOnClickListener {
+                    if (!submitting) dialog.dismiss()
                 }
-                if (submitting) return@setOnClickListener
-                submitting = true
-                dialog.setCancelable(false)
-                message.isEnabled = false
-                cancel.isEnabled = false
-                submit.isEnabled = false
-                state.text = context.getString(R.string.charging_report_sending)
-                client.submitReport(remoteId, message.text.toString()) { result ->
-                    if (disposed) return@submitReport
-                    submitting = false
-                    result.fold(
-                        onSuccess = { receipt ->
-                            received = true
-                            state.text = context.getString(R.string.charging_report_receipt_id, receipt.reportId)
-                            submit.text = context.getString(R.string.charging_close)
-                            submit.isEnabled = true
-                            cancel.visibility = View.GONE
-                            dialog.setCancelable(true)
-                            syncMessage = context.getString(R.string.charging_report_receipt)
-                        },
-                        onFailure = { error ->
-                            state.text = error.message ?: context.getString(R.string.charging_report_auth)
-                            message.isEnabled = client.pendingReportMessage(remoteId) == null
-                            submit.text = context.getString(R.string.charging_report_retry)
-                            submit.isEnabled = true
-                            cancel.isEnabled = true
-                            dialog.setCancelable(true)
-                        },
-                    )
-                    render()
+                submit.setOnClickListener {
+                    if (received) {
+                        dialog.dismiss()
+                        return@setOnClickListener
+                    }
+                    if (submitting) return@setOnClickListener
+                    submitting = true
+                    dialog.setCancelable(false)
+                    message.isEnabled = false
+                    cancel.isEnabled = false
+                    submit.isEnabled = false
+                    state.text = context.getString(R.string.charging_report_sending)
+                    client.submitReport(remoteId, message.text.toString()) { result ->
+                        if (disposed) return@submitReport
+                        submitting = false
+                        result.fold(
+                            onSuccess = { receipt ->
+                                received = true
+                                state.text = context.getString(R.string.charging_report_receipt_id, receipt.reportId)
+                                submit.text = context.getString(R.string.charging_close)
+                                submit.isEnabled = true
+                                cancel.visibility = View.GONE
+                                dialog.setCancelable(true)
+                                syncMessage = context.getString(R.string.charging_report_receipt)
+                            },
+                            onFailure = { error ->
+                                state.text = error.message ?: context.getString(R.string.charging_report_auth)
+                                message.isEnabled = client.pendingReportMessage(remoteId) == null
+                                submit.text = context.getString(R.string.charging_report_retry)
+                                submit.isEnabled = true
+                                cancel.isEnabled = true
+                                dialog.setCancelable(true)
+                            },
+                        )
+                        render()
+                    }
                 }
-            }
-        }
-        dialog.setCancelable(true)
-        trackSecondaryDialog(dialog)
-        dialog.show()
+            },
+        )
     }
 
     private fun refreshDirectory() = client.refreshDirectory { result ->
@@ -2112,19 +2107,9 @@ class ChargingMapPanel(
     private fun priceSummary(price: MobileChargingPriceDto): String =
         "${java.math.BigDecimal(price.amountMinor.toString()).movePointLeft(price.minorUnitExponent.toInt()).toPlainString()} ${price.currency}"
 
-    private fun venueString(value: MobileChargingVenueDto) = when (value) {
-        MobileChargingVenueDto.RESTAURANT -> R.string.charging_venue_restaurant
-        MobileChargingVenueDto.CAFE -> R.string.charging_venue_cafe
-        MobileChargingVenueDto.BAR -> R.string.charging_venue_bar
-        MobileChargingVenueDto.EV_CHARGING_STATION -> R.string.charging_venue_ev
-        MobileChargingVenueDto.OTHER -> R.string.charging_venue_other
-    }
+    private fun venueString(value: MobileChargingVenueDto) = chargingVenueString(value)
 
-    private fun termsString(value: MobileChargingTermsDto) = when (value) {
-        MobileChargingTermsDto.DIRECT_FEE -> R.string.charging_terms_fee
-        MobileChargingTermsDto.PURCHASE_REQUIRED -> R.string.charging_terms_purchase
-        MobileChargingTermsDto.BOTH -> R.string.charging_terms_both
-    }
+    private fun termsString(value: MobileChargingTermsDto) = chargingTermsString(value)
 
     private fun connectorText(value: MobileChargingConnectorDto): String = ChargingConnectorArtwork.label(ui, value)
 

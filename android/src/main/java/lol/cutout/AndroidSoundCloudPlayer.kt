@@ -31,7 +31,6 @@ import java.io.Closeable
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Future
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -83,7 +82,7 @@ class AndroidSoundCloudPlayer(
     private val coreLock = ReentrantReadWriteLock()
     private var coreClosed = false
     private var authEpoch = 0L
-    private val observers = CopyOnWriteArrayList<(AndroidSoundCloudPresentation) -> Unit>()
+    private val observers = MainThreadObservers<(AndroidSoundCloudPresentation) -> Unit>(main) { !closed }
     private var searchTask: Future<*>? = null
     private var streamTask: Future<*>? = null
     @Volatile private var player: MediaPlayer? = null
@@ -144,9 +143,7 @@ class AndroidSoundCloudPlayer(
 
     fun observe(observer: (AndroidSoundCloudPresentation) -> Unit): Closeable {
         if (closed) return Closeable {}
-        observers += observer
-        main.post { if (!closed && observer in observers) observer(latest) }
-        return Closeable { observers -= observer }
+        return observers.add(observer) { it(latest) }
     }
 
     fun search(query: String) {
@@ -245,9 +242,6 @@ class AndroidSoundCloudPlayer(
             openProvider = false,
         ),
     )
-
-    /** True only while Android's native player reports active audio output. */
-    fun isNativePlaybackActive(): Boolean = nativePlaybackActive
 
     private fun apply(effect: MobileSoundCloudEffect) {
         if (closed) return
@@ -617,7 +611,7 @@ class AndroidSoundCloudPlayer(
         latest = value
         publishMediaSession(value)
         onPresentation(value)
-        observers.forEach { observer -> main.post { if (!closed && observer in observers) observer(value) } }
+        observers.postEach { it(value) }
     }
 
     private fun publishMediaSession(value: AndroidSoundCloudPresentation) {

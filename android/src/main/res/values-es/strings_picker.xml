@@ -1,7 +1,5 @@
 <resources>
     <string name="picker_title">Dispositivos</string>
-    <string name="picker_subtitle">Dispositivos Bluetooth cercanos</string>
-    <string name="picker_open_setup">Abrir configuración</string>
     <string name="picker_status_permission_denied">Se necesita permiso de Bluetooth para buscar dispositivos cercanos.</string>
     <string name="picker_status_bluetooth_unavailable">Bluetooth está desactivado.</string>
     <string name="picker_status_connecting">Conectando al dispositivo…</string>

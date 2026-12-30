@@ -1,28 +1,27 @@
 package lol.cutout.local
 
 import android.app.Activity
+import lol.cutout.ffitest.FakeRideMapSurface
+import lol.cutout.ffitest.collectViewTexts
+import lol.cutout.ffitest.configuredContext as sharedConfiguredContext
+import lol.cutout.ffitest.layoutAtPhoneSize
+import lol.cutout.ffitest.testLocationSample
 import android.content.Context
 import android.content.DialogInterface
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
-import android.os.SystemClock
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.ImageButton
-import android.widget.TextView
 import lol.cutout.AndroidChargingClient
 import lol.cutout.ChargingMapPanel
 import lol.cutout.CutoutUi
 import lol.cutout.R
 import lol.cutout.RideMapPanel
 import lol.cutout.RideMapRuntime
-import lol.cutout.RideMapSurface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -30,7 +29,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -43,20 +41,14 @@ import org.robolectric.shadows.ShadowSystemClock
 import uniffi.cutout_mobile_ffi.MobileChargingConnectorDto
 import uniffi.cutout_mobile_ffi.MobileChargingCostDto
 import uniffi.cutout_mobile_ffi.MobileChargingInputDto
-import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
 import uniffi.cutout_mobile_ffi.MobileChargingSupplyDto
 import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
 import uniffi.cutout_mobile_ffi.MobileMapCoordinateDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
-import uniffi.cutout_mobile_ffi.MobileRideEventDto
 import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
-import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
 import java.time.Duration
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
@@ -601,32 +593,7 @@ class LocalMapAndChargingDrawerTest {
         }
     }
 
-    private fun cleanupRide(runtime: RideMapRuntime) {
-        val current = try {
-            await<MobileRideMapCoreSnapshotDto?> { done -> runtime.withCore({ it.currentSnapshot(now()) }, done) }
-        } catch (_: Exception) {
-            null
-        } ?: return
-        if (current.state == MobileRideLifecycleStateDto.ACTIVE || current.state == MobileRideLifecycleStateDto.PAUSED) {
-            try {
-                await<MobileRideMapCoreSnapshotDto> { done -> runtime.stop(done) }
-            } catch (_: Exception) {
-                // Best-effort cleanup.
-            }
-        }
-        val afterStop = try {
-            await<MobileRideMapCoreSnapshotDto?> { done -> runtime.withCore({ it.currentSnapshot(now()) }, done) }
-        } catch (_: Exception) {
-            null
-        }
-        if (afterStop != null && MobileRideEventDto.DISCARD in afterStop.allowedActions) {
-            try {
-                await<MobileRideMapCoreSnapshotDto> { done -> runtime.discard(done) }
-            } catch (_: Exception) {
-                // Best-effort cleanup.
-            }
-        }
-    }
+    private fun cleanupRide(runtime: RideMapRuntime) = lol.cutout.local.cleanupRide(runtime)
 
     private fun assertOpaqueTopRoundedDrawer(drawer: View) {
         val drawable = drawer.background as? GradientDrawable
@@ -648,87 +615,34 @@ class LocalMapAndChargingDrawerTest {
         assertEquals("Surface fill must be fully opaque (alpha 255)", 255, Color.alpha(fillColor))
     }
 
-    private fun collectText(view: View): List<String> = buildList {
-        if (view is TextView && !view.text.isNullOrBlank()) add(view.text.toString())
-        if (view is ViewGroup) {
-            for (index in 0 until view.childCount) addAll(collectText(view.getChildAt(index)))
-        }
-    }
+    private fun collectText(view: View): List<String> = collectViewTexts(view)
 
-    private fun layoutPanel(panel: View) {
-        val density = panel.resources.displayMetrics.density
-        val width = (393 * density).toInt()
-        val height = (852 * density).toInt()
-        panel.measure(
-            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
-        )
-        panel.layout(0, 0, width, height)
-    }
+    private fun layoutPanel(panel: View) = layoutAtPhoneSize(panel.context, panel)
 
-    private fun configuredContext(context: Context, dark: Boolean): Context {
-        val configuration = Configuration(context.resources.configuration)
-        val nightMask = Configuration.UI_MODE_NIGHT_MASK
-        configuration.uiMode = (configuration.uiMode and nightMask.inv()) or
-            (if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
-        return context.createConfigurationContext(configuration)
-    }
+    private fun configuredContext(context: Context, dark: Boolean): Context = sharedConfiguredContext(context, dark)
 
     private fun sample(
         lat: Double,
         lon: Double,
         wallClockMs: ULong,
-    ): MobilePhoneLocationSampleDto = MobilePhoneLocationSampleDto(
-        wallClockUnixMs = wallClockMs,
-        sourceTimestampUnixSeconds = null,
-        latitudeDegrees = lat,
-        longitudeDegrees = lon,
-        altitudeMeters = 12.0,
-        horizontalAccuracyMeters = 4.0,
-        verticalAccuracyMeters = 5.0,
-        speedMetersPerSecond = 8.0,
-        speedAccuracyMetersPerSecond = 0.2,
-        courseDegrees = 45.0,
-        courseAccuracyDegrees = 2.0,
-    )
+    ): MobilePhoneLocationSampleDto = testLocationSample(lat, lon, wallClockMs, speedMetersPerSecond = 8.0)
 
-    private fun now(): ULong = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+    private fun now(): ULong = elapsedNowMs()
 
-    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): T {
-        val latch = CountDownLatch(1)
-        val result = AtomicReference<Result<T>?>()
-        start { result.set(it); latch.countDown() }
-        assertTrue("Live map callback did not settle", awaitWithMainLooper(latch, 15, TimeUnit.SECONDS))
-        return checkNotNull(result.get()).getOrThrow()
-    }
+    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): T =
+        awaitMain(message = "Live map callback did not settle", start = start)
 
-    private class FakeMapSurface(context: Context) : FrameLayout(context), RideMapSurface {
+    private class FakeMapSurface(context: Context) : FakeRideMapSurface(context) {
         var lastPopup: View? = null
         var lastCenteredPoint: LatLng? = null
         var lastCurrentLocation: LatLng? = null
-        override val view: View get() = this
-        override var onViewportChanged: ((MobileGeoBoundsDto) -> Unit)? = null
-        override var onChargingSpotSelected: ((String) -> Unit)? = null
-        override fun show(projection: MobileRideMapRouteProjectionDto) = Unit
         override fun showCurrentLocation(latitude: Double, longitude: Double) {
             lastCurrentLocation = LatLng(latitude, longitude)
         }
         override fun centerOn(latitude: Double, longitude: Double) {
             lastCenteredPoint = LatLng(latitude, longitude)
         }
-        override fun clearRoute() = Unit
         override fun currentMapCenter(): LatLng? = LatLng(40.7128, -74.0060)
-        override fun currentCameraPosition(): CameraPosition? = null
-        override fun restoreCameraPosition(position: CameraPosition?) = Unit
-        override fun showChargingSpots(spots: List<MobileChargingSpotDto>, selectedId: String?) = Unit
         override fun showChargingPopup(view: View?) { lastPopup = view }
-        override fun recenter() = Unit
-        override fun setActive(value: Boolean) = Unit
-        override fun onHostStart() = Unit
-        override fun onHostResume() = Unit
-        override fun onHostPause() = Unit
-        override fun onHostStop() = Unit
-        override fun onHostDestroy() = Unit
-        override fun onHostLowMemory() = Unit
     }
 }

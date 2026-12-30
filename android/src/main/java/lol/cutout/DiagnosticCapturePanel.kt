@@ -58,6 +58,7 @@ import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchProgressDto
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchProgressListener
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchReviewListener
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchSourceKindDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchSummaryDto
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionException
 import uniffi.cutout_mobile_ffi.MobileChargingIdentityDto
 import uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryEntryDto
@@ -1714,16 +1715,6 @@ internal data class CaptureBatchProgress(
     val current: ULong,
 )
 
-internal data class CaptureBatchSummary(
-    val sent: ULong,
-    val cleaned: ULong,
-    val failed: ULong,
-    val skipped: ULong,
-    val cancelled: ULong,
-    val failedSourceArtifactIds: List<String>,
-    val pendingCleanupSourceArtifactIds: List<String>,
-)
-
 /** The Rust adapter owns inventory, send ordering, receipt validation and cleanup. */
 internal interface CaptureSubmissionBatchOperations {
     fun review(completed: (Result<List<CaptureBatchCandidate>>) -> Unit)
@@ -1737,7 +1728,7 @@ internal interface CaptureSubmissionBatchOperations {
     fun sendSelected(
         sourceArtifactIds: List<String>,
         progress: (CaptureBatchProgress) -> Unit,
-        completed: (Result<CaptureBatchSummary>) -> Unit,
+        completed: (Result<MobileCaptureSubmissionBatchSummaryDto>) -> Unit,
     )
 
     fun requestCancel()
@@ -1745,7 +1736,7 @@ internal interface CaptureSubmissionBatchOperations {
     /** False when no review is running. The caller then sends the finished plan. */
     fun commitSendAll(progress: (CaptureBatchProgress) -> Unit): Boolean = false
 
-    fun takeCommittedSummary(): CaptureBatchSummary? = null
+    fun takeCommittedSummary(): MobileCaptureSubmissionBatchSummaryDto? = null
 }
 
 internal class CaptureSubmissionBatchDialog(
@@ -1767,7 +1758,7 @@ internal class CaptureSubmissionBatchDialog(
     internal var confirmationDialog: AlertDialog? = null
         private set
     private var progressText: String? = null
-    private var summary: CaptureBatchSummary? = null
+    private var summary: MobileCaptureSubmissionBatchSummaryDto? = null
     private var receiptConfirmed = false
     private var reviewHeader: LinearLayout? = null
     private var candidateAdapter: CaptureBatchCandidateAdapter? = null
@@ -1815,20 +1806,21 @@ internal class CaptureSubmissionBatchDialog(
         }
         body.addView(header)
         body.addView(list)
-        reviewDialog = AlertDialog.Builder(context)
-            .setTitle(R.string.capture_batch_title)
-            .setView(body)
-            .setNegativeButton(R.string.capture_batch_close, null)
-            .setPositiveButton(R.string.capture_batch_send, null)
-            .create()
-        reviewDialog?.setOnShowListener {
-            reviewDialog?.let { HorizonScreenChrome.styleDialog(context, it) }
-            reviewDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
-                if (canSend()) confirm()
-            }
-            render(header)
-        }
-        reviewDialog?.show()
+        reviewDialog = HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setTitle(R.string.capture_batch_title)
+                .setView(body)
+                .setNegativeButton(R.string.capture_batch_close, null)
+                .setPositiveButton(R.string.capture_batch_send, null),
+            onCreate = { reviewDialog = it },
+            onShow = { dialog ->
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+                    if (canSend()) confirm()
+                }
+                render(header)
+            },
+        )
         beginReview()
     }
 
@@ -1885,33 +1877,34 @@ internal class CaptureSubmissionBatchDialog(
     private fun confirm() {
         if (!canSend()) return
         val prompt = session.prompt()
-        confirmationDialog = AlertDialog.Builder(context)
-            .setTitle(R.string.capture_batch_confirm_title)
-            .setMessage(
-                if (prompt.confirmsPendingScan) {
-                    context.getString(R.string.capture_batch_confirm_all)
-                } else {
-                    context.getString(R.string.capture_batch_confirm_message, session.selectedCount().toInt())
-                },
-            )
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(
-                if (prompt.coversEligible) {
-                    R.string.capture_batch_send_local
-                } else {
-                    R.string.capture_batch_send_selected_local
-                },
-                null,
-            )
-            .create()
-        confirmationDialog?.setOnShowListener {
-            confirmationDialog?.let { HorizonScreenChrome.styleDialog(context, it) }
-            confirmationDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
-                confirmationDialog?.dismiss()
-                drive(session.requestSend())
-            }
-        }
-        confirmationDialog?.show()
+        confirmationDialog = HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setTitle(R.string.capture_batch_confirm_title)
+                .setMessage(
+                    if (prompt.confirmsPendingScan) {
+                        context.getString(R.string.capture_batch_confirm_all)
+                    } else {
+                        context.getString(R.string.capture_batch_confirm_message, session.selectedCount().toInt())
+                    },
+                )
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(
+                    if (prompt.coversEligible) {
+                        R.string.capture_batch_send_local
+                    } else {
+                        R.string.capture_batch_send_selected_local
+                    },
+                    null,
+                ),
+            onCreate = { confirmationDialog = it },
+            onShow = { dialog ->
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+                    dialog.dismiss()
+                    drive(session.requestSend())
+                }
+            },
+        )
     }
 
     private fun drive(effect: MobileCaptureBatchEffect) {
@@ -1979,7 +1972,7 @@ internal class CaptureSubmissionBatchDialog(
         renderCurrent()
     }
 
-    private fun showSummary(next: CaptureBatchSummary, attempt: ULong) {
+    private fun showSummary(next: MobileCaptureSubmissionBatchSummaryDto, attempt: ULong) {
         if (!session.noteSummary(next.failedSourceArtifactIds, next.cancelled, attempt)) return
         summary = next
         receiptConfirmed = receiptConfirmed || next.sent > 0uL || next.cleaned > 0uL
@@ -2242,10 +2235,17 @@ private class RustCaptureSubmissionBatchOperations(
         }, completed)
     }
 
+    private fun progressListener(progress: (CaptureBatchProgress) -> Unit) =
+        object : MobileCaptureSubmissionBatchProgressListener {
+            override fun onProgress(progressDto: MobileCaptureSubmissionBatchProgressDto) {
+                progress(projectProgress(progressDto))
+            }
+        }
+
     override fun sendSelected(
         sourceArtifactIds: List<String>,
         progress: (CaptureBatchProgress) -> Unit,
-        completed: (Result<CaptureBatchSummary>) -> Unit,
+        completed: (Result<MobileCaptureSubmissionBatchSummaryDto>) -> Unit,
     ) {
         charging.withDatabase({ database ->
             val reviewedPlan = synchronized(handleLock) {
@@ -2258,28 +2258,13 @@ private class RustCaptureSubmissionBatchOperations(
         }) { prepared ->
             prepared.onFailure { completed(Result.failure(it)) }
             prepared.onSuccess { (client, reviewedPlan, credential) ->
-                val publishProgress = progress
                 charging.runCaptureBatch({
-                    val listener = object : MobileCaptureSubmissionBatchProgressListener {
-                        override fun onProgress(progress: MobileCaptureSubmissionBatchProgressDto) {
-                            publishProgress(projectProgress(progress))
-                        }
-                    }
-                    val summary = client.sendSelected(
+                    client.sendSelected(
                         plan = reviewedPlan,
                         selectedSourceArtifactIds = sourceArtifactIds,
                         accountId = credential.identityId,
                         token = credential.token,
-                        listener = listener,
-                    )
-                    CaptureBatchSummary(
-                        sent = summary.sent,
-                        cleaned = summary.cleaned,
-                        failed = summary.failed,
-                        skipped = summary.skipped,
-                        cancelled = summary.cancelled,
-                        failedSourceArtifactIds = summary.failedSourceArtifactIds,
-                        pendingCleanupSourceArtifactIds = summary.pendingCleanupSourceArtifactIds,
+                        listener = progressListener(progress),
                     )
                 }, completed)
             }
@@ -2294,31 +2279,15 @@ private class RustCaptureSubmissionBatchOperations(
         } catch (_: Exception) {
             null
         } ?: return false
-        val publishProgress = progress
-        val listener = object : MobileCaptureSubmissionBatchProgressListener {
-            override fun onProgress(progress: MobileCaptureSubmissionBatchProgressDto) {
-                publishProgress(projectProgress(progress))
-            }
-        }
         return client.commitSendAll(
             accountId = credential.identityId,
             token = credential.token,
-            listener = listener,
+            listener = progressListener(progress),
         )
     }
 
-    override fun takeCommittedSummary(): CaptureBatchSummary? {
-        val summary = client?.takeCommittedSendSummary() ?: return null
-        return CaptureBatchSummary(
-            sent = summary.sent,
-            cleaned = summary.cleaned,
-            failed = summary.failed,
-            skipped = summary.skipped,
-            cancelled = summary.cancelled,
-            failedSourceArtifactIds = summary.failedSourceArtifactIds,
-            pendingCleanupSourceArtifactIds = summary.pendingCleanupSourceArtifactIds,
-        )
-    }
+    override fun takeCommittedSummary(): MobileCaptureSubmissionBatchSummaryDto? =
+        client?.takeCommittedSendSummary()
 
     override fun requestCancel() {
         synchronized(handleLock) {

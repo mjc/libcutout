@@ -984,10 +984,8 @@ class PackPanel(
     private fun currentText(value: BatteryCurrent): String = TelemetryValueFormatting.current(context, value)
 
     @Suppress("DiscouragedApi") // Resolves Wave 2 string keys until added to strings.xml.
-    private fun resolveString(context: Context, name: String, fallback: String): String {
-        val id = context.resources.getIdentifier(name, "string", context.packageName)
-        return if (id != 0) context.getString(id) else fallback
-    }
+    private fun resolveString(context: Context, name: String, fallback: String): String =
+        HorizonScreenChrome.resolveString(context, name, fallback)
 
     private companion object {
         const val STATE_VERSION_KEY = "version"

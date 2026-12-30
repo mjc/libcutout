@@ -51,7 +51,6 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.nio.ByteBuffer
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
@@ -98,7 +97,7 @@ class AndroidCameraClient(
         { Thread(it, "CutoutCameraIO").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy(),
     )
     private val main = Handler(Looper.getMainLooper())
-    private val callbacks = CopyOnWriteArrayList<(CameraPanelState) -> Unit>()
+    private val callbacks = MainThreadObservers<(CameraPanelState) -> Unit>(main)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val networkManager = context.getSystemService(ConnectivityManager::class.java)
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -122,11 +121,8 @@ class AndroidCameraClient(
 
     fun current(): CameraPanelState = view
 
-    fun observe(callback: (CameraPanelState) -> Unit): AutoCloseable {
-        callbacks += callback
-        main.post { if (callback in callbacks) callback(view) }
-        return AutoCloseable { callbacks.remove(callback) }
-    }
+    fun observe(callback: (CameraPanelState) -> Unit): AutoCloseable =
+        callbacks.add(callback) { it(view) }
 
     fun setActive(value: Boolean) {
         if (!value) activeHttp.getAndSet(null)?.disconnect()
@@ -900,7 +896,7 @@ class AndroidCameraClient(
         }
         main.post {
             val latest = synchronized(stateLock) { view }
-            callbacks.forEach { it(latest) }
+            callbacks.dispatch { it(latest) }
         }
     }
 
@@ -913,7 +909,6 @@ class AndroidCameraClient(
     private fun cameraDirectory(): File = File(context.filesDir, "camera").apply { mkdirs() }
     private fun sameParameterSets(left: List<ByteArray>, right: List<ByteArray>): Boolean =
         left.size == right.size && left.indices.all { left[it].contentEquals(right[it]) }
-    private fun Boolean?.orFalse() = this == true
     private class StaleCameraWork : Exception()
 
     companion object {

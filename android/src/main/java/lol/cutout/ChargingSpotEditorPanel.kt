@@ -34,6 +34,21 @@ import uniffi.cutout_mobile_ffi.mobileChargingValidateEditor
 import java.math.BigDecimal
 import java.util.Locale
 
+internal fun chargingVenueString(value: MobileChargingVenueDto?) = when (value) {
+    null -> R.string.charging_venue_none
+    MobileChargingVenueDto.RESTAURANT -> R.string.charging_venue_restaurant
+    MobileChargingVenueDto.CAFE -> R.string.charging_venue_cafe
+    MobileChargingVenueDto.BAR -> R.string.charging_venue_bar
+    MobileChargingVenueDto.EV_CHARGING_STATION -> R.string.charging_venue_ev
+    MobileChargingVenueDto.OTHER -> R.string.charging_venue_other
+}
+
+internal fun chargingTermsString(value: MobileChargingTermsDto) = when (value) {
+    MobileChargingTermsDto.DIRECT_FEE -> R.string.charging_terms_fee
+    MobileChargingTermsDto.PURCHASE_REQUIRED -> R.string.charging_terms_purchase
+    MobileChargingTermsDto.BOTH -> R.string.charging_terms_both
+}
+
 /** Native edit form. Rust owns supply inclusion, connector order, and price construction. */
 class ChargingSpotEditorPanel(
     context: Context,
@@ -413,31 +428,33 @@ class ChargingSpotEditorPanel(
             return
         }
         var consumed = false
-        val dialog = AlertDialog.Builder(context)
-            .setTitle(R.string.charging_suggest_power)
-            .setMessage(context.getString(R.string.charging_suggest_power_confirm, summary))
-            .setNegativeButton(R.string.charging_cancel) { _, _ ->
-                if (!consumed) {
-                    consumed = true
-                    base.close()
+        HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setTitle(R.string.charging_suggest_power)
+                .setMessage(context.getString(R.string.charging_suggest_power_confirm, summary))
+                .setNegativeButton(R.string.charging_cancel) { _, _ ->
+                    if (!consumed) {
+                        consumed = true
+                        base.close()
+                    }
                 }
-            }
-            .setPositiveButton(R.string.charging_suggest_use) { _, _ ->
-                if (consumed) return@setPositiveButton
-                consumed = true
-                val confirmed = base.confirm()
-                base.close()
-                addPowerRow(confirmed, confirmed.snapshot().selection)
-            }
-            .create()
-        dialog.setOnDismissListener {
-            if (!consumed) {
-                consumed = true
-                base.close()
-            }
-        }
-        dialog.show()
-        HorizonScreenChrome.styleDialog(context, dialog)
+                .setPositiveButton(R.string.charging_suggest_use) { _, _ ->
+                    if (consumed) return@setPositiveButton
+                    consumed = true
+                    val confirmed = base.confirm()
+                    base.close()
+                    addPowerRow(confirmed, confirmed.snapshot().selection)
+                },
+            onCreate = { dialog ->
+                dialog.setOnDismissListener {
+                    if (!consumed) {
+                        consumed = true
+                        base.close()
+                    }
+                }
+            },
+        )
     }
 
     private fun save() {
@@ -503,19 +520,8 @@ class ChargingSpotEditorPanel(
         return code.uppercase(Locale.ROOT)
     }
 
-    private fun venueString(value: MobileChargingVenueDto?) = when (value) {
-        null -> R.string.charging_venue_none
-        MobileChargingVenueDto.RESTAURANT -> R.string.charging_venue_restaurant
-        MobileChargingVenueDto.CAFE -> R.string.charging_venue_cafe
-        MobileChargingVenueDto.BAR -> R.string.charging_venue_bar
-        MobileChargingVenueDto.EV_CHARGING_STATION -> R.string.charging_venue_ev
-        MobileChargingVenueDto.OTHER -> R.string.charging_venue_other
-    }
-    private fun termsString(value: MobileChargingTermsDto) = when (value) {
-        MobileChargingTermsDto.DIRECT_FEE -> R.string.charging_terms_fee
-        MobileChargingTermsDto.PURCHASE_REQUIRED -> R.string.charging_terms_purchase
-        MobileChargingTermsDto.BOTH -> R.string.charging_terms_both
-    }
+    private fun venueString(value: MobileChargingVenueDto?) = chargingVenueString(value)
+    private fun termsString(value: MobileChargingTermsDto) = chargingTermsString(value)
     private fun basisString(value: MobileChargingPriceBasisDto) = when (value) {
         MobileChargingPriceBasisDto.PER_CHARGE -> R.string.charging_basis_charge
         MobileChargingPriceBasisDto.PER_HOUR -> R.string.charging_basis_hour

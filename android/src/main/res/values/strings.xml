@@ -3,18 +3,11 @@
     <string name="ride">Ride</string>
     <string name="devices">Devices</string>
     <string name="configuration">Tune</string>
-    <string name="nearby_devices">Nearby devices</string>
     <string name="find_pev">Find your PEV</string>
-    <string name="find_pev_detail">Turn on your PEV, then scan for nearby devices.</string>
     <string name="scan">Scan</string>
-    <string name="stop_scan">Stop scanning</string>
     <string name="scanning">Looking for devices…</string>
-    <string name="scan_empty">No devices found. Move closer and scan again.</string>
-    <string name="allow_bluetooth">Allow nearby devices</string>
-    <string name="permission_detail">Allow Bluetooth access to find and connect to your PEV.</string>
     <string name="open_settings">Open settings</string>
     <string name="enable_bluetooth">Turn on Bluetooth</string>
-    <string name="bluetooth_off">Bluetooth is off</string>
     <string name="disconnect">Disconnect</string>
     <string name="connect">Connect</string>
     <string name="connecting">Connecting…</string>
@@ -23,7 +16,6 @@
     <string name="connected">Connected</string>
     <string name="disconnected">Disconnected</string>
     <string name="record_only">Device not identified</string>
-    <string name="record_only_detail">The device is connected, but live telemetry is unavailable.</string>
     <string name="connection_failed">Connection interrupted</string>
     <string name="connection_conflict">Device identification changed. Reconnect to try again.</string>
     <string name="speed">Speed</string>
@@ -36,7 +28,6 @@
     <string name="pwm_headroom">PWM headroom</string>
     <string name="temperature">Temperature</string>
     <string name="unavailable">—</string>
-    <string name="no_settings">Connect a supported PEV to see its configuration.</string>
     <string name="setting_unknown">Unknown</string>
     <string name="on">On</string>
     <string name="off">Off</string>
@@ -44,9 +35,7 @@
     <string name="apply">Apply</string>
     <string name="cancel">Cancel</string>
     <string name="invalid_number">Enter a value within the displayed range.</string>
-    <string name="request_waiting">Waiting for confirmation</string>
     <string name="request_sent">Sent; not confirmed by the device</string>
-    <string name="request_failed">The device did not confirm this change.</string>
     <string name="setting_refused">Change not accepted. Check the device and try again.</string>
     <string name="read_only">Read only</string>
     <string name="unverified">Unavailable for this device</string>
@@ -57,9 +46,7 @@
     <string name="phone_preferences_summary">Recording, alarms and Ride display</string>
     <string name="phone_preferences_subtitle">Settings for CutOut on this device</string>
     <string name="ride_display_customize">Customize ride display</string>
-    <string name="ride_display_face_style">Instrument face</string>
     <string name="ride_face_horizon">Horizon</string>
-    <string name="ride_face_horizon_description">Sunset landscape with headroom and battery gauges</string>
     <string name="ride_display_alarm_headroom">Headroom indicator</string>
     <string name="ride_display_alarm_headroom_value">%1$d%%</string>
     <string name="ride_display_drive_note">Power flow shows when you draw power, coast or regenerate.</string>
@@ -83,7 +70,6 @@
     <string name="ride_sky_sunset">Sunset</string>
     <string name="ride_sky_dusk">Dusk</string>
     <string name="ride_sky_night">Night</string>
-    <string name="ride_display_range_fallback_temperature">Temp</string>
     <string name="ride_display_tiles">Telemetry tiles</string>
     <string name="ride_display_tile_move_up">Move %1$s up</string>
     <string name="ride_display_tile_move_down">Move %1$s down</string>
@@ -99,13 +85,6 @@
     <string name="ride_horizon_more_readings">More readings</string>
     <string name="ride_horizon_hide_readings">Hide extra readings</string>
     <string name="ride_cockpit_telemetry_lost">Telemetry lost</string>
-    <string name="ride_cockpit_nominal">Nominal</string>
-    <string name="ride_cockpit_standby">Standby</string>
-    <string name="ride_cockpit_trend_steady">Steady</string>
-    <string name="ride_cockpit_trend_dipping">Dipping</string>
-    <string name="ride_cockpit_trend_recovering">Recovering</string>
-    <string name="ride_cockpit_trend_near_limit">Near limit</string>
-    <string name="ride_cockpit_trend_unavailable">Unavailable</string>
     <string name="ride_cockpit_session_ride">Ride</string>
     <string name="ride_cockpit_session_max_speed">Max Spd</string>
     <string name="ride_cockpit_session_peak_pwm">Peak PWM</string>
@@ -119,7 +98,6 @@
     <string name="ride_tile_motor_temperature">Motor Temp</string>
     <string name="ride_tile_pitch">Pitch</string>
     <string name="ride_tile_roll">Roll</string>
-    <string name="ride_tile_odometer">Odometer</string>
     <string name="ride_tile_trip_distance">Trip</string>
     <string name="ride_tile_gps_speed">GPS Spd</string>
     <string name="ride_tile_cell_spread">Cell Δ</string>
@@ -136,12 +114,9 @@
     <string name="garage_saved_hours_ago">Saved %1$dh ago</string>
     <string name="garage_saved_days_ago">Saved %1$dd ago</string>
     <string name="garage_vehicle_actions">Actions for %1$s</string>
-    <string name="garage_rename">Rename</string>
     <string name="garage_rename_title">Rename vehicle</string>
     <string name="garage_nickname_hint">Nickname</string>
-    <string name="garage_save_nickname">Save</string>
     <string name="garage_remove">Remove</string>
-    <string name="garage_remove_confirm">Remove %1$s from your garage?</string>
 
     <string name="ride_history_period_7d">7D</string>
     <string name="ride_history_period_30d">30D</string>
@@ -160,7 +135,6 @@
     <string name="ride_detail_cursor_headroom">Headroom</string>
     <string name="ride_detail_cursor_battery">Battery</string>
     <string name="ride_detail_cursor_gap">Gap</string>
-    <string name="ride_detail_listening_active">Playing at cursor</string>
 
     <string name="ride_history_weekly_title">Last 8 weeks</string>
     <string name="ride_history_weekly_clear">Clear week</string>
@@ -199,8 +173,6 @@
     <string name="ride_detail_agg_max_pitch">Max pitch</string>
     <string name="ride_detail_agg_max_g">Max G</string>
 
-    <string name="demo_section_title">Try Demo Vehicle</string>
-    <string name="demo_section_subtitle">Simulated live cockpit without hardware</string>
     <string name="demo_profile_euc">EUC</string>
     <string name="demo_profile_vesc">Onewheel</string>
     <string name="demo_profile_eskate">Skateboard</string>
@@ -214,16 +186,12 @@
     <string name="demo_status_active">Demo live</string>
     <string name="watches_title">Watches</string>
     <string name="watches_wear">Wear OS</string>
-    <string name="watches_checking">Checking connection…</string>
     <string name="watches_check_failed">Could not check the connection</string>
-    <string name="watches_missing">No connected companion found</string>
-    <string name="watches_wear_help">Open CutOut Ride on your watch and allow notifications for wrist alerts. You can also add the ride tile or a speed complication.</string>
     <string name="watches_refresh">Check connections</string>
     <string name="watches_android_subtitle">Android</string>
     <string name="watches_checking_badge">Checking…</string>
     <string name="watches_not_connected">Not connected</string>
     <string name="watches_allow_notifications">Notification settings</string>
-    <string name="watches_retry_check">Retry</string>
     <string name="ride_display_additional_settings">More display settings</string>
     <string name="watches_wear_unavailable">Wear OS isn’t available on this phone</string>
 </resources>

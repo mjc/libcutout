@@ -108,7 +108,6 @@ internal object HorizonTokens {
     // Warning edge/badge colors from Horizon Ride acceptance (distinct from wash tint).
     const val WARNING_CAUTION = 0xFFFFC063.toInt()
     const val WARNING_ALARM = 0xFFFF776D.toInt()
-    const val THRESHOLD_TICK = 0xFFFF6657.toInt()
     const val BAND_INK = 0xFF18121B.toInt()
 
     val PALETTE = RideCockpitPalette(
@@ -383,7 +382,7 @@ internal class HorizonBackdropDrawable(
     private val showWarningWash: Boolean = true,
     private var season: MobileHorizonSeasonDto = MobileHorizonSeasonDto.SUMMER,
     private var skyTime: MobileHorizonSkyTimeDto = MobileHorizonSkyTimeDto.SUNSET,
-    private var headerCrop: Boolean = false,
+    private val headerCrop: Boolean = false,
 ) : Drawable() {
     /** Latest applied animation time, independent of how often the landscape is redrawn. */
     var phaseSeconds: Float = 0f
@@ -494,14 +493,6 @@ internal class HorizonBackdropDrawable(
         season = newSeason
         skyTime = newSkyTime
         cachedScene = null
-        release()
-        invalidateSelf()
-    }
-
-    /** Crops the landscape to `viewBox="0 175 390 270"` for compact scenic screen headers. */
-    fun setHeaderCrop(enabled: Boolean) {
-        if (headerCrop == enabled) return
-        headerCrop = enabled
         release()
         invalidateSelf()
     }
@@ -2389,12 +2380,7 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         val splitAt = reading.lastIndexOf(' ')
         numberText = if (splitAt > 0) reading.substring(0, splitAt) else reading
         unitText = if (splitAt > 0) reading.substring(splitAt + 1) else ""
-        val stateDetail = if (signalLost) context.getString(R.string.ride_horizon_power_signal_lost) else when (value?.state) {
-            MobileHorizonPowerFlowStateDto.CHARGING -> context.getString(R.string.ride_horizon_power_external)
-            MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION -> context.getString(R.string.ride_horizon_power_flow_unavailable)
-            MobileHorizonPowerFlowStateDto.UNAVAILABLE, null -> context.getString(R.string.ride_horizon_power_flow_unavailable)
-            else -> null
-        }
+        val stateDetail = powerFlowUnavailableDetail(context, value?.state, signalLost)
         contentDescription = if (stateDetail == null) "$summary, $reading" else "$summary, $reading, $stateDetail"
         syncFlowAnimator()
         invalidate()
@@ -2555,12 +2541,7 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
             state == MobileHorizonPowerFlowStateDto.IDLE
         val measuredZero = state == MobileHorizonPowerFlowStateDto.COASTING ||
             state == MobileHorizonPowerFlowStateDto.STOPPED_ZERO
-        val unavailableDetail = if (signalLost) context.getString(R.string.ride_horizon_power_signal_lost) else when (state) {
-            MobileHorizonPowerFlowStateDto.CHARGING -> context.getString(R.string.ride_horizon_power_external)
-            MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION -> context.getString(R.string.ride_horizon_power_flow_unavailable)
-            MobileHorizonPowerFlowStateDto.UNAVAILABLE, null -> context.getString(R.string.ride_horizon_power_flow_unavailable)
-            else -> null
-        }
+        val unavailableDetail = powerFlowUnavailableDetail(context, state, signalLost)
 
         if (!signalLost && (activeFlow || measuredZero)) {
             drawMeasuredRail(canvas, state, magnitude, cx, halfSpan, trackY, radius, activeColor, density)
@@ -2748,52 +2729,58 @@ internal fun cockpitSemiboldTypeface(): Typeface =
         Typeface.DEFAULT_BOLD
     }
 
-/** Horizon battery module that exposes `ride.readings.open` for detailed readings. */
-internal class HorizonBatteryView(
+private fun powerFlowUnavailableDetail(
     context: Context,
-    onOpenDetails: () -> Unit,
+    state: MobileHorizonPowerFlowStateDto?,
+    signalLost: Boolean,
+): String? = if (signalLost) {
+    context.getString(R.string.ride_horizon_power_signal_lost)
+} else when (state) {
+    MobileHorizonPowerFlowStateDto.CHARGING -> context.getString(R.string.ride_horizon_power_external)
+    MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION,
+    MobileHorizonPowerFlowStateDto.UNAVAILABLE,
+    null -> context.getString(R.string.ride_horizon_power_flow_unavailable)
+    else -> null
+}
+
+/** Shared summary meter layout (label + autosizing tabular numeral + pill progress track). */
+internal abstract class HorizonSummaryMeterView(
+    context: Context,
+    alignEnd: Boolean,
 ) : LinearLayout(context) {
-    private val ui = CutoutUi(context)
-    private val labelView = TextView(context).apply {
-        text = context.getString(R.string.battery)
+    protected val ui = CutoutUi(context)
+    protected val labelView = TextView(context).apply {
         textSize = 15.5f
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         setTextColor(HorizonTokens.MUTED)
-        gravity = Gravity.END
+        if (alignEnd) gravity = Gravity.END
         includeFontPadding = false
         maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
     }
-    private val percentView = TextView(context).apply {
-        text = context.getString(R.string.unavailable)
+    protected val valueView = TextView(context).apply {
         textSize = 51f
         typeface = cockpitSemiboldTypeface()
         letterSpacing = -0.045f
         fontFeatureSettings = "tnum"
         setTextColor(HorizonTokens.INK)
-        gravity = Gravity.END or Gravity.BOTTOM
+        gravity = (if (alignEnd) Gravity.END else Gravity.START) or Gravity.BOTTOM
         includeFontPadding = false
         minimumHeight = ui.dp(HorizonInstrumentPanelView.VALUE_MIN_HEIGHT_DP)
         maxLines = 1
         setHorizontallyScrolling(false)
         setAutoSizeTextTypeUniformWithConfiguration(14, 51, 1, TypedValue.COMPLEX_UNIT_SP)
     }
-    private val trackView = BatteryTrackView(context)
+    protected val trackView = HorizonMeterTrackView(context)
 
     init {
         orientation = VERTICAL
-        gravity = Gravity.END
+        if (alignEnd) gravity = Gravity.END
         minimumHeight = ui.dp(HorizonInstrumentPanelView.SUMMARY_MIN_HEIGHT_DP)
         setPadding(0, ui.dp(2), 0, 0)
-        tag = "ride.readings.open"
-        isClickable = true
-        isFocusable = true
-        setOnClickListener { onOpenDetails() }
-        accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
-
         addView(labelView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(
-            percentView,
+            valueView,
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = ui.dp(HorizonInstrumentPanelView.SUMMARY_LABEL_TO_VALUE_DP)
             },
@@ -2805,6 +2792,85 @@ internal class HorizonBatteryView(
             },
         )
     }
+}
+
+/** Shared rounded pill meter track with optional threshold marker tick. */
+internal open class HorizonMeterTrackView(context: Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val rect = RectF()
+    private var fraction: Float? = null
+    private var fillColor = HorizonTokens.INK
+    private var trackColor = HorizonTokens.TRACK
+    private var thresholdFraction: Float? = null
+    private var markerColor = 0
+
+    fun updateFraction(
+        fraction: Float?,
+        fillColor: Int = HorizonTokens.INK,
+        trackColor: Int = HorizonTokens.TRACK,
+        thresholdFraction: Float? = null,
+        markerColor: Int = 0,
+    ) {
+        val clamped = fraction?.coerceIn(0f, 1f)
+        if (
+            this.fraction == clamped &&
+            this.fillColor == fillColor &&
+            this.trackColor == trackColor &&
+            this.thresholdFraction == thresholdFraction &&
+            this.markerColor == markerColor
+        ) {
+            return
+        }
+        this.fraction = clamped
+        this.fillColor = fillColor
+        this.trackColor = trackColor
+        this.thresholdFraction = thresholdFraction
+        this.markerColor = markerColor
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val density = resources.displayMetrics.density
+        val barH = minOf(h, 8f * density)
+        val centerY = h / 2f
+        val radius = barH / 2f
+        rect.set(0f, centerY - radius, w, centerY + radius)
+        paint.color = trackColor
+        canvas.drawRoundRect(rect, radius, radius, paint)
+        val frac = fraction
+        if (frac != null && frac > 0f) {
+            rect.set(0f, centerY - radius, (w * frac).coerceAtLeast(barH), centerY + radius)
+            paint.color = fillColor
+            canvas.drawRoundRect(rect, radius, radius, paint)
+        }
+        val marker = thresholdFraction
+        if (marker != null) {
+            paint.color = markerColor
+            val markerW = 2f * density
+            val x = (w * marker.coerceIn(0f, 1f)).coerceIn(markerW / 2f, w - markerW / 2f)
+            canvas.drawRect(x - markerW / 2f, 0f, x + markerW / 2f, h, paint)
+        }
+    }
+}
+
+/** Horizon battery module that exposes `ride.readings.open` for detailed readings. */
+internal class HorizonBatteryView(
+    context: Context,
+    onOpenDetails: () -> Unit,
+) : HorizonSummaryMeterView(context, alignEnd = true) {
+    init {
+        labelView.text = context.getString(R.string.battery)
+        valueView.text = context.getString(R.string.unavailable)
+        tag = "ride.readings.open"
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { onOpenDetails() }
+        accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
+    }
 
     fun update(
         batteryPercent: Int?,
@@ -2814,10 +2880,10 @@ internal class HorizonBatteryView(
     ) {
         val unavailable = context.getString(R.string.unavailable)
         val pctString = batteryPercent?.let { "${if (batteryEstimated) "≈" else ""}$it%" } ?: unavailable
-        percentView.text = pctString
+        valueView.text = pctString
         labelView.text = context.getString(if (batteryEstimated) R.string.estimated_battery else R.string.battery)
-        percentView.setTextColor(HorizonTokens.INK)
-        trackView.update(batteryPercent, HorizonTokens.INK, HorizonTokens.TRACK)
+        valueView.setTextColor(HorizonTokens.INK)
+        trackView.updateFraction(batteryPercent?.let { it / 100f }, HorizonTokens.INK, HorizonTokens.TRACK)
         contentDescription = buildString {
             append("${context.getString(R.string.battery)} $pctString, $voltageText")
             if (cellSpreadMv != null) {
@@ -2825,111 +2891,45 @@ internal class HorizonBatteryView(
             }
         }
     }
-
-    private class BatteryTrackView(context: Context) : View(context) {
-        private var percent: Int? = null
-        private var fillColor = HorizonTokens.INK
-        private var trackColor = HorizonTokens.TRACK
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val rect = RectF()
-
-        fun update(percent: Int?, fillColor: Int, trackColor: Int) {
-            this.percent = percent
-            this.fillColor = fillColor
-            this.trackColor = trackColor
-            invalidate()
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-            val barH = minOf(h, 8f * resources.displayMetrics.density)
-            val centerY = h / 2f
-            val radius = barH / 2f
-            rect.set(0f, centerY - radius, w, centerY + radius)
-            paint.color = trackColor
-            canvas.drawRoundRect(rect, radius, radius, paint)
-            val pct = percent ?: return
-            val frac = (pct / 100f).coerceIn(0f, 1f)
-            if (frac <= 0f) return
-            rect.set(0f, centerY - radius, (w * frac).coerceAtLeast(barH), centerY + radius)
-            paint.color = fillColor
-            canvas.drawRoundRect(rect, radius, radius, paint)
-        }
-    }
 }
 
 /** Compact PWM headroom readout with its configured alarm threshold marked on the track. */
-internal class HorizonHeadroomView(context: Context) : LinearLayout(context) {
-    private val label = TextView(context).apply {
-        text = context.getString(R.string.pwm_headroom)
-        textSize = 15.5f
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        setTextColor(HorizonTokens.MUTED)
-        includeFontPadding = false
-        maxLines = 2
-        ellipsize = TextUtils.TruncateAt.END
-    }
-    private val value = TextView(context).apply {
-        textSize = 51f
-        typeface = cockpitSemiboldTypeface()
-        letterSpacing = -0.045f
-        fontFeatureSettings = "tnum"
-        setTextColor(HorizonTokens.INK)
-        gravity = Gravity.START or Gravity.BOTTOM
-        includeFontPadding = false
-        minimumHeight = dp(context, HorizonInstrumentPanelView.VALUE_MIN_HEIGHT_DP)
-        maxLines = 1
-        setHorizontallyScrolling(false)
-        setAutoSizeTextTypeUniformWithConfiguration(14, 51, 1, TypedValue.COMPLEX_UNIT_SP)
-    }
-    private val track = HeadroomTrack(context)
-
+internal class HorizonHeadroomView(context: Context) : HorizonSummaryMeterView(context, alignEnd = false) {
     init {
-        orientation = VERTICAL
+        labelView.text = context.getString(R.string.pwm_headroom)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
-        minimumHeight = dp(context, HorizonInstrumentPanelView.SUMMARY_MIN_HEIGHT_DP)
-        setPadding(0, dp(context, 2), 0, 0)
         tag = "euc.ride.headroom"
-        addView(label, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(
-            value,
-            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(context, HorizonInstrumentPanelView.SUMMARY_LABEL_TO_VALUE_DP)
-            },
-        )
-        addView(
-            track,
-            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, HorizonInstrumentPanelView.TRACK_AREA_HEIGHT_DP)).apply {
-                topMargin = dp(context, HorizonInstrumentPanelView.SUMMARY_VALUE_TO_TRACK_DP)
-            },
-        )
     }
 
     fun update(permille: Int?, thresholdPermille: Int, alert: HorizonAlertLevel, stale: Boolean, supported: Boolean = true) {
         if (!supported) {
             visibility = GONE
             tag = null
-            label.text = ""
-            value.text = ""
+            labelView.text = ""
+            valueView.text = ""
             contentDescription = null
             return
         }
         visibility = VISIBLE
         tag = "euc.ride.headroom"
-        label.text = context.getString(R.string.pwm_headroom)
+        labelView.text = context.getString(R.string.pwm_headroom)
         val available = permille?.coerceIn(0, 1_000)
-        value.text = available?.let { "${ridePermillePercentLabel(it.toLong()).text}%" } ?: "--"
+        valueView.text = available?.let { "${ridePermillePercentLabel(it.toLong()).text}%" } ?: "--"
         val color = when {
             stale || available == null -> HorizonTokens.MUTED
             alert == HorizonAlertLevel.ALARM -> HEADROOM_ALARM_COLOR
             alert == HorizonAlertLevel.CAUTION -> HEADROOM_CAUTION_COLOR
             else -> HorizonTokens.INK
         }
-        value.setTextColor(color)
-        track.update(available, thresholdPermille.coerceIn(0, 1_000), color, stale)
+        valueView.setTextColor(color)
+        val fillFrac = if (stale) null else (available ?: 0) / 1_000f
+        trackView.updateFraction(
+            fraction = fillFrac,
+            fillColor = color,
+            trackColor = HorizonTokens.TRACK,
+            thresholdFraction = thresholdPermille.coerceIn(0, 1_000) / 1_000f,
+            markerColor = HEADROOM_MARKER_COLOR,
+        )
         contentDescription = if (available == null) {
             context.getString(
                 R.string.ride_horizon_headroom_unavailable,
@@ -2939,46 +2939,9 @@ internal class HorizonHeadroomView(context: Context) : LinearLayout(context) {
             context.getString(
                 R.string.ride_horizon_headroom_alarm_at,
                 context.getString(R.string.pwm_headroom),
-                value.text,
+                valueView.text,
                 ridePermillePercentLabel(thresholdPermille.toLong()).text,
             )
-        }
-    }
-
-    private class HeadroomTrack(context: Context) : View(context) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val rect = RectF()
-        private var valuePermille: Int? = null
-        private var thresholdPermille = 200
-        private var fill = HorizonTokens.INK
-        private var stale = false
-        fun update(value: Int?, threshold: Int, color: Int, isStale: Boolean) {
-            valuePermille = value; thresholdPermille = threshold; fill = color; stale = isStale; invalidate()
-        }
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-            val density = resources.displayMetrics.density
-            val barH = minOf(h, 8f * density)
-            val center = h / 2f
-            val radius = barH / 2f
-            rect.set(0f, center - radius, w, center + radius)
-            paint.color = HorizonTokens.TRACK
-            canvas.drawRoundRect(rect, radius, radius, paint)
-            if (!stale) {
-                val frac = ((valuePermille ?: 0) / 1_000f).coerceIn(0f, 1f)
-                if (frac > 0f) {
-                    rect.set(0f, center - radius, (w * frac).coerceAtLeast(barH), center + radius)
-                    paint.color = fill
-                    canvas.drawRoundRect(rect, radius, radius, paint)
-                }
-            }
-            paint.color = HEADROOM_MARKER_COLOR
-            val markerW = 2f * density
-            val x = (w * (thresholdPermille / 1_000f)).coerceIn(markerW / 2f, w - markerW / 2f)
-            canvas.drawRect(x - markerW / 2f, 0f, x + markerW / 2f, h, paint)
         }
     }
 
@@ -2986,7 +2949,6 @@ internal class HorizonHeadroomView(context: Context) : LinearLayout(context) {
         private const val HEADROOM_CAUTION_COLOR = 0xFFFFBD60.toInt()
         private const val HEADROOM_ALARM_COLOR = 0xFFFF766B.toInt()
         private const val HEADROOM_MARKER_COLOR = 0xFFFF7464.toInt()
-        private fun dp(context: Context, value: Int) = (value * context.resources.displayMetrics.density).toInt().coerceAtLeast(1)
     }
 }
 
@@ -3495,36 +3457,8 @@ internal class HorizonChargingArcView(context: Context) : View(context) {
 }
 
 /** Ivory pill progress bar shared by ChargingStopped battery panel. */
-internal class HorizonBatteryBarView(context: Context) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val rect = RectF()
-    private var percent: Int? = null
-
+internal class HorizonBatteryBarView(context: Context) : HorizonMeterTrackView(context) {
     fun update(value: Int?) {
-        val normalized = value?.coerceIn(0, 100)
-        if (percent != normalized) {
-            percent = normalized
-            invalidate()
-        }
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (w <= 0f || h <= 0f) return
-        val density = resources.displayMetrics.density
-        val barH = minOf(h, 8f * density)
-        val center = h / 2f
-        val radius = barH / 2f
-        rect.set(0f, center - radius, w, center + radius)
-        paint.color = HorizonTokens.TRACK
-        canvas.drawRoundRect(rect, radius, radius, paint)
-        val frac = (percent ?: 0) / 100f
-        if (frac > 0f && percent != null) {
-            rect.set(0f, center - radius, (w * frac).coerceAtLeast(barH), center + radius)
-            paint.color = HorizonTokens.INK
-            canvas.drawRoundRect(rect, radius, radius, paint)
-        }
+        updateFraction(value?.coerceIn(0, 100)?.let { it / 100f }, HorizonTokens.INK, HorizonTokens.TRACK)
     }
 }

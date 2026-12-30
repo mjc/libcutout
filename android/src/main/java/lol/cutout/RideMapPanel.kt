@@ -1908,32 +1908,34 @@ class RideMapPanel(
         }
         body.addView(note, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
         discardDialog?.dismiss()
-        val dialog = AlertDialog.Builder(context)
-            .setView(body)
-            .setNegativeButton(R.string.live_map_keep_ride, null)
-            .setPositiveButton(R.string.live_map_discard_confirm_action) { _, _ ->
-                saveFailureMessage = null
-                runtime.discard { result ->
-                    if (destroyed) return@discard
-                    result.onFailure { liveStatus.text = it.message ?: context.getString(R.string.ride_map_error_title) }
+        discardDialog = HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setView(body)
+                .setNegativeButton(R.string.live_map_keep_ride, null)
+                .setPositiveButton(R.string.live_map_discard_confirm_action) { _, _ ->
+                    saveFailureMessage = null
+                    runtime.discard { result ->
+                        if (destroyed) return@discard
+                        result.onFailure { liveStatus.text = it.message ?: context.getString(R.string.ride_map_error_title) }
+                    }
+                },
+            hideTitlePanel = true,
+            onCreate = { dialog ->
+                dialog.setOnDismissListener { if (discardDialog === dialog) discardDialog = null }
+            },
+            onShow = { dialog ->
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
+                    isAllCaps = false
+                    setBackgroundColor(apricotFill)
+                    setTextColor(apricotInk)
                 }
-            }
-            .create()
-        discardDialog = dialog
-        dialog.setOnDismissListener { if (discardDialog === dialog) discardDialog = null }
-        dialog.setOnShowListener {
-            HorizonScreenChrome.styleDialog(context, dialog, hideTitlePanel = true)
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
-                isAllCaps = false
-                setBackgroundColor(apricotFill)
-                setTextColor(apricotInk)
-            }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
-                isAllCaps = false
-                setTextColor(ui.highContrastRed)
-            }
-        }
-        dialog.show()
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
+                    isAllCaps = false
+                    setTextColor(ui.highContrastRed)
+                }
+            },
+        )
     }
 
     private fun renderActions(
@@ -2058,8 +2060,5 @@ class RideMapPanel(
 }
 
 /** Format Rust's canonical elapsed-time availability for stop, retry and discard summaries. */
-internal fun formatRideMapElapsed(elapsed: MobileRideElapsedTimeDto): String = when (elapsed) {
-    is MobileRideElapsedTimeDto.Complete -> RideMetricFormatting.duration(elapsed.durationMilliseconds)
-    is MobileRideElapsedTimeDto.Partial -> "≥ ${RideMetricFormatting.duration(elapsed.durationMilliseconds)}"
-    MobileRideElapsedTimeDto.Unavailable -> "—"
-}
+internal fun formatRideMapElapsed(elapsed: MobileRideElapsedTimeDto): String =
+    RideMetricFormatting.elapsed(elapsed)

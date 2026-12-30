@@ -1661,13 +1661,15 @@ class SettingsPanel(
                 }
             }
             if (descriptor.role == MobileDeviceActionRoleDto.DESTRUCTIVE) {
-                val dialog = android.app.AlertDialog.Builder(context)
-                    .setTitle(ui.label(descriptor.labelKey))
-                    .setMessage(ui.label(descriptor.helpKey))
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(ui.label(descriptor.labelKey)) { _, _ -> send() }
-                    .show()
-                HorizonScreenChrome.styleDialog(context, dialog, positiveColor = HorizonTokens.CORAL)
+                HorizonScreenChrome.showStyledDialog(
+                    context,
+                    android.app.AlertDialog.Builder(context)
+                        .setTitle(ui.label(descriptor.labelKey))
+                        .setMessage(ui.label(descriptor.helpKey))
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .setPositiveButton(ui.label(descriptor.labelKey)) { _, _ -> send() },
+                    positiveColor = HorizonTokens.CORAL,
+                )
             } else send()
         }
     }
@@ -2493,9 +2495,6 @@ class SettingsPanel(
         }
     }
 
-    @Suppress("DiscouragedApi") // Resolves Wave 2 string keys until added to strings.xml.
-    private fun resolveString(context: Context, name: String, fallback: String): String {
-        val id = context.resources.getIdentifier(name, "string", context.packageName)
-        return if (id != 0) context.getString(id) else fallback
-    }
+    private fun resolveString(context: Context, name: String, fallback: String): String =
+        HorizonScreenChrome.resolveString(context, name, fallback)
 }

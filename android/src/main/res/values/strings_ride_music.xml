@@ -29,13 +29,11 @@
     <string name="music_previous">Previous</string>
     <string name="music_next">Next</string>
     <string name="music_nothing_playing">Nothing playing</string>
-    <string name="music_session_active">Active media session</string>
     <string name="music_no_active_session">No active session from the selected music app.</string>
     <string name="music_session_unavailable">The selected music session is unavailable.</string>
     <string name="music_observation_failed">Could not update the current music information.</string>
     <string name="music_command_unavailable">This command is not currently available.</string>
     <string name="music_provider_unavailable">The selected music app is unavailable.</string>
-    <string name="music_history_title">Listening history</string>
     <string name="music_history_disabled">Don\'t save music history</string>
     <string name="music_history_opaque">Save item IDs only</string>
     <string name="music_history_human_readable">Save IDs and titles</string>

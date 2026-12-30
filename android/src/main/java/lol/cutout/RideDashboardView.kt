@@ -2409,18 +2409,15 @@ class RideDashboardView(
     private fun showDetails() {
         if (details.isEmpty()) return
         detailsDialog?.dismiss()
-        val dialog = AlertDialog.Builder(context).setTitle(context.getString(R.string.ride_readings))
-            .setMessage(formattedDetailsMessage())
-            .setPositiveButton(context.getString(R.string.done), null)
-            .create()
-        dialog.setOnDismissListener {
-            if (detailsDialog === dialog) {
-                detailsDialog = null
-            }
-        }
-        detailsDialog = dialog
-        dialog.show()
-        HorizonScreenChrome.styleDialog(context, dialog)
+        detailsDialog = HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context).setTitle(context.getString(R.string.ride_readings))
+                .setMessage(formattedDetailsMessage())
+                .setPositiveButton(context.getString(R.string.done), null),
+            onCreate = { dialog ->
+                dialog.setOnDismissListener { if (detailsDialog === dialog) detailsDialog = null }
+            },
+        )
     }
 
     private fun chargeEstimateDisplayValue(state: MobileChargeEstimateStateDto): String = when (val phase = state.phase) {

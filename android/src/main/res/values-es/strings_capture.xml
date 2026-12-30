@@ -1,8 +1,5 @@
 <resources>
-    <string name="capture_title">Capturas de diagnóstico</string>
-    <string name="capture_automatic_recording">Grabación automática de diagnóstico</string>
     <string name="capture_automatic_description">Guarda el diagnóstico Bluetooth al conectarte a un dispositivo. Tú decides cuándo compartirlo.</string>
-    <string name="capture_active">Grabación activa</string>
     <string name="capture_starting">Iniciando…</string>
     <string name="capture_recording">Grabando</string>
     <string name="capture_saving">Guardando</string>
@@ -27,7 +24,6 @@
     <string name="capture_sent_privately">Enviada en privado</string>
     <string name="capture_sent_local_deleted">Enviada y copia local eliminada</string>
     <string name="capture_file_unavailable">El archivo de captura no está disponible.</string>
-    <string name="capture_loading">Cargando…</string>
     <string name="capture_error">Error en la operación de captura</string>
     <string name="capture_not_admitted">La grabación no está disponible ahora mismo.</string>
     <string name="capture_start_failed">No se pudo iniciar la grabación.</string>
@@ -43,7 +39,6 @@
     <string name="capture_send_origin_automatic">Grabación automática</string>
     <string name="capture_send_origin_manual">Grabación manual</string>
     <string name="capture_send_origin_unknown">Origen desconocido</string>
-    <string name="capture_platform_identity">Identidad del dispositivo</string>
     <string name="capture_batch_review">Revisar todos los envíos privados</string>
     <string name="capture_batch_title">Revisar envío privado</string>
     <string name="capture_batch_close">Cerrar</string>
@@ -62,7 +57,6 @@
     <string name="capture_batch_transfer">Transferencia: %1$d bytes · SHA-256 %2$s</string>
     <string name="capture_batch_unavailable">No disponible</string>
     <string name="capture_batch_transfer_unavailable">Vista previa de transferencia no disponible.</string>
-    <string name="capture_batch_invalid_review">La vista previa de transferencia está incompleta. Reintenta la revisión local.</string>
     <string name="capture_batch_kind_live">Grabación Bluetooth guardada</string>
     <string name="capture_batch_kind_imported">Captura importada</string>
     <string name="capture_batch_kind_file">Archivo de captura gestionado</string>
@@ -98,7 +92,6 @@
     <string name="capture_batch_stop">Detener tras esta captura</string>
     <string name="capture_batch_retry_failed">Revisar de nuevo las grabaciones fallidas</string>
     <string name="capture_batch_review_again">Revisar capturas de nuevo</string>
-    <string name="capture_batch_retry_message">¿Reintentar las grabaciones fallidas del mismo plan revisado? Las capturas sin un recibo válido permanecen en este dispositivo.</string>
     <string name="capture_batch_failed">No se pudo completar el envío por lotes.</string>
     <string name="capture_batch_retained">El resultado del envío no está confirmado. Las grabaciones locales se conservan salvo que se haya guardado un recibo válido.</string>
     <string name="capture_subtitle">Diagnóstico del dispositivo</string>

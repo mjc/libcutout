@@ -4,8 +4,6 @@
     <string name="charging_view_list">Lista</string>
     <string name="charging_filter">Filtros</string>
     <string name="charging_all">Todos</string>
-    <string name="charging_free">Gratis</string>
-    <string name="charging_paid">De pago</string>
     <string name="charging_connector">Conector</string>
     <string name="charging_voltage">Voltaje</string>
     <string name="charging_venue">Lugar</string>
@@ -19,7 +17,6 @@
     <string name="charging_empty">No hay puntos de carga en esta zona.</string>
     <string name="charging_load_more">Cargar más</string>
     <string name="charging_unknown">Punto de carga</string>
-    <string name="charging_details">Detalles del punto de carga</string>
     <string name="charging_close">Cerrar</string>
     <string name="charging_edit">Editar</string>
     <string name="charging_delete">Eliminar</string>
@@ -73,15 +70,12 @@
     <string name="charging_selected">Seleccionado</string>
     <string name="charging_report_explanation">Indica al moderador de la comunidad qué ocurre con este punto de carga.</string>
     <string name="charging_report_auth">Se requiere una cuenta de colaborador para enviar este informe.</string>
-    <string name="charging_sync_status">Directorio de la comunidad y contribuciones</string>
     <string name="charging_sync_pending">%1$d cambios pendientes</string>
     <string name="charging_review_changes">Revisar problemas de sincronización</string>
-    <string name="charging_review_pending">%1$d elementos requieren revisión</string>
     <string name="charging_review_explanation">Estos cambios locales no se pudieron aplicar automáticamente. Revisa cada elemento antes de reintentar o aceptar la versión de la comunidad.</string>
     <string name="charging_no_review">No hay cambios de carga que requieran revisión.</string>
     <string name="charging_review_conflict">La versión de la comunidad cambió.</string>
     <string name="charging_review_rejected">La comunidad rechazó estos detalles.</string>
-    <string name="charging_review_server_version">Versión de la comunidad</string>
     <string name="charging_review_create_action">Nuevo punto de carga</string>
     <string name="charging_review_edit_action">Editar punto de carga</string>
     <string name="charging_review_withdraw_action">Eliminar punto de carga</string>
@@ -101,9 +95,6 @@
     <string name="charging_status_removed">Eliminado</string>
     <string name="charging_sync_complete">Sincronización del directorio completada</string>
     <string name="charging_sync_uncertain">El registro no está confirmado. Usa Reintentar sincronización para continuar.</string>
-    <string name="charging_account_delete">Eliminar cuenta de la comunidad</string>
-    <string name="charging_account_delete_confirm">¿Eliminar tu cuenta de la comunidad? Los recorridos locales y las contribuciones públicas de carga seguirán disponibles.</string>
-    <string name="charging_account_deleted">Cuenta de la comunidad eliminada</string>
     <string name="charging_cost_paid">De pago</string>
     <string name="charging_cost_free">Gratis</string>
     <string name="charging_venue_restaurant">Restaurante</string>

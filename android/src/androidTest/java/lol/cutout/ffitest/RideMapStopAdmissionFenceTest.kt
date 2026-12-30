@@ -55,13 +55,8 @@ open class RideMapStopAdmissionFenceTest {
         override fun onRideRecordingActive() = Unit
     }
 
-    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): T {
-        val latch = CountDownLatch(1)
-        val result = AtomicReference<Result<T>?>()
-        start { value -> result.set(value); latch.countDown() }
-        check(awaitCallback(latch, 15, TimeUnit.SECONDS)) { "Ride runtime callback did not complete" }
-        return checkNotNull(result.get()).getOrThrow()
-    }
+    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): T =
+        awaitValue(message = "Ride runtime callback did not complete", wait = ::awaitCallback, start = start)
 
     /** Local Robolectric wrappers override this to drain their paused main looper. */
     protected open fun awaitCallback(latch: CountDownLatch, timeout: Long, unit: TimeUnit): Boolean =

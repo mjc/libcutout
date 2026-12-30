@@ -589,15 +589,8 @@ object RideDisplaySettingsDialog {
             reading?.expiresInMs?.let { label.postDelayed(expireSpeed, it) }
         }
 
-        private fun vehicleLabel(kind: MobileVehicleKindDto): String = when (kind) {
-            MobileVehicleKindDto.ELECTRIC_UNICYCLE -> ui.label("vesc.vehicle.electric_unicycle")
-            MobileVehicleKindDto.ONEWHEEL -> ui.label("vesc.vehicle.float")
-            MobileVehicleKindDto.EBIKE -> ui.label("vesc.vehicle.bike")
-            MobileVehicleKindDto.ESKATE -> ui.label("vesc.vehicle.skateboard")
-            MobileVehicleKindDto.SCOOTER -> ui.label("device.type.scooter")
-            MobileVehicleKindDto.EMOTO -> ui.label("device.type.emoto")
-            MobileVehicleKindDto.UNKNOWN -> ui.label("vesc.vehicle.unknown")
-        }
+        private fun vehicleLabel(kind: MobileVehicleKindDto): String =
+            ui.label(HorizonScreenChrome.vehicleKindLabelKey(kind))
 
         private fun rebuildTileRows() {
             tilesContainer.removeAllViews()

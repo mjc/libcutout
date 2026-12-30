@@ -1,6 +1,6 @@
 package lol.cutout.local
 
-import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
+import lol.cutout.ffitest.testLocationSample
 import uniffi.cutout_mobile_ffi.MobileRideMapCore
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationAuthorizationDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationEnvironmentDto
@@ -99,15 +99,15 @@ class LocalRideMapLocationIngressTest {
         }
     }
 
-    private fun sample(index: Int) = MobilePhoneLocationSampleDto(
-        wallClockUnixMs = 1_700_000_000_000uL + index.toULong() * 1_000uL,
-        sourceTimestampUnixSeconds = null,
-        latitudeDegrees = 40.0 + index * 0.00002,
-        longitudeDegrees = -105.0,
+    private fun sample(index: Int) = testLocationSample(
+        lat = 40.0 + index * 0.00002,
+        lon = -105.0,
+        wallMs = 1_700_000_000_000uL + index.toULong() * 1_000uL,
         altitudeMeters = 1_600.0,
         horizontalAccuracyMeters = 3.0,
-        verticalAccuracyMeters = null,
         speedMetersPerSecond = 2.0,
+    ).copy(
+        verticalAccuracyMeters = null,
         speedAccuracyMetersPerSecond = null,
         courseDegrees = null,
         courseAccuracyDegrees = null,

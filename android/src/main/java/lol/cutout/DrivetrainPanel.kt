@@ -541,10 +541,8 @@ class DrivetrainPanel(
     }
 
     @Suppress("DiscouragedApi") // Resolves Wave 2 string keys until added to strings.xml.
-    private fun resolveString(context: Context, name: String, fallback: String): String {
-        val id = context.resources.getIdentifier(name, "string", context.packageName)
-        return if (id != 0) context.getString(id) else fallback
-    }
+    private fun resolveString(context: Context, name: String, fallback: String): String =
+        HorizonScreenChrome.resolveString(context, name, fallback)
 
     private companion object {
         const val TRANSLUCENT_SECONDARY_FILL = 0x22FFF5E8

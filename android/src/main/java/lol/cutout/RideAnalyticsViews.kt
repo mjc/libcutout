@@ -5,16 +5,12 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
-import android.text.TextUtils
 import android.util.TypedValue
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -27,7 +23,6 @@ import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.Button
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.TextView
 import uniffi.cutout_mobile_ffi.MobileRideHistoryPersonalRecordsDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryRecordCandidateDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryWeeklyBucketDto
@@ -168,13 +163,6 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
     fun tapBar(index: Int) {
         val bucket = buckets.getOrNull(index) ?: return
         val next = if (selectedWeekIndex == bucket.weekIndex) null else bucket
-        selectedWeekIndex = next?.weekIndex
-        syncHeaderAndCanvas()
-        onWeekSelected?.invoke(next)
-    }
-
-    fun selectWeek(weekIndex: UByte?) {
-        val next = weekIndex?.let { idx -> buckets.firstOrNull { it.weekIndex == idx } }
         selectedWeekIndex = next?.weekIndex
         syncHeaderAndCanvas()
         onWeekSelected?.invoke(next)
@@ -879,135 +867,4 @@ class RouteThumbnailView(context: Context) : View(context) {
     }
 }
 
-/** Crisp Cruise / Fast / Send legend strip for speed-colored route traces. */
-class RideIntensityLegendView(context: Context) : LinearLayout(context) {
-    private data class LegendEntry(val labelRes: Int, val color: Int)
 
-    private val ui = CutoutUi(context)
-    private val palette get() = analyticsPalette(ui)
-
-    init {
-        tag = "ride_detail_speed_legend"
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        rebuild()
-    }
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        rebuild()
-    }
-
-    private fun rebuild() {
-        removeAllViews()
-        val activePalette = palette
-        val items = listOf(
-            LegendEntry(R.string.ride_detail_speed_cruise, activePalette.safe),
-            LegendEntry(R.string.ride_detail_speed_fast, activePalette.caution),
-            LegendEntry(R.string.ride_detail_speed_send, activePalette.alert),
-        )
-        items.forEachIndexed { index, entry ->
-            val chip = ui.row()
-            val dot = View(context).apply {
-                background = ui.rounded(4, entry.color, outlined = false)
-            }
-            chip.addView(dot, LayoutParams(ui.dp(8), ui.dp(8)))
-            chip.addView(ui.text(context.getString(entry.labelRes), 12f, true, activePalette.muted).apply {
-                setPadding(ui.dp(5), 0, 0, 0)
-            })
-            addView(chip, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                if (index > 0) marginStart = ui.dp(14)
-            })
-        }
-        contentDescription = items.joinToString(", ") { context.getString(it.labelRes) }
-    }
-}
-
-/** Accessible 3-way segmented control for Standard, Satellite, and Hybrid map layers. */
-class RideMapLayerSwitcherView(context: Context) : LinearLayout(context) {
-    private data class LayerEntry(val mode: RideMapLayerMode, val labelRes: Int, val tag: String)
-
-    private val ui = CutoutUi(context)
-    private val palette get() = analyticsPalette(ui)
-    private val buttons = linkedMapOf<RideMapLayerMode, Button>()
-    private var selectedMode = RideMapLayerMode.STANDARD
-
-    var onModeSelected: ((RideMapLayerMode) -> Unit)? = null
-
-    init {
-        tag = "ride_detail_map_layer_switcher"
-        orientation = HORIZONTAL
-        setPadding(ui.dp(3), 0, ui.dp(3), 0)
-        contentDescription = context.getString(R.string.ride_detail_map_layer_label)
-
-        val entries = listOf(
-            LayerEntry(RideMapLayerMode.STANDARD, R.string.ride_detail_layer_standard, "ride_detail_layer_standard"),
-            LayerEntry(RideMapLayerMode.SATELLITE, R.string.ride_detail_layer_satellite, "ride_detail_layer_satellite"),
-            LayerEntry(RideMapLayerMode.HYBRID, R.string.ride_detail_layer_hybrid, "ride_detail_layer_hybrid"),
-        )
-        entries.forEachIndexed { index, entry ->
-            val label = context.getString(entry.labelRes)
-            val button = Button(context).apply {
-                tag = entry.tag
-                text = label
-                textSize = 13f
-                isAllCaps = false
-                includeFontPadding = false
-                maxLines = 1
-                setSingleLine(true)
-                ellipsize = TextUtils.TruncateAt.END
-                elevation = 0f
-                stateListAnimator = null
-                minHeight = ui.dp(44)
-                minimumHeight = ui.dp(44)
-                minWidth = 0
-                minimumWidth = 0
-                setPadding(ui.dp(8), 0, ui.dp(8), 0)
-                contentDescription = "${context.getString(R.string.ride_detail_map_layer_label)}: $label"
-                accessibilityDelegate = object : AccessibilityDelegate() {
-                    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                        super.onInitializeAccessibilityNodeInfo(host, info)
-                        info.isSelected = host.isSelected
-                    }
-                }
-                setOnClickListener {
-                    setSelectedMode(entry.mode)
-                    onModeSelected?.invoke(entry.mode)
-                }
-            }
-            buttons[entry.mode] = button
-            addView(button, LayoutParams(0, ui.dp(44), 1f).apply {
-                if (index > 0) leftMargin = ui.dp(2)
-            })
-        }
-        refreshStyles()
-    }
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        refreshStyles()
-    }
-
-    fun setSelectedMode(mode: RideMapLayerMode) {
-        selectedMode = mode
-        refreshStyles()
-    }
-
-    fun currentMode(): RideMapLayerMode = selectedMode
-
-    private fun refreshStyles() {
-        val activePalette = palette
-        background = ui.rounded(12, activePalette.card, false).also { it.setStroke(ui.dp(1).coerceAtLeast(1), activePalette.stroke) }
-        buttons.forEach { (mode, button) ->
-            val selected = mode == selectedMode
-            button.isSelected = selected
-            button.background = RippleDrawable(
-                ColorStateList.valueOf(if (activePalette.dark) 0x22FFFFFF else 0x22000000),
-                InsetDrawable(ui.rounded(9, if (selected) activePalette.canvas else activePalette.card, false), 0, ui.dp(5), 0, ui.dp(5)),
-                null,
-            )
-            button.setTextColor(if (selected) activePalette.ink else activePalette.muted)
-            button.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-        }
-    }
-}

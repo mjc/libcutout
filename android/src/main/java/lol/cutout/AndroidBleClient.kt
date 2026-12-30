@@ -30,7 +30,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.UUID
 import java.security.SecureRandom
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -66,7 +65,6 @@ import uniffi.cutout_mobile_ffi.MobileGattFingerprintDto
 import uniffi.cutout_mobile_ffi.MobileGattRoleDto
 import uniffi.cutout_mobile_ffi.MobileIdentificationProbeOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileIdentificationProbeWriteModeDto
-import uniffi.cutout_mobile_ffi.MobilePevcapWriteDispositionDto
 import uniffi.cutout_mobile_ffi.MobilePhoneControlException
 import uniffi.cutout_mobile_ffi.MobilePhoneDriveSnapshotDto
 import uniffi.cutout_mobile_ffi.MobilePhoneDriveWriteDto
@@ -242,7 +240,7 @@ class AndroidBleClient(
     private val listenerGeneration = AtomicLong()
     private var publishedListenerGeneration = 0L
     @Volatile private var listener: ((BlePresentation) -> Unit)? = null
-    private val additionalObservers = CopyOnWriteArrayList<(BlePresentation) -> Unit>()
+    private val additionalObservers = MainThreadObservers<(BlePresentation) -> Unit>(main)
     @Volatile var latestPresentation: BlePresentation = view
         private set
     @Volatile private var closed = false
@@ -324,11 +322,8 @@ class AndroidBleClient(
         }
     }
 
-    fun addObserver(callback: (BlePresentation) -> Unit): AutoCloseable {
-        additionalObservers += callback
-        main.post { if (callback in additionalObservers) callback(latestPresentation) }
-        return AutoCloseable { additionalObservers -= callback }
-    }
+    fun addObserver(callback: (BlePresentation) -> Unit): AutoCloseable =
+        additionalObservers.add(callback) { it(latestPresentation) }
 
     /** Observes Rust's battery-estimator projection while a verified session token is current. */
     fun observeBatteryEstimatorProjection(
@@ -406,12 +401,6 @@ class AndroidBleClient(
     fun diagnosticRecordingEnabled(completed: (Result<Boolean>) -> Unit) = postOnOwner {
         val result = runCatching { state.automaticDiagnosticRecordingEnabled() }
         main.post { completed(result) }
-    }
-
-    fun setDiagnosticRecordingEnabled(enabled: Boolean, completed: (Result<Unit>) -> Unit) = postOnOwner {
-        val result = runCatching { state.setAutomaticDiagnosticRecordingEnabled(enabled) }
-        result.getOrNull()?.let(diagnostics::finishWithdrawn)
-        main.post { completed(result.map { Unit }) }
     }
 
     fun scan() = postOnOwner {
@@ -1092,7 +1081,7 @@ class AndroidBleClient(
         publishTimer = timers.after(100) {
             publishTimer = null
             if (closing || closed) return@after
-            if (listener == null && scheduledListenerGeneration != listenerGeneration.get() && additionalObservers.isEmpty()) {
+            if (listener == null && scheduledListenerGeneration != listenerGeneration.get() && additionalObservers.isEmpty) {
                 return@after
             }
             val link = if (stateOwner.isInitialized()) state.linkView() else null
@@ -1112,7 +1101,7 @@ class AndroidBleClient(
                 if (scheduledListenerGeneration == listenerGeneration.get()) {
                     listener?.invoke(owned)
                 }
-                additionalObservers.forEach { it(owned) }
+                additionalObservers.dispatch { it(owned) }
             }
         }
     }
@@ -1361,15 +1350,6 @@ class AndroidBleClient(
             publish()
         }
 
-        private fun BluetoothGattCharacteristic.rolesForCapture(): List<MobileGattRoleDto> = buildList {
-            val properties = properties
-            if (properties and BluetoothGattCharacteristic.PROPERTY_READ != 0) add(MobileGattRoleDto.READ)
-            if (properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) add(MobileGattRoleDto.WRITE)
-            if (properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) add(MobileGattRoleDto.WRITE_WITHOUT_RESPONSE)
-            if (properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) add(MobileGattRoleDto.NOTIFY)
-            if (properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) add(MobileGattRoleDto.INDICATE)
-        }
-
         private fun subscribe(channel: ByteArray) {
             val characteristic = characteristic(channel) ?: run { fail("Missing or ambiguous Bluetooth channel"); return }
             queue.enqueue(GattOperationQueue.Operation(key("subscribe", characteristic), {
@@ -1443,13 +1423,7 @@ class AndroidBleClient(
                         NativeStart.PENDING else NativeStart.REJECTED
                 }, receipt = { result ->
                 if (captureId != null) {
-                    val disposition = when (result) {
-                        NativeReceipt.QUEUED -> MobilePevcapWriteDispositionDto.QUEUED
-                        NativeReceipt.SUBMITTED -> MobilePevcapWriteDispositionDto.SUBMITTED
-                        NativeReceipt.REJECTED -> MobilePevcapWriteDispositionDto.REJECTED
-                        NativeReceipt.CANCELLED -> MobilePevcapWriteDispositionDto.CANCELLED
-                    }
-                    diagnostics.writeReceipt(token, channel, bytes, captureId, disposition, now())
+                    diagnostics.writeReceipt(token, channel, bytes, captureId, result.toDisposition(), now())
                 }
             })
         }

@@ -453,12 +453,6 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         if (!isVisible) stopReplay()
     }
 
-    internal fun renderedGapRects(widthPx: Int = chartView.width, heightPx: Int = chartView.height): List<RectF> =
-        chartView.computeGeometry(widthPx, heightPx).gapRects
-
-    internal fun renderedSpeedSegments(widthPx: Int = chartView.width, heightPx: Int = chartView.height): List<List<PointF>> =
-        chartView.computeGeometry(widthPx, heightPx).speedSegments
-
     private fun replayBounds(cursorElapsedMs: ULong = 0uL): MobileRideReplayBoundsDto =
         mobileRideReplayBounds(timeline, listeningEvents, cursorElapsedMs)
 

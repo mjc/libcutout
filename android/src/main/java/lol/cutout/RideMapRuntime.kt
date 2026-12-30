@@ -71,7 +71,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
         ThreadPoolExecutor.AbortPolicy(),
     )
     private val observers = linkedSetOf<(RideMapPresentation) -> Unit>()
-    private val garageObservers = java.util.concurrent.CopyOnWriteArraySet<(List<MobileGarageVehicleDto>) -> Unit>()
+    private val garageObservers = MainThreadObservers<(List<MobileGarageVehicleDto>) -> Unit>(main)
     private val garageOwner = MobileGarageOwner()
     private val lock = Any()
     private val requiredWorkLock = Any()
@@ -168,10 +168,8 @@ class RideMapRuntime internal constructor(context: Context, private val database
         return Closeable { synchronized(lock) { observers -= observer } }
     }
 
-    internal fun observeGarageChanges(observer: (List<MobileGarageVehicleDto>) -> Unit): AutoCloseable {
+    internal fun observeGarageChanges(observer: (List<MobileGarageVehicleDto>) -> Unit): AutoCloseable =
         garageObservers.add(observer)
-        return Closeable { garageObservers.remove(observer) }
-    }
 
     /** Called on the BLE owner, independent of any Activity. */
     internal fun recordGarageSnapshot(
@@ -195,9 +193,9 @@ class RideMapRuntime internal constructor(context: Context, private val database
         withDatabase({ db -> work.execute(db) }) { result ->
             work.close()
             if (closed) return@withDatabase
-            if (result.getOrNull() == true && garageObservers.isNotEmpty()) {
+            if (result.getOrNull() == true && !garageObservers.isEmpty) {
                 val rows = garageOwner.snapshot().vehicles
-                garageObservers.forEach { it(rows) }
+                garageObservers.dispatch { it(rows) }
             }
             completed(result)
         }
@@ -339,37 +337,6 @@ class RideMapRuntime internal constructor(context: Context, private val database
             callback.close()
             main.post { completed(Result.failure(rejected)) }
         }
-    }
-
-    /** Applies a Rust-verified Bluetooth connection using the existing session owner. */
-    fun observeConnection(
-        value: BlePresentation,
-        sessionState: CutoutSessionStateHandle,
-        musicHistoryPolicy: MobileMusicHistoryPolicyDto? = null,
-        completed: ((Result<MobileRideMapCoreSnapshotDto?>) -> Unit)? = null,
-    ) {
-        enqueue({
-            val session = value.session ?: return@enqueue null
-            val connection = session.connection
-            val token = connection.token ?: return@enqueue null
-            if (connection.readiness != MobileConnectionReadinessDto.VERIFIED) return@enqueue null
-            val rideCore = checkNotNull(core) { "Ride map is not ready" }
-            val admission = sessionState.beginRideRecordingForVerifiedConnection(
-                rideCore, token, elapsedRealtimeMillis(), musicHistoryPolicy ?: futureRideMusicHistoryPolicy(),
-            )
-            try {
-                val snapshot = admission.wait()
-                if (snapshot != null) {
-                    publishUpdated { it.copy(snapshot = snapshot) }
-                    if (snapshot.state == MobileRideLifecycleStateDto.ACTIVE) {
-                        stopAdmissionFence?.onRideRecordingActive()
-                    }
-                }
-                snapshot
-            } finally {
-                admission.close()
-            }
-        }, completed ?: {})
     }
 
     /**

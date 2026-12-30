@@ -2,6 +2,7 @@ package lol.cutout
 
 import android.content.Context
 import uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto
+import uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto
 import uniffi.cutout_mobile_ffi.rideDistanceDisplay
 import uniffi.cutout_mobile_ffi.rideDistanceDisplayForUnits
 import uniffi.cutout_mobile_ffi.rideDurationText
@@ -38,6 +39,12 @@ internal object RideMetricFormatting {
     }
 
     fun duration(milliseconds: ULong): String = rideDurationText(milliseconds)
+
+    fun elapsed(elapsed: MobileRideElapsedTimeDto, unavailable: String = "—"): String = when (elapsed) {
+        is MobileRideElapsedTimeDto.Complete -> duration(elapsed.durationMilliseconds)
+        is MobileRideElapsedTimeDto.Partial -> "≥ ${duration(elapsed.durationMilliseconds)}"
+        MobileRideElapsedTimeDto.Unavailable -> unavailable
+    }
 
     @Deprecated("Pass useMetricUnits explicitly via rideSpeed(millimetresPerSecond, useMetricUnits).")
     fun speed(millimetresPerSecond: Long): String = rideSpeedDisplay(millimetresPerSecond).text

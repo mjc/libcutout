@@ -56,7 +56,6 @@ import java.io.Closeable
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -82,12 +81,9 @@ data class AndroidMusicPresentation(
 
 /** Receives lifecycle notifications from the OS-managed notification-listener service. */
 object AndroidMusicSessionBridge {
-    private val listeners = CopyOnWriteArrayList<() -> Unit>()
-    fun addListener(listener: () -> Unit): Closeable {
-        listeners += listener
-        return Closeable { listeners -= listener }
-    }
-    internal fun notifySessionsChanged() = listeners.forEach { it() }
+    private val listeners = MainThreadObservers<() -> Unit>()
+    fun addListener(listener: () -> Unit): Closeable = listeners.add(listener)
+    internal fun notifySessionsChanged() = listeners.dispatch { it() }
 }
 
 /**
@@ -125,7 +121,7 @@ class AndroidMusicClient(
     private val manager = appContext.getSystemService(MediaSessionManager::class.java)
     private val notificationListener = ComponentName(appContext, AndroidMusicNotificationListenerService::class.java)
     private val preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-    private val observers = CopyOnWriteArrayList<(AndroidMusicPresentation) -> Unit>()
+    private val observers = MainThreadObservers<(AndroidMusicPresentation) -> Unit>(main)
     private val bridgeObservation = AndroidMusicSessionBridge.addListener { main.post { refreshSessions() } }
     private var activeSessionListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
     private var currentController: MediaController? = null
@@ -196,11 +192,8 @@ class AndroidMusicClient(
         }
     }
 
-    fun observe(observer: (AndroidMusicPresentation) -> Unit): Closeable {
-        observers += observer
-        main.post { if (observer in observers) observer(latestPresentation) }
-        return Closeable { observers -= observer }
-    }
+    fun observe(observer: (AndroidMusicPresentation) -> Unit): Closeable =
+        observers.add(observer) { it(latestPresentation) }
 
     /** Opens Android's system page only after an explicit user action. */
     fun notificationListenerSettingsIntent(): Intent =
@@ -1231,7 +1224,7 @@ class AndroidMusicClient(
     private fun publish(value: AndroidMusicPresentation) {
         latestPresentation = value
         onPresentation(value)
-        observers.forEach { observer -> main.post { if (observer in observers) observer(value) } }
+        observers.postEach { it(value) }
     }
 
     private fun newPresentation(
@@ -1287,7 +1280,6 @@ class AndroidMusicClient(
     companion object {
         const val SPOTIFY_PACKAGE = "com.spotify.music"
         const val APPLE_MUSIC_PACKAGE = "com.apple.android.music"
-        const val SOUNDCLOUD_PACKAGE = "com.soundcloud.android"
         private const val PREFERENCES_NAME = "music_provider_preferences"
         private const val PROVIDER_KEY = "selected_provider"
         private const val HISTORY_POLICY_KEY = "music_history_policy_default"

@@ -143,17 +143,17 @@ class NativeWriteReceipt(
         if (last != aggregate) { last = aggregate; report(aggregate) }
     }
 
-    private fun NativeReceipt.toDisposition(): MobilePevcapWriteDispositionDto = when (this) {
-        NativeReceipt.QUEUED -> MobilePevcapWriteDispositionDto.QUEUED
-        NativeReceipt.SUBMITTED -> MobilePevcapWriteDispositionDto.SUBMITTED
-        NativeReceipt.REJECTED -> MobilePevcapWriteDispositionDto.REJECTED
-        NativeReceipt.CANCELLED -> MobilePevcapWriteDispositionDto.CANCELLED
-    }
-
     private fun MobilePevcapWriteDispositionDto.toReceipt(): NativeReceipt = when (this) {
         MobilePevcapWriteDispositionDto.QUEUED -> NativeReceipt.QUEUED
         MobilePevcapWriteDispositionDto.SUBMITTED -> NativeReceipt.SUBMITTED
         MobilePevcapWriteDispositionDto.REJECTED -> NativeReceipt.REJECTED
         MobilePevcapWriteDispositionDto.CANCELLED -> NativeReceipt.CANCELLED
     }
+}
+
+internal fun NativeReceipt.toDisposition(): MobilePevcapWriteDispositionDto = when (this) {
+    NativeReceipt.QUEUED -> MobilePevcapWriteDispositionDto.QUEUED
+    NativeReceipt.SUBMITTED -> MobilePevcapWriteDispositionDto.SUBMITTED
+    NativeReceipt.REJECTED -> MobilePevcapWriteDispositionDto.REJECTED
+    NativeReceipt.CANCELLED -> MobilePevcapWriteDispositionDto.CANCELLED
 }

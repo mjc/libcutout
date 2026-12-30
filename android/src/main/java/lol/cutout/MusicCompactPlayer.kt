@@ -19,6 +19,20 @@ import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
 import uniffi.cutout_mobile_ffi.musicPlaybackTitleKey
 import uniffi.cutout_mobile_ffi.spotifyContentUrl
 
+internal fun validatedSpotifyContentUrl(identifier: String): String? {
+    val url = try {
+        spotifyContentUrl(identifier)
+    } catch (_: Exception) {
+        return null
+    } ?: return null
+    val parsed = try {
+        Uri.parse(url)
+    } catch (_: IllegalArgumentException) {
+        return null
+    }
+    return url.takeIf { parsed.scheme == "https" && parsed.host == "open.spotify.com" }
+}
+
 /** Show a compact player only when there is an item to display. */
 internal fun AndroidMusicPresentation.showsCompactPlayer(): Boolean {
     val current = snapshot ?: return false
@@ -187,19 +201,7 @@ class MusicCompactPlayer(
         visibleCommands.forEach { command -> addCommand(symbols.getValue(command), command).visibility = View.VISIBLE }
     }
 
-    private fun validatedSpotifyUri(identifier: String): String? {
-        val url = try {
-            spotifyContentUrl(identifier)
-        } catch (_: Exception) {
-            return null
-        } ?: return null
-        val parsed = try {
-            Uri.parse(url)
-        } catch (_: IllegalArgumentException) {
-            return null
-        }
-        return url.takeIf { parsed.scheme == "https" && parsed.host == "open.spotify.com" }
-    }
+    private fun validatedSpotifyUri(identifier: String): String? = validatedSpotifyContentUrl(identifier)
 
     private fun openExternalLink(url: String) {
         try {

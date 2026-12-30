@@ -1,5 +1,8 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.reportedVoltage
+import lol.cutout.ffitest.reportedCurrent
+
 import android.app.Application
 import java.io.File
 import java.nio.ByteBuffer
@@ -98,18 +101,8 @@ class LocalMobileFfiSmokeTest : MobileFfiTest() {
                     elapsedMs = elapsed,
                     segmentId = 0u,
                     packId = 1u,
-                    voltage = VoltageReading(
-                        Voltage(50_000),
-                        MobileValueSourceDto.REPORTED,
-                        MobileValueQualityDto.KNOWN,
-                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                    ),
-                    batteryCurrent = BatteryCurrentReading(
-                        BatteryCurrent.Zero,
-                        MobileValueSourceDto.REPORTED,
-                        MobileValueQualityDto.KNOWN,
-                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                    ),
+                    voltage = reportedVoltage(50_000),
+                    batteryCurrent = reportedCurrent(BatteryCurrent.Zero),
                     operatingState = RideOperatingState.STANDING,
                     chargerConnected = false,
                     phaseCurrentMa = 0,

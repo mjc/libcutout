@@ -1,12 +1,18 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.FakeRideMapSurface
+import lol.cutout.ffitest.configuredContext as sharedConfiguredContext
+import lol.cutout.ffitest.countNonBackgroundPixels as sharedCountNonBackgroundPixels
+import lol.cutout.ffitest.drawViewToBitmap
+import lol.cutout.ffitest.findViewByTag
+import lol.cutout.ffitest.layoutAtPhoneSize as sharedLayoutAtPhoneSize
+import lol.cutout.ffitest.readPrivateField
+import lol.cutout.ffitest.testLocationSample
 import lol.cutout.ffitest.viewTree
 
 import android.app.Activity
 import android.content.Context
-import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -15,7 +21,6 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.TextView
 import lol.cutout.CutoutApplication
 import lol.cutout.CutoutUi
@@ -34,7 +39,6 @@ import lol.cutout.RideDetailTimelineView
 import lol.cutout.RideHistoryController
 import lol.cutout.RideHistoryPanel
 import lol.cutout.RideMapLayerMode
-import lol.cutout.RideMapLayerSwitcherView
 import lol.cutout.RideMapRuntime
 import lol.cutout.RideMapSurface
 import lol.cutout.RouteThumbnailView
@@ -51,8 +55,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.maplibre.android.camera.CameraPosition
-import org.maplibre.android.geometry.LatLng
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -61,10 +63,8 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
 import uniffi.cutout_mobile_ffi.BatteryCurrent
 import uniffi.cutout_mobile_ffi.BatteryCurrentReading
-import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
-import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowFreshnessDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowStateDto
@@ -79,18 +79,15 @@ import uniffi.cutout_mobile_ffi.MobileSpeedColoredRouteSegmentDto
 import uniffi.cutout_mobile_ffi.mobileRideMapLimits
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationFreshnessDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationReadbackDto
-import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailAggregateSampleDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailListeningEventInputDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailPointDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto
-import uniffi.cutout_mobile_ffi.MobileRideEventDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryFilterDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryRecordCandidateDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryRollupInputDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryWeeklyBucketDto
-import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRouteDisplayPointDto
@@ -121,7 +118,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
@@ -1188,38 +1184,9 @@ class LocalPhase2AnalyticsAndDemoTest {
         return started.rideId
     }
 
-    private fun cleanupRide(runtime: RideMapRuntime) {
-        val current = runCatching {
-            await<MobileRideMapCoreSnapshotDto?> { done ->
-                runtime.withCore({ it.currentSnapshot(SystemClock.elapsedRealtime().toULong()) }, done)
-            }
-        }.getOrNull() ?: return
-        if (current.state == MobileRideLifecycleStateDto.ACTIVE || current.state == MobileRideLifecycleStateDto.PAUSED) {
-            runCatching { await<MobileRideMapCoreSnapshotDto> { done -> runtime.stop(done) } }
-        }
-        val afterStop = runCatching {
-            await<MobileRideMapCoreSnapshotDto?> { done ->
-                runtime.withCore({ it.currentSnapshot(SystemClock.elapsedRealtime().toULong()) }, done)
-            }
-        }.getOrNull()
-        if (afterStop != null && MobileRideEventDto.DISCARD in afterStop.allowedActions) {
-            runCatching { await<MobileRideMapCoreSnapshotDto> { done -> runtime.discard(done) } }
-        }
-    }
+    private fun cleanupRide(runtime: RideMapRuntime) = lol.cutout.local.cleanupRide(runtime)
 
-    private fun locationSample(lat: Double, lon: Double, wallMs: ULong) = MobilePhoneLocationSampleDto(
-        wallClockUnixMs = wallMs,
-        sourceTimestampUnixSeconds = null,
-        latitudeDegrees = lat,
-        longitudeDegrees = lon,
-        altitudeMeters = 12.0,
-        horizontalAccuracyMeters = 4.0,
-        verticalAccuracyMeters = 5.0,
-        speedMetersPerSecond = 6.0,
-        speedAccuracyMetersPerSecond = 0.2,
-        courseDegrees = 45.0,
-        courseAccuracyDegrees = 2.0,
-    )
+    private fun locationSample(lat: Double, lon: Double, wallMs: ULong) = testLocationSample(lat, lon, wallMs)
 
     @Test
     fun weeklyBarsCanvasSupportsKeyboardDpadFocusAndEnterActivation() {
@@ -1361,64 +1328,28 @@ class LocalPhase2AnalyticsAndDemoTest {
         }
     }
 
-    private fun configuredContext(base: Context, dark: Boolean): Context {
-        val config = Configuration(base.resources.configuration)
-        config.uiMode = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
-            if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
-        return base.createConfigurationContext(config)
-    }
+    private fun configuredContext(base: Context, dark: Boolean): Context = sharedConfiguredContext(base, dark)
 
-    private fun layoutAtPhoneSize(context: Context, view: View, widthDp: Int = 393, heightDp: Int = 852) {
-        val density = context.resources.displayMetrics.density
-        val w = (widthDp * density).toInt().coerceAtLeast(1)
-        val h = (heightDp * density).toInt().coerceAtLeast(1)
-        view.measure(
-            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
-        )
-        view.layout(0, 0, w, h)
-    }
+    private fun layoutAtPhoneSize(context: Context, view: View, widthDp: Int = 393, heightDp: Int = 852) =
+        sharedLayoutAtPhoneSize(context, view, widthDp, heightDp)
 
-    private fun drawToBitmap(view: View): Bitmap {
-        val bitmap = Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-        view.draw(Canvas(bitmap))
-        return bitmap
-    }
+    private fun drawToBitmap(view: View): Bitmap = drawViewToBitmap(view)
 
-    private fun countNonBackgroundPixels(bitmap: Bitmap, backgroundColor: Int): Int {
-        var count = 0
-        for (y in 0 until bitmap.height step 2) {
-            for (x in 0 until bitmap.width step 2) {
-                if (bitmap.getPixel(x, y) != backgroundColor) count++
-            }
-        }
-        return count
-    }
+    private fun countNonBackgroundPixels(bitmap: Bitmap, backgroundColor: Int): Int =
+        sharedCountNonBackgroundPixels(bitmap, backgroundColor, step = 2)
 
-    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): T {
-        val latch = CountDownLatch(1)
-        val result = AtomicReference<Result<T>?>()
-        start { result.set(it); latch.countDown() }
-        check(awaitWithMainLooper(latch, 15, TimeUnit.SECONDS)) { "Async database callback timed out" }
-        return checkNotNull(result.get()).getOrThrow()
-    }
+    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): T = awaitMain(start = start)
 
-    private fun findTag(root: View, tag: String): View? = viewTree(root).firstOrNull { it.tag == tag }
+    private fun findTag(root: View, tag: String): View? = findViewByTag(root, tag)
 
     private inline fun <reified T : View> tagged(root: View, tag: String): T =
         findTag(root, tag) as? T ?: error("Missing ${T::class.java.simpleName} tagged $tag")
 
-    @Suppress("UNCHECKED_CAST")
-    private fun <T> privateField(target: Any, name: String): T =
-        target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target) as T
+    private fun <T> privateField(target: Any, name: String): T = readPrivateField(target, name)
 
-    private class RecordingRideMapSurface(context: Context) : FrameLayout(context), RideMapSurface {
+    private class RecordingRideMapSurface(context: Context) : FakeRideMapSurface(context) {
         var lastSpeedSegments: List<SpeedColoredRouteSegment> = emptyList()
         private var mode = RideMapLayerMode.STANDARD
-        override val view: View get() = this
-        override var onViewportChanged: ((MobileGeoBoundsDto) -> Unit)? = null
-        override var onChargingSpotSelected: ((String) -> Unit)? = null
-        override fun show(projection: MobileRideMapRouteProjectionDto) = Unit
         override fun showSpeedColoredRoute(
             projection: MobileRideMapRouteProjectionDto,
             segments: List<SpeedColoredRouteSegment>,
@@ -1428,19 +1359,6 @@ class LocalPhase2AnalyticsAndDemoTest {
         }
         override fun setLayerMode(mode: RideMapLayerMode) { this.mode = mode }
         override fun currentLayerMode(): RideMapLayerMode = mode
-        override fun showCurrentLocation(latitude: Double, longitude: Double) = Unit
         override fun clearRoute() { lastSpeedSegments = emptyList() }
-        override fun currentMapCenter(): LatLng? = null
-        override fun currentCameraPosition(): CameraPosition? = null
-        override fun restoreCameraPosition(position: CameraPosition?) = Unit
-        override fun showChargingSpots(spots: List<MobileChargingSpotDto>, selectedId: String?) = Unit
-        override fun recenter() = Unit
-        override fun setActive(value: Boolean) = Unit
-        override fun onHostStart() = Unit
-        override fun onHostResume() = Unit
-        override fun onHostPause() = Unit
-        override fun onHostStop() = Unit
-        override fun onHostDestroy() = Unit
-        override fun onHostLowMemory() = Unit
     }
 }

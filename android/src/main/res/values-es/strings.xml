@@ -3,18 +3,11 @@
     <string name="ride">Recorrido</string>
     <string name="devices">Dispositivos</string>
     <string name="configuration">Ajustes</string>
-    <string name="nearby_devices">Dispositivos cercanos</string>
     <string name="find_pev">Encuentra tu PEV</string>
-    <string name="find_pev_detail">Enciende tu PEV y busca dispositivos cercanos.</string>
     <string name="scan">Buscar</string>
-    <string name="stop_scan">Detener búsqueda</string>
     <string name="scanning">Buscando dispositivos…</string>
-    <string name="scan_empty">No se encontraron dispositivos. Acércate y busca de nuevo.</string>
-    <string name="allow_bluetooth">Permitir dispositivos cercanos</string>
-    <string name="permission_detail">Permite el acceso a Bluetooth para encontrar tu PEV y conectarte.</string>
     <string name="open_settings">Abrir ajustes</string>
     <string name="enable_bluetooth">Activar Bluetooth</string>
-    <string name="bluetooth_off">Bluetooth está desactivado</string>
     <string name="disconnect">Desconectar</string>
     <string name="connect">Conectar</string>
     <string name="connecting">Conectando…</string>
@@ -23,7 +16,6 @@
     <string name="connected">Conectado</string>
     <string name="disconnected">Desconectado</string>
     <string name="record_only">Dispositivo no identificado</string>
-    <string name="record_only_detail">El dispositivo está conectado, pero la telemetría en vivo no está disponible.</string>
     <string name="connection_failed">Conexión interrumpida</string>
     <string name="connection_conflict">Cambió la identificación del dispositivo. Vuelve a conectarte para intentarlo de nuevo.</string>
     <string name="speed">Velocidad</string>
@@ -34,7 +26,6 @@
     <string name="pwm_headroom">Margen PWM</string>
     <string name="temperature">Temperatura</string>
     <string name="unavailable">—</string>
-    <string name="no_settings">Conecta un PEV compatible para ver su configuración.</string>
     <string name="setting_unknown">Desconocido</string>
     <string name="on">Activado</string>
     <string name="off">Desactivado</string>
@@ -42,9 +33,7 @@
     <string name="apply">Aplicar</string>
     <string name="cancel">Cancelar</string>
     <string name="invalid_number">Introduce un valor dentro del rango mostrado.</string>
-    <string name="request_waiting">Esperando confirmación</string>
     <string name="request_sent">Enviado; sin confirmar por el dispositivo</string>
-    <string name="request_failed">El dispositivo no confirmó este cambio.</string>
     <string name="setting_refused">Cambio no aceptado. Comprueba el dispositivo e inténtalo de nuevo.</string>
     <string name="read_only">Solo lectura</string>
     <string name="unverified">No disponible para este dispositivo</string>
@@ -55,9 +44,7 @@
     <string name="phone_preferences_summary">Grabación, alarmas y pantalla de recorrido</string>
     <string name="phone_preferences_subtitle">Ajustes de CutOut en este dispositivo</string>
     <string name="ride_display_customize">Personalizar pantalla de recorrido</string>
-    <string name="ride_display_face_style">Estilo del panel</string>
     <string name="ride_face_horizon">Horizon</string>
-    <string name="ride_face_horizon_description">Paisaje de atardecer con indicadores de margen y batería</string>
     <string name="ride_display_alarm_headroom">Indicador de margen</string>
     <string name="ride_display_alarm_headroom_value">%1$d%%</string>
     <string name="ride_display_drive_note">El flujo de energía muestra cuándo consumes energía, avanzas por inercia o regeneras.</string>
@@ -96,13 +83,6 @@
     <string name="ride_horizon_more_readings">Más lecturas</string>
     <string name="ride_horizon_hide_readings">Ocultar lecturas extra</string>
     <string name="ride_cockpit_telemetry_lost">Telemetría perdida</string>
-    <string name="ride_cockpit_nominal">Nominal</string>
-    <string name="ride_cockpit_standby">En espera</string>
-    <string name="ride_cockpit_trend_steady">Estable</string>
-    <string name="ride_cockpit_trend_dipping">Bajando</string>
-    <string name="ride_cockpit_trend_recovering">Recuperando</string>
-    <string name="ride_cockpit_trend_near_limit">Cerca del límite</string>
-    <string name="ride_cockpit_trend_unavailable">No disponible</string>
     <string name="ride_cockpit_session_ride">Recorrido</string>
     <string name="ride_cockpit_session_max_speed">Vel. máx.</string>
     <string name="ride_cockpit_session_peak_pwm">PWM pico</string>
@@ -116,7 +96,6 @@
     <string name="ride_tile_motor_temperature">Temp. motor</string>
     <string name="ride_tile_pitch">Cabeceo</string>
     <string name="ride_tile_roll">Alabeo</string>
-    <string name="ride_tile_odometer">Odómetro</string>
     <string name="ride_tile_trip_distance">Parcial</string>
     <string name="ride_tile_gps_speed">Vel. GPS</string>
     <string name="ride_tile_cell_spread">Celdas Δ</string>
@@ -132,12 +111,9 @@
     <string name="garage_saved_hours_ago">Guardado hace %1$dh</string>
     <string name="garage_saved_days_ago">Guardado hace %1$dd</string>
     <string name="garage_vehicle_actions">Acciones para %1$s</string>
-    <string name="garage_rename">Renombrar</string>
     <string name="garage_rename_title">Renombrar vehículo</string>
     <string name="garage_nickname_hint">Alias</string>
-    <string name="garage_save_nickname">Guardar</string>
     <string name="garage_remove">Quitar</string>
-    <string name="garage_remove_confirm">¿Quitar %1$s de tu garaje?</string>
 
     <string name="ride_history_period_7d">7D</string>
     <string name="ride_history_period_30d">30D</string>
@@ -156,7 +132,6 @@
     <string name="ride_detail_cursor_headroom">Margen</string>
     <string name="ride_detail_cursor_battery">Batería</string>
     <string name="ride_detail_cursor_gap">Hueco</string>
-    <string name="ride_detail_listening_active">Reproduciendo en el cursor</string>
 
     <string name="ride_history_weekly_title">Últimas 8 semanas</string>
     <string name="ride_history_weekly_clear">Borrar semana</string>
@@ -195,8 +170,6 @@
     <string name="ride_detail_agg_max_pitch">Cabeceo máx.</string>
     <string name="ride_detail_agg_max_g">G máx.</string>
 
-    <string name="demo_section_title">Probar vehículo demo</string>
-    <string name="demo_section_subtitle">Panel en vivo simulado sin hardware</string>
     <string name="demo_profile_euc">EUC de prueba — Trail 134V</string>
     <string name="demo_profile_vesc">Tabla Float de prueba</string>
     <string name="demo_profile_eskate">Monopatín eléctrico de prueba</string>
@@ -210,15 +183,11 @@
     <string name="demo_status_active">Demo en vivo</string>
     <string name="watches_title">Relojes</string>
     <string name="watches_wear">Wear OS</string>
-    <string name="watches_checking">Comprobando conexión…</string>
     <string name="watches_check_failed">No se pudo comprobar la conexión</string>
-    <string name="watches_missing">No se encontró ningún dispositivo asociado conectado</string>
-    <string name="watches_wear_help">Abre CutOut Ride en tu reloj y permite las notificaciones para recibir alertas en la muñeca. También puedes añadir el mosaico de recorrido o una complicación de velocidad.</string>
     <string name="watches_refresh">Comprobar conexiones</string>
     <string name="watches_android_subtitle">Android</string>
     <string name="watches_checking_badge">Comprobando…</string>
     <string name="watches_not_connected">No conectado</string>
     <string name="watches_allow_notifications">Ajustes de notificaciones</string>
-    <string name="watches_retry_check">Reintentar</string>
     <string name="watches_wear_unavailable">Wear OS no está disponible en este teléfono</string>
 </resources>

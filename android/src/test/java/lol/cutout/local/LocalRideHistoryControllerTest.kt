@@ -1,20 +1,19 @@
 package lol.cutout.local
 
 import android.app.Activity
+import lol.cutout.ffitest.FakeRideMapSurface
+import lol.cutout.ffitest.collectViewTexts
+import lol.cutout.ffitest.testLocationSample
 import android.content.Context
-import android.os.SystemClock
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.Switch
 import android.widget.TextView
 import lol.cutout.R
 import lol.cutout.RideHistoryController
 import lol.cutout.RideHistoryPanel
 import lol.cutout.RideMapRuntime
-import lol.cutout.RideMapSurface
 import lol.cutout.ffitest.RideHistoryControllerTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,8 +21,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.maplibre.android.camera.CameraPosition
-import org.maplibre.android.geometry.LatLng
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -31,18 +28,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.shadows.ShadowSystemClock
-import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
-import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
-import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
-import uniffi.cutout_mobile_ffi.MobileRideEventDto
-import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
-import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
@@ -179,82 +169,21 @@ class LocalRideHistoryControllerTest : RideHistoryControllerTest() {
         }
     }
 
-    private fun collectText(view: View): List<String> = buildList {
-        if (view is TextView && !view.text.isNullOrBlank()) add(view.text.toString())
-        if (view is ViewGroup) {
-            for (index in 0 until view.childCount) addAll(collectText(view.getChildAt(index)))
-        }
-    }
+    private fun collectText(view: View): List<String> = collectViewTexts(view)
 
-    private fun sample(lat: Double, lon: Double, wallMs: ULong) = MobilePhoneLocationSampleDto(
-        wallClockUnixMs = wallMs,
-        sourceTimestampUnixSeconds = null,
-        latitudeDegrees = lat,
-        longitudeDegrees = lon,
+    private fun sample(lat: Double, lon: Double, wallMs: ULong) = testLocationSample(
+        lat, lon, wallMs,
         altitudeMeters = 10.0,
         horizontalAccuracyMeters = 3.0,
         verticalAccuracyMeters = 4.0,
-        speedMetersPerSecond = 6.0,
-        speedAccuracyMetersPerSecond = 0.2,
         courseDegrees = 0.0,
-        courseAccuracyDegrees = 2.0,
     )
 
-    private fun cleanupRide(runtime: RideMapRuntime) {
-        val current = try {
-            await<MobileRideMapCoreSnapshotDto?> { done -> runtime.withCore({ it.currentSnapshot(now()) }, done) }
-        } catch (_: Exception) {
-            null
-        } ?: return
-        if (current.state == MobileRideLifecycleStateDto.ACTIVE || current.state == MobileRideLifecycleStateDto.PAUSED) {
-            try {
-                await<MobileRideMapCoreSnapshotDto> { done -> runtime.stop(done) }
-            } catch (_: Exception) {
-                // Best-effort cleanup.
-            }
-        }
-        val afterStop = try {
-            await<MobileRideMapCoreSnapshotDto?> { done -> runtime.withCore({ it.currentSnapshot(now()) }, done) }
-        } catch (_: Exception) {
-            null
-        }
-        if (afterStop != null && MobileRideEventDto.DISCARD in afterStop.allowedActions) {
-            try {
-                await<MobileRideMapCoreSnapshotDto> { done -> runtime.discard(done) }
-            } catch (_: Exception) {
-                // Best-effort cleanup.
-            }
-        }
-    }
+    private fun cleanupRide(runtime: RideMapRuntime) = lol.cutout.local.cleanupRide(runtime)
 
-    private fun now(): ULong = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+    private fun now(): ULong = elapsedNowMs()
 
-    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): T {
-        val latch = CountDownLatch(1)
-        val result = AtomicReference<Result<T>?>()
-        start { result.set(it); latch.countDown() }
-        assertTrue(awaitWithMainLooper(latch, 15, TimeUnit.SECONDS))
-        return checkNotNull(result.get()).getOrThrow()
-    }
+    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): T = awaitMain(start = start)
 
-    private class Surface(context: Context) : FrameLayout(context), RideMapSurface {
-        override val view: View get() = this
-        override var onViewportChanged: ((MobileGeoBoundsDto) -> Unit)? = null
-        override var onChargingSpotSelected: ((String) -> Unit)? = null
-        override fun show(projection: MobileRideMapRouteProjectionDto) = Unit
-        override fun showCurrentLocation(latitude: Double, longitude: Double) = Unit
-        override fun clearRoute() = Unit
-        override fun currentMapCenter(): LatLng? = null
-        override fun currentCameraPosition(): CameraPosition? = null
-        override fun restoreCameraPosition(position: CameraPosition?) = Unit
-        override fun showChargingSpots(spots: List<MobileChargingSpotDto>, selectedId: String?) = Unit
-        override fun recenter() = Unit
-        override fun setActive(value: Boolean) = Unit
-        override fun onHostStart() = Unit
-        override fun onHostResume() = Unit
-        override fun onHostPause() = Unit
-        override fun onHostStop() = Unit
-        override fun onHostDestroy() = Unit
-        override fun onHostLowMemory() = Unit
-    }
+    private class Surface(context: Context) : FakeRideMapSurface(context)
 }

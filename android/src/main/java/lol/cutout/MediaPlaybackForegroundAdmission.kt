@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import uniffi.cutout_mobile_ffi.MobileSoundCloudState
-import java.util.concurrent.CopyOnWriteArrayList
 
 /** Receipts for Android foreground-service startup before a native audio-focus request. */
 class MediaPlaybackForegroundAdmission(
@@ -17,7 +16,7 @@ class MediaPlaybackForegroundAdmission(
         data class Admitted(val generation: Long) : State
     }
     private val main = Handler(Looper.getMainLooper())
-    private val observers = CopyOnWriteArrayList<() -> Unit>()
+    private val observers = MainThreadObservers<() -> Unit>(main)
     @Volatile private var state: State = State.Idle
     private var generation = 0L
     private var sawActiveForGeneration = false
@@ -25,10 +24,7 @@ class MediaPlaybackForegroundAdmission(
     @Volatile private var closed = false
     val hasPendingNativePlayback: Boolean get() = state != State.Idle
 
-    fun observe(observer: () -> Unit): AutoCloseable {
-        observers += observer
-        return AutoCloseable { observers -= observer }
-    }
+    fun observe(observer: () -> Unit): AutoCloseable = observers.add(observer)
 
     fun request(completed: (Result<Unit>) -> Unit) {
         runOnMain {
@@ -114,7 +110,7 @@ class MediaPlaybackForegroundAdmission(
         changed()
     }
 
-    private fun changed() { observers.forEach { it() } }
+    private fun changed() = observers.dispatch { it() }
     override fun close() {
         closed = true
         runOnMain {

@@ -1,5 +1,4 @@
 <resources>
-    <string name="ride_waiting_title">Cuando quieras</string>
     <string name="choose_device">Elegir dispositivo</string>
     <string name="ride_readings">Lecturas del recorrido</string>
     <string name="ride_vesc_default_title">VESC</string>
@@ -30,7 +29,6 @@
     <string name="ride_horizon_pending_vehicle_type">Tipo de vehículo sin confirmar</string>
     <string name="ride_horizon_ebike_assist_level">Asistencia %1$d</string>
     <string name="ride_display_estimated_range">Mostrar autonomía estimada</string>
-    <string name="ride_display_range_fallback_temperature">Temp.</string>
     <string name="ride_efficiency_learning">Aprendiendo</string>
     <string name="ride_efficiency_recovering">Recuperando…</string>
     <string name="ride_efficiency_stale">Dato desactualizado</string>
@@ -44,7 +42,6 @@
     <string name="ride_footpad_channel_percent">disponible; señal normalizada %1$d,%2$d%%</string>
     <string name="ride_footpad_accessibility_summary">Contacto de las almohadillas: %1$s. Señal izquierda: %2$s. Señal derecha: %3$s.</string>
     <string name="ride_display_metric_units">Usar unidades métricas (km/h, km)</string>
-    <string name="ride_range_approximation">≈%1$s</string>
     <string name="done">Listo</string>
     <string name="ride_replay_play">Reproducir datos del recorrido</string>
     <string name="ride_replay_pause">Pausar datos del recorrido</string>

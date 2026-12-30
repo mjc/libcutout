@@ -8,7 +8,6 @@ import android.view.ViewGroup
 import android.widget.TextView
 import lol.cutout.CaptureBatchCandidate
 import lol.cutout.CaptureBatchProgress
-import lol.cutout.CaptureBatchSummary
 import lol.cutout.CaptureSubmissionBatchDialog
 import lol.cutout.CaptureSubmissionBatchOperations
 import lol.cutout.CutoutApplication
@@ -17,6 +16,7 @@ import uniffi.cutout_mobile_ffi.MobileCaptureIntegrityDto
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchCandidateDto
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchEligibilityDto
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchSourceKindDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchSummaryDto
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionOriginDto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,10 +49,10 @@ class LocalCaptureBatchDialogTest {
             override fun sendSelected(
                 sourceArtifactIds: List<String>,
                 progress: (CaptureBatchProgress) -> Unit,
-                completed: (Result<CaptureBatchSummary>) -> Unit,
+                completed: (Result<MobileCaptureSubmissionBatchSummaryDto>) -> Unit,
             ) {
                 sends += 1
-                completed(Result.success(CaptureBatchSummary(
+                completed(Result.success(MobileCaptureSubmissionBatchSummaryDto(
                     sent = 0uL, cleaned = 0uL, failed = 0uL, skipped = 0uL, cancelled = 0uL,
                     failedSourceArtifactIds = emptyList(), pendingCleanupSourceArtifactIds = emptyList(),
                 )))
@@ -99,9 +99,9 @@ class LocalCaptureBatchDialogTest {
             override fun sendSelected(
                 sourceArtifactIds: List<String>,
                 progress: (CaptureBatchProgress) -> Unit,
-                completed: (Result<CaptureBatchSummary>) -> Unit,
+                completed: (Result<MobileCaptureSubmissionBatchSummaryDto>) -> Unit,
             ) {
-                completed(Result.success(CaptureBatchSummary(
+                completed(Result.success(MobileCaptureSubmissionBatchSummaryDto(
                     sent = 0uL, cleaned = 0uL, failed = 1uL, skipped = 0uL, cancelled = 0uL,
                     failedSourceArtifactIds = listOf(row.sourceArtifactId),
                     pendingCleanupSourceArtifactIds = emptyList(),
@@ -146,7 +146,7 @@ class LocalCaptureBatchDialogTest {
         var stopRequests = 0
         var reviews = 0
         var sends = 0
-        var completeSend: ((Result<CaptureBatchSummary>) -> Unit)? = null
+        var completeSend: ((Result<MobileCaptureSubmissionBatchSummaryDto>) -> Unit)? = null
         val operations = object : CaptureSubmissionBatchOperations {
             override fun review(completed: (Result<List<CaptureBatchCandidate>>) -> Unit) {
                 reviews += 1
@@ -156,7 +156,7 @@ class LocalCaptureBatchDialogTest {
             override fun sendSelected(
                 sourceArtifactIds: List<String>,
                 progress: (CaptureBatchProgress) -> Unit,
-                completed: (Result<CaptureBatchSummary>) -> Unit,
+                completed: (Result<MobileCaptureSubmissionBatchSummaryDto>) -> Unit,
             ) {
                 sends += 1
                 completeSend = completed
@@ -188,7 +188,7 @@ class LocalCaptureBatchDialogTest {
             stop.performClick()
             assertEquals(1, stopRequests)
             assertFalse(find(dialog.reviewDialog, "captures.batch.stop").isEnabled)
-            completeSend?.invoke(Result.success(CaptureBatchSummary(
+            completeSend?.invoke(Result.success(MobileCaptureSubmissionBatchSummaryDto(
                 sent = 0uL, cleaned = 0uL, failed = 0uL, skipped = 0uL, cancelled = 1uL,
                 failedSourceArtifactIds = emptyList(),
                 pendingCleanupSourceArtifactIds = emptyList(),
@@ -225,7 +225,7 @@ class LocalCaptureBatchDialogTest {
             override fun sendSelected(
                 sourceArtifactIds: List<String>,
                 progress: (CaptureBatchProgress) -> Unit,
-                completed: (Result<CaptureBatchSummary>) -> Unit,
+                completed: (Result<MobileCaptureSubmissionBatchSummaryDto>) -> Unit,
             ) {
                 calls += sourceArtifactIds
                 assertEquals(listOf(eligible.sourceArtifactId), sourceArtifactIds)
@@ -234,7 +234,7 @@ class LocalCaptureBatchDialogTest {
                     message = "Network outcome is not confirmed; local capture retained.",
                     total = 2uL, sent = 0uL, cleaned = 0uL, failed = 1uL, skipped = 1uL, cancelled = 0uL, current = 0uL,
                 ))
-                completed(Result.success(CaptureBatchSummary(
+                completed(Result.success(MobileCaptureSubmissionBatchSummaryDto(
                     sent = 0uL, cleaned = 0uL, failed = 1uL, skipped = 1uL, cancelled = 0uL,
                     failedSourceArtifactIds = listOf(eligible.sourceArtifactId),
                     pendingCleanupSourceArtifactIds = emptyList(),
@@ -310,12 +310,12 @@ class LocalCaptureBatchDialogTest {
             override fun sendSelected(
                 sourceArtifactIds: List<String>,
                 progress: (CaptureBatchProgress) -> Unit,
-                completed: (Result<CaptureBatchSummary>) -> Unit,
+                completed: (Result<MobileCaptureSubmissionBatchSummaryDto>) -> Unit,
             ) {
                 attempts += 1
                 if (attempts == 1) {
                     oldProgress = progress
-                    completed(Result.success(CaptureBatchSummary(
+                    completed(Result.success(MobileCaptureSubmissionBatchSummaryDto(
                         sent = 0uL, cleaned = 0uL, failed = 1uL, skipped = 0uL, cancelled = 0uL,
                         failedSourceArtifactIds = listOf(row.sourceArtifactId),
                         pendingCleanupSourceArtifactIds = emptyList(),
@@ -331,7 +331,7 @@ class LocalCaptureBatchDialogTest {
                         total = 1uL, sent = 0uL, cleaned = 0uL, failed = 1uL, skipped = 0uL,
                         cancelled = 0uL, current = 0uL,
                     ))
-                    completed(Result.success(CaptureBatchSummary(
+                    completed(Result.success(MobileCaptureSubmissionBatchSummaryDto(
                         sent = 3uL, cleaned = 2uL, failed = 0uL, skipped = 0uL, cancelled = 0uL,
                         failedSourceArtifactIds = emptyList(),
                         pendingCleanupSourceArtifactIds = emptyList(),
@@ -410,10 +410,10 @@ class LocalCaptureBatchDialogTest {
             override fun sendSelected(
                 sourceArtifactIds: List<String>,
                 progress: (CaptureBatchProgress) -> Unit,
-                completed: (Result<CaptureBatchSummary>) -> Unit,
+                completed: (Result<MobileCaptureSubmissionBatchSummaryDto>) -> Unit,
             ) {
                 sent += sourceArtifactIds
-                completed(Result.success(CaptureBatchSummary(
+                completed(Result.success(MobileCaptureSubmissionBatchSummaryDto(
                     sent = sourceArtifactIds.size.toULong(), cleaned = 0uL, failed = 0uL, skipped = 0uL, cancelled = 0uL,
                     failedSourceArtifactIds = emptyList(), pendingCleanupSourceArtifactIds = emptyList(),
                 )))
@@ -429,7 +429,7 @@ class LocalCaptureBatchDialogTest {
                 return true
             }
 
-            override fun takeCommittedSummary(): CaptureBatchSummary = CaptureBatchSummary(
+            override fun takeCommittedSummary(): MobileCaptureSubmissionBatchSummaryDto = MobileCaptureSubmissionBatchSummaryDto(
                 sent = 2uL, cleaned = 2uL, failed = 0uL, skipped = 0uL, cancelled = 0uL,
                 failedSourceArtifactIds = emptyList(), pendingCleanupSourceArtifactIds = emptyList(),
             )
@@ -491,7 +491,7 @@ class LocalCaptureBatchDialogTest {
             override fun sendSelected(
                 sourceArtifactIds: List<String>,
                 progress: (CaptureBatchProgress) -> Unit,
-                completed: (Result<CaptureBatchSummary>) -> Unit,
+                completed: (Result<MobileCaptureSubmissionBatchSummaryDto>) -> Unit,
             ) = Unit
 
             override fun requestCancel() { cancels += 1 }
@@ -584,10 +584,7 @@ class LocalCaptureBatchDialogTest {
         receipt = null,
     )
 
-    private fun find(dialog: AlertDialog?, tag: String): View {
-        val root = checkNotNull(dialog?.window?.decorView)
-        return checkNotNull(root.findViewWithTag(tag))
-    }
+    private fun find(dialog: AlertDialog?, tag: String): View = findInDialog(dialog, tag)
 
     private fun containsText(dialog: AlertDialog?, expected: String): Boolean {
         fun visit(view: View): Boolean {

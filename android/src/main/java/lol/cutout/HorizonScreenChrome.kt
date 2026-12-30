@@ -846,6 +846,7 @@ internal object HorizonScreenChrome {
         positiveColor: Int = HorizonChromeColors.PEACH,
         negativeColor: Int = HorizonChromeColors.MUTED_INK,
         hideTitlePanel: Boolean = false,
+        hideButtonPanel: Boolean = false,
     ) {
         dialog.window?.setBackgroundDrawable(
             roundedDrawable(
@@ -877,7 +878,9 @@ internal object HorizonScreenChrome {
         dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(HorizonChromeColors.MUTED_INK)
         val buttonPanelId = context.resources.getIdentifier("buttonPanel", "id", "android")
         if (buttonPanelId != 0) {
-            dialog.findViewById<View>(buttonPanelId)?.setBackgroundColor(HorizonChromeColors.CANVAS)
+            dialog.findViewById<View>(buttonPanelId)?.apply {
+                if (hideButtonPanel) visibility = View.GONE else setBackgroundColor(HorizonChromeColors.CANVAS)
+            }
         }
         dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.apply {
             isAllCaps = false
@@ -907,9 +910,30 @@ internal object HorizonScreenChrome {
         positiveColor: Int = HorizonChromeColors.PEACH,
         negativeColor: Int = HorizonChromeColors.MUTED_INK,
         hideTitlePanel: Boolean = false,
+        hideButtonPanel: Boolean = false,
+        onCreate: ((AlertDialog) -> Unit)? = null,
+        onShow: ((AlertDialog) -> Unit)? = null,
     ): AlertDialog = builder.create().also { dialog ->
+        onCreate?.invoke(dialog)
         dialog.show()
-        styleDialog(context, dialog, positiveColor, negativeColor, hideTitlePanel)
+        styleDialog(context, dialog, positiveColor, negativeColor, hideTitlePanel, hideButtonPanel)
+        onShow?.invoke(dialog)
+    }
+
+    @Suppress("DiscouragedApi")
+    internal fun resolveString(context: Context, name: String, fallback: String): String {
+        val id = context.resources.getIdentifier(name, "string", context.packageName)
+        return if (id != 0) context.getString(id) else fallback
+    }
+
+    internal fun vehicleKindLabelKey(kind: uniffi.cutout_mobile_ffi.MobileVehicleKindDto): String = when (kind) {
+        uniffi.cutout_mobile_ffi.MobileVehicleKindDto.ELECTRIC_UNICYCLE -> "vesc.vehicle.electric_unicycle"
+        uniffi.cutout_mobile_ffi.MobileVehicleKindDto.ONEWHEEL -> "vesc.vehicle.float"
+        uniffi.cutout_mobile_ffi.MobileVehicleKindDto.EBIKE -> "vesc.vehicle.bike"
+        uniffi.cutout_mobile_ffi.MobileVehicleKindDto.ESKATE -> "vesc.vehicle.skateboard"
+        uniffi.cutout_mobile_ffi.MobileVehicleKindDto.SCOOTER -> "device.type.scooter"
+        uniffi.cutout_mobile_ffi.MobileVehicleKindDto.EMOTO -> "device.type.emoto"
+        uniffi.cutout_mobile_ffi.MobileVehicleKindDto.UNKNOWN -> "vesc.vehicle.unknown"
     }
 
     private fun styleDialogList(list: ListView) {

@@ -1,5 +1,9 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.reportedCurrent
+import lol.cutout.ffitest.reportedSpeed
+import lol.cutout.ffitest.reportedPower
+
 import lol.cutout.ffitest.fixtureLink
 import android.app.Activity
 import android.os.Looper
@@ -48,12 +52,7 @@ import uniffi.cutout_mobile_ffi.Speed
 import uniffi.cutout_mobile_ffi.SpeedReading
 
 // A replay can end while parked. Learning requires measured motion, even in RIDING state.
-internal fun efficiencySpeed(mmPerSecond: Int = 5_000) = SpeedReading(
-    Speed(mmPerSecond),
-    MobileValueSourceDto.REPORTED,
-    MobileValueQualityDto.KNOWN,
-    MobileVerificationStatusDto.HARDWARE_VERIFIED,
-)
+internal fun efficiencySpeed(mmPerSecond: Int = 5_000) = reportedSpeed(mmPerSecond)
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
@@ -142,19 +141,9 @@ class LocalHorizonEfficiencyLearningTest {
             packCapacityWh = 900u,
             voltage = null,
             voltageObservedAtMs = null,
-            batteryCurrent = BatteryCurrentReading(
-                BatteryCurrent.CurrentOut(100u),
-                MobileValueSourceDto.REPORTED,
-                MobileValueQualityDto.KNOWN,
-                MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            batteryCurrent = reportedCurrent(BatteryCurrent.CurrentOut(100u)),
             batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs),
-            power = PowerReading(
-                Power(720_000),
-                MobileValueSourceDto.REPORTED,
-                MobileValueQualityDto.KNOWN,
-                MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
+            power = reportedPower(720_000),
             powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
             powerObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )

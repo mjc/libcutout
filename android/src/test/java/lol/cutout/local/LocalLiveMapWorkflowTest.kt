@@ -1,42 +1,32 @@
 package lol.cutout.local
 
 import android.app.Activity
+import lol.cutout.ffitest.FakeRideMapSurface
 import android.content.Context
 import android.content.DialogInterface
 import android.view.View
 import android.widget.Button
-import android.widget.FrameLayout
-import android.widget.TextView
 import lol.cutout.AndroidChargingClient
 import lol.cutout.R
 import lol.cutout.RideMapPanel
 import lol.cutout.RideMapRuntime
-import lol.cutout.RideMapSurface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.maplibre.android.camera.CameraPosition
-import org.maplibre.android.geometry.LatLng
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowAlertDialog
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
-import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
-import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
 import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationAcquisitionDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationAuthorizationDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationEnvironmentDto
-import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
 
 /** Exercises production controls against Rust; only the map's GPU renderer is injected. */
 @RunWith(RobolectricTestRunner::class)
@@ -146,34 +136,10 @@ class LocalLiveMapWorkflowTest {
         }
     }
 
-    private fun now(): ULong = android.os.SystemClock.elapsedRealtime().toULong()
+    private fun now(): ULong = elapsedNowMs()
 
-    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): T {
-        val latch = CountDownLatch(1)
-        val result = AtomicReference<Result<T>?>()
-        start { result.set(it); latch.countDown() }
-        check(awaitWithMainLooper(latch, 15, TimeUnit.SECONDS)) { "Live map callback did not settle" }
-        return checkNotNull(result.get()).getOrThrow()
-    }
+    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): T =
+        awaitMain(message = "Live map callback did not settle", start = start)
 
-    private class Surface(context: Context) : FrameLayout(context), RideMapSurface {
-        override val view: View get() = this
-        override var onViewportChanged: ((MobileGeoBoundsDto) -> Unit)? = null
-        override var onChargingSpotSelected: ((String) -> Unit)? = null
-        override fun show(projection: MobileRideMapRouteProjectionDto) = Unit
-        override fun showCurrentLocation(latitude: Double, longitude: Double) = Unit
-        override fun clearRoute() = Unit
-        override fun currentMapCenter(): LatLng? = null
-        override fun currentCameraPosition(): CameraPosition? = null
-        override fun restoreCameraPosition(position: CameraPosition?) = Unit
-        override fun showChargingSpots(spots: List<MobileChargingSpotDto>, selectedId: String?) = Unit
-        override fun recenter() = Unit
-        override fun setActive(value: Boolean) = Unit
-        override fun onHostStart() = Unit
-        override fun onHostResume() = Unit
-        override fun onHostPause() = Unit
-        override fun onHostStop() = Unit
-        override fun onHostDestroy() = Unit
-        override fun onHostLowMemory() = Unit
-    }
+    private class Surface(context: Context) : FakeRideMapSurface(context)
 }

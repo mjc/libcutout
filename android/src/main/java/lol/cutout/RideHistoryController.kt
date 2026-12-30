@@ -500,8 +500,6 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
         refresh()
     }
 
-    fun clearWeekFilter() = toggleWeekFilter(null)
-
     fun setMapLayerMode(mode: RideMapLayerMode) {
         if (state.mapLayerMode == mode) return
         state = state.copy(mapLayerMode = mode)

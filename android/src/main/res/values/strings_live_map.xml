@@ -8,7 +8,6 @@
     <string name="live_map_saved">Ride saved</string>
     <string name="live_map_interrupted">Ride interrupted</string>
     <string name="live_map_imported">Imported ride</string>
-    <string name="live_map_associated_vehicle">PEV ride</string>
     <string name="live_map_receiving_vehicle">Receiving wheel data</string>
     <string name="live_map_waiting_vehicle">Waiting for wheel data</string>
     <string name="live_map_vehicle_unavailable">Wheel data unavailable</string>
