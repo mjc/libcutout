@@ -9,7 +9,7 @@ use cutout_core::{
 };
 use cutout_protocols::{DeviceConnectionSession, DeviceDetectionEvent};
 
-const MAX_TICKS_PER_GAP: usize = 10_000;
+const MAX_TICKS_PER_GAP: usize = 200;
 
 struct Case {
     name: &'static str,
@@ -80,6 +80,104 @@ fn connection_baseline() {
     }
 }
 
+#[test]
+fn falcon_probe_expiry_window_is_before_attempt_deadline() {
+    let (mut session, token, final_expiry) = prepared_falcon_riding_detection();
+    while let Some(expiry) = session
+        .detector()
+        .next_probe_expiry(session.session_state())
+    {
+        if expiry == final_expiry {
+            break;
+        }
+        let _ = session.expire_pending_probes(&token, expiry);
+    }
+    session.resolve(
+        &token,
+        true,
+        MonotonicTimestamp::new(final_expiry.get() - 1),
+    );
+    assert_eq!(
+        session.snapshot().connection.readiness,
+        ConnectionReadiness::Pending
+    );
+    let _ = session.expire_pending_probes(&token, final_expiry);
+    session.resolve(&token, true, final_expiry);
+    assert_eq!(
+        session.snapshot().connection.readiness,
+        ConnectionReadiness::Verified
+    );
+
+    let (mut late, late_token, _) = prepared_falcon_riding_detection();
+    late.resolve(&late_token, true, MonotonicTimestamp::new(15_000));
+    assert_eq!(
+        late.snapshot().connection.readiness,
+        ConnectionReadiness::RecordOnly
+    );
+}
+
+fn prepared_falcon_riding_detection() -> (
+    DeviceConnectionSession,
+    cutout_core::ConnectionAttemptToken,
+    MonotonicTimestamp,
+) {
+    let mut reader = PevcapReader::new(
+        Cursor::new(
+            include_str!("../../cutout-cli/fixtures/pevcap/falcon-riding-60s.jsonl").as_bytes(),
+        ),
+        PevcapEncoding::Jsonl,
+    )
+    .expect("Falcon capture decodes");
+    let gatt = reader.header().gatt_fingerprints.clone();
+    let mut records = Vec::new();
+    while let Some(event) = reader.next_event().expect("valid PEVCAP event") {
+        if let PevcapEvent::Record(record) = event {
+            records.push(record);
+        }
+    }
+    let start = records.first().expect("capture has records").monotonic_ms;
+    let mut session = DeviceConnectionSession::default();
+    session.begin_attempt("peer".to_owned(), start);
+    let token = session.snapshot().connection.token.expect("attempt token");
+    assert!(session.session_state_mut().connection.connected(&token));
+    let _ = session.observe_for_attempt(&token, DeviceDetectionEvent::Gatt { gatt: &gatt });
+    for record in &records {
+        match record.direction {
+            PevcapDirection::Outbound => {
+                if let Some(probe) =
+                    cutout_protocols::begode_probe_for_request_payload(&record.bytes)
+                {
+                    let _ = session.observe_probe_write_at(&token, probe, record.monotonic_ms);
+                }
+            }
+            PevcapDirection::Inbound => {
+                let _ = session.observe_for_attempt(
+                    &token,
+                    DeviceDetectionEvent::NotificationOnChannel {
+                        channel: record.characteristic,
+                        service: record.service,
+                        bytes: &record.bytes,
+                    },
+                );
+                session.resolve(&token, false, record.monotonic_ms);
+            }
+            PevcapDirection::LinkUp | PevcapDirection::LinkDown => {}
+        }
+    }
+    let synthetic_m = MonotonicTimestamp::new(
+        records
+            .last()
+            .expect("capture has records")
+            .monotonic_ms
+            .get()
+            + 1,
+    );
+    let _ =
+        session.observe_probe_write_at(&token, cutout_core::PendingProbe::BegodeImu, synthetic_m);
+    let final_expiry = MonotonicTimestamp::new(synthetic_m.get().saturating_add(2_001));
+    (session, token, final_expiry)
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "Keeping the event ordering in one replay loop makes each trace auditable."
@@ -95,6 +193,7 @@ fn replay(case: &Case) -> String {
     let mut gatt_sent = false;
     let mut live_link_sent = false;
     let mut verified_at = None;
+    let mut verification_times = Vec::new();
     let mut steps = 0usize;
     let mut previous_time = 0u64;
     let mut reconnect_time_shift = 0u64;
@@ -105,6 +204,8 @@ fn replay(case: &Case) -> String {
     )> = None;
     let mut first_speed = None;
     let mut last_speed = None;
+    let mut highest_abs_speed = None;
+    let mut skipped_steps = 0usize;
 
     let mut records = Vec::new();
     while let Some(event) = reader.next_event().expect("valid PEVCAP event") {
@@ -124,6 +225,60 @@ fn replay(case: &Case) -> String {
             session.session_state_mut().connection.connected(current);
         }
         let current = token.as_ref().expect("attempt token");
+        while let Some(expiry) = session
+            .detector()
+            .next_probe_expiry(session.session_state())
+            .filter(|expiry| *expiry <= at)
+        {
+            let _ = session.expire_pending_probes(current, expiry);
+            log_step(
+                &mut output,
+                &mut steps,
+                "synthetic_probe_expired",
+                expiry,
+                &mut session,
+                current,
+                None,
+            );
+            if session
+                .detector()
+                .next_probe_expiry(session.session_state())
+                .is_none()
+            {
+                session.resolve(current, true, expiry);
+                if session.snapshot().connection.readiness == ConnectionReadiness::Verified {
+                    if verified_at.is_none() {
+                        verified_at = Some(expiry.get());
+                        verification_times.push(expiry.get());
+                    }
+                    if !live_link_sent {
+                        if let Some(step) =
+                            session.ingest(current, &first_link_input(expiry, write_limit))
+                        {
+                            log_step(
+                                &mut output,
+                                &mut steps,
+                                "synthetic_link_up_after_verify",
+                                expiry,
+                                &mut session,
+                                current,
+                                Some(&step),
+                            );
+                        }
+                        live_link_sent = true;
+                    }
+                    log_step(
+                        &mut output,
+                        &mut steps,
+                        "synthetic_detection_finished",
+                        expiry,
+                        &mut session,
+                        current,
+                        None,
+                    );
+                }
+            }
+        }
         if session.snapshot().connection.readiness == ConnectionReadiness::Verified {
             let mut ticks = 0usize;
             while let Some(wake) = session
@@ -141,6 +296,7 @@ fn replay(case: &Case) -> String {
                 if let Some(step) = session.ingest(current, &tick_input) {
                     let speed = step.telemetry.speed.map(|value| value.value.get());
                     remember_speed(&mut first_speed, &mut last_speed, speed);
+                    remember_highest_abs_speed(&mut highest_abs_speed, speed);
                     seen_speed = speed.or(seen_speed);
                     log_step(
                         &mut output,
@@ -209,63 +365,26 @@ fn replay(case: &Case) -> String {
                 }
             }
             PevcapDirection::LinkDown => {
-                session.link_down(current);
-                log_step(
+                let (next, retry_at) = drop_and_admit_retry(
+                    &mut session,
                     &mut output,
                     &mut steps,
-                    "link_down",
-                    at,
-                    &mut session,
                     current,
-                    None,
+                    at,
+                    last_notification.as_ref(),
+                    false,
+                    case.name,
                 );
-                let old_token = current.clone();
-                if let Some((channel, service, bytes)) = &last_notification {
-                    let rejected = session.ingest(
-                        &old_token,
-                        &OwnedSessionInput::Notification {
-                            channel: *channel,
-                            service: *service,
-                            bytes: bytes.clone(),
-                            monotonic_ms: at,
-                        },
-                    );
-                    log_step(
-                        &mut output,
-                        &mut steps,
-                        "synthetic_stale_notification_rejected",
-                        at,
-                        &mut session,
-                        &old_token,
-                        None,
-                    );
-                    assert!(
-                        rejected.is_none(),
-                        "link-down must reject input with the old token"
-                    );
-                }
-                let retry = session
-                    .session_state_mut()
-                    .connection
-                    .request_retry(&old_token, at, 0);
-                let retry = match retry {
-                    cutout_core::ConnectionRetryDecision::Scheduled(retry) => retry,
-                    other => panic!("{} retry was not scheduled: {other:?}", case.name),
-                };
-                let next = session
-                    .admit_retry(retry.token(), retry.deadline())
-                    .expect("admit capture retry at Rust deadline");
                 token = Some(next);
                 gatt_sent = false;
                 live_link_sent = false;
                 verified_at = None;
                 let current = token.as_ref().expect("retry token");
-                session.session_state_mut().connection.connected(current);
                 log_step(
                     &mut output,
                     &mut steps,
                     "synthetic_retry_admitted_connected",
-                    retry.deadline(),
+                    retry_at,
                     &mut session,
                     current,
                     None,
@@ -273,7 +392,51 @@ fn replay(case: &Case) -> String {
             }
             PevcapDirection::Inbound => {
                 let current = token.as_ref().expect("attempt token");
+                // iOS `receiveAcceptedNotification` calls `observeDetectionNotification`
+                // before checking `isDetectingProtocol`; successful promotion falls through
+                // to `ingestAcceptedLiveNotification` with the same bytes in that callback.
+                let _ = session.observe_for_attempt(
+                    current,
+                    DeviceDetectionEvent::NotificationOnChannel {
+                        channel: record.characteristic,
+                        service: record.service,
+                        bytes: &record.bytes,
+                    },
+                );
+                // Pending-only detector observations in the first capture pass are counted,
+                // while the baseline keeps only the later state transition or emitted data.
+                if session.snapshot().connection.readiness == ConnectionReadiness::Pending {
+                    skipped_steps += 1;
+                } else {
+                    log_step(
+                        &mut output,
+                        &mut steps,
+                        "notification_observe",
+                        at,
+                        &mut session,
+                        current,
+                        None,
+                    );
+                }
+                session.resolve(current, false, at);
+                if session.snapshot().connection.readiness == ConnectionReadiness::Pending {
+                    skipped_steps += 1;
+                } else {
+                    log_step(
+                        &mut output,
+                        &mut steps,
+                        "resolve_detection",
+                        at,
+                        &mut session,
+                        current,
+                        None,
+                    );
+                }
                 if session.snapshot().connection.readiness == ConnectionReadiness::Verified {
+                    if verified_at.is_none() {
+                        verified_at = Some(at.get());
+                        verification_times.push(at.get());
+                    }
                     if !live_link_sent {
                         if let Some(step) = session.ingest(
                             current,
@@ -294,17 +457,20 @@ fn replay(case: &Case) -> String {
                         }
                         live_link_sent = true;
                     }
-                    let input = OwnedSessionInput::Notification {
-                        channel: record.characteristic,
-                        service: record.service,
-                        bytes: record.bytes.to_vec(),
-                        monotonic_ms: at,
-                    };
-                    if let Some(step) = session.ingest(current, &input) {
-                        last_notification =
-                            Some((record.characteristic, record.service, record.bytes.to_vec()));
+                    last_notification =
+                        Some((record.characteristic, record.service, record.bytes.to_vec()));
+                    if let Some(step) = session.ingest(
+                        current,
+                        &OwnedSessionInput::Notification {
+                            channel: record.characteristic,
+                            service: record.service,
+                            bytes: record.bytes.to_vec(),
+                            monotonic_ms: at,
+                        },
+                    ) {
                         let speed = step.telemetry.speed.map(|value| value.value.get());
                         remember_speed(&mut first_speed, &mut last_speed, speed);
+                        remember_highest_abs_speed(&mut highest_abs_speed, speed);
                         seen_speed = speed.or(seen_speed);
                         log_step(
                             &mut output,
@@ -316,61 +482,24 @@ fn replay(case: &Case) -> String {
                             Some(&step),
                         );
                     }
-                } else {
-                    let channel = record.characteristic;
-                    let resolution = session.observe_for_attempt(
-                        current,
-                        DeviceDetectionEvent::NotificationOnChannel {
-                            channel,
-                            service: record.service,
-                            bytes: &record.bytes,
-                        },
-                    );
-                    last_notification =
-                        Some((record.characteristic, record.service, record.bytes.to_vec()));
-                    log_step(
-                        &mut output,
-                        &mut steps,
-                        "notification_observe",
-                        at,
-                        &mut session,
-                        current,
-                        None,
-                    );
-                    session.resolve(current, false, at);
-                    log_step(
-                        &mut output,
-                        &mut steps,
-                        "resolve_detection",
-                        at,
-                        &mut session,
-                        current,
-                        None,
-                    );
-                    if session.snapshot().connection.readiness == ConnectionReadiness::Verified {
-                        verified_at = Some(at.get());
-                        // During detection, the app returns after promotion. The promoting packet
-                        // is not ingested again; later callbacks enter the live session.
-                        if let Some(step) =
-                            session.ingest(current, &first_link_input(at, write_limit))
-                        {
-                            log_step(
-                                &mut output,
-                                &mut steps,
-                                "link_up_after_verify",
-                                at,
-                                &mut session,
-                                current,
-                                Some(&step),
-                            );
-                        }
-                        live_link_sent = true;
-                    }
-                    let _ = resolution;
                 }
             }
             PevcapDirection::Outbound => {
                 // Captured app writes are historical inputs, never engine outputs.
+                if let Some(probe) =
+                    cutout_protocols::begode_probe_for_request_payload(&record.bytes)
+                {
+                    let _ = session.observe_probe_write_at(current, probe, at);
+                    log_step(
+                        &mut output,
+                        &mut steps,
+                        "probe_write_observed",
+                        at,
+                        &mut session,
+                        current,
+                        None,
+                    );
+                }
                 log_step(
                     &mut output,
                     &mut steps,
@@ -394,55 +523,19 @@ fn replay(case: &Case) -> String {
             // once the first half has verified and supplied telemetry.
             {
                 let current = token.as_ref().expect("attempt token");
-                session.link_down(current);
-                log_step(
+                let (next, retry_at) = drop_and_admit_retry(
+                    &mut session,
                     &mut output,
                     &mut steps,
-                    "synthetic_link_down",
-                    at,
-                    &mut session,
                     current,
-                    None,
+                    at,
+                    last_notification.as_ref(),
+                    true,
+                    case.name,
                 );
-                if let Some((channel, service, bytes)) = &last_notification {
-                    let accepted = session
-                        .ingest(
-                            current,
-                            &OwnedSessionInput::Notification {
-                                channel: *channel,
-                                service: *service,
-                                bytes: bytes.clone(),
-                                monotonic_ms: at,
-                            },
-                        )
-                        .is_some();
-                    log_step(
-                        &mut output,
-                        &mut steps,
-                        "synthetic_stale_notification_rejected",
-                        at,
-                        &mut session,
-                        current,
-                        None,
-                    );
-                    assert!(!accepted, "link-down must reject input with the old token");
-                }
-                let retry = session
-                    .session_state_mut()
-                    .connection
-                    .request_retry(current, at, 0);
-                let retry = match retry {
-                    cutout_core::ConnectionRetryDecision::Scheduled(retry) => retry,
-                    other => panic!("synthetic reconnect retry was not scheduled: {other:?}"),
-                };
-                let retry_at = retry.deadline();
-                let next = session
-                    .admit_retry(retry.token(), retry_at)
-                    .expect("admit synthetic reconnect retry");
                 token = Some(next);
                 reconnect_time_shift = retry_at.get().saturating_sub(source_time.get());
                 let current = token.as_ref().expect("retry token");
-                session.session_state_mut().connection.connected(current);
                 log_step(
                     &mut output,
                     &mut steps,
@@ -456,6 +549,146 @@ fn replay(case: &Case) -> String {
                 live_link_sent = false;
                 verified_at = None;
                 synthetic_reconnect_done = true;
+            }
+        }
+    }
+    if case.name == "falcon-riding-60s" {
+        let current = token.as_ref().expect("attempt token");
+        // The capture ends before the app's final Begode probe. Its observed N and V
+        // writes are retained as recorded; M is the next query admitted after that trace.
+        let imu_probe = MonotonicTimestamp::new(previous_time.saturating_add(1));
+        let _ = session.observe_probe_write_at(
+            current,
+            cutout_core::PendingProbe::BegodeImu,
+            imu_probe,
+        );
+        log_step(
+            &mut output,
+            &mut steps,
+            "synthetic_probe_write_observed",
+            imu_probe,
+            &mut session,
+            current,
+            None,
+        );
+        while let Some(expiry) = session
+            .detector()
+            .next_probe_expiry(session.session_state())
+        {
+            let _ = session.expire_pending_probes(current, expiry);
+            log_step(
+                &mut output,
+                &mut steps,
+                "synthetic_probe_expired",
+                expiry,
+                &mut session,
+                current,
+                None,
+            );
+            if session
+                .detector()
+                .next_probe_expiry(session.session_state())
+                .is_none()
+            {
+                session.resolve(current, true, expiry);
+                if session.snapshot().connection.readiness == ConnectionReadiness::Verified {
+                    verified_at = Some(expiry.get());
+                    verification_times.push(expiry.get());
+                    if let Some(step) =
+                        session.ingest(current, &first_link_input(expiry, write_limit))
+                    {
+                        log_step(
+                            &mut output,
+                            &mut steps,
+                            "synthetic_link_up_after_verify",
+                            expiry,
+                            &mut session,
+                            current,
+                            Some(&step),
+                        );
+                    }
+                    log_step(
+                        &mut output,
+                        &mut steps,
+                        "synthetic_detection_finished",
+                        expiry,
+                        &mut session,
+                        current,
+                        None,
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            session.snapshot().connection.readiness,
+            ConnectionReadiness::Verified,
+            "Falcon riding should verify after all recorded and app-admitted probes expire"
+        );
+        // Replay all captured notifications after verification. Keep only state or output
+        // changes in this second pass, and count identical observations as skipped steps.
+        let mut previous_view = String::new();
+        for record in records
+            .iter()
+            .filter(|record| record.direction == PevcapDirection::Inbound)
+        {
+            let at = MonotonicTimestamp::new(
+                verified_at
+                    .expect("verification time")
+                    .saturating_add(1)
+                    .saturating_add(record.monotonic_ms.get()),
+            );
+            let _ = session.observe_for_attempt(
+                current,
+                DeviceDetectionEvent::NotificationOnChannel {
+                    channel: record.characteristic,
+                    service: record.service,
+                    bytes: &record.bytes,
+                },
+            );
+            session.resolve(current, false, at);
+            if session.snapshot().connection.readiness != ConnectionReadiness::Verified {
+                skipped_steps += 1;
+                continue;
+            }
+            if let Some(step) = session.ingest(
+                current,
+                &OwnedSessionInput::Notification {
+                    channel: record.characteristic,
+                    service: record.service,
+                    bytes: record.bytes.to_vec(),
+                    monotonic_ms: at,
+                },
+            ) {
+                let speed = step.telemetry.speed.map(|value| value.value.get());
+                remember_speed(&mut first_speed, &mut last_speed, speed);
+                remember_highest_abs_speed(&mut highest_abs_speed, speed);
+                let current_view = format!(
+                    "{}:{:?}:{:?}:{:?}:{:?}:{}",
+                    readiness(session.snapshot().connection.readiness),
+                    step.telemetry.speed.map(|v| v.value.get()),
+                    step.telemetry.voltage.map(|v| v.value.get()),
+                    step.telemetry
+                        .battery_level_estimated
+                        .map(|v| v.value.get()),
+                    session
+                        .next_wakeup_at(current, true)
+                        .map(MonotonicTimestamp::as_milliseconds),
+                    output_signature(&step)
+                );
+                if current_view == previous_view {
+                    skipped_steps += 1;
+                } else {
+                    log_step(
+                        &mut output,
+                        &mut steps,
+                        "synthetic_notification_ingest",
+                        at,
+                        &mut session,
+                        current,
+                        Some(&step),
+                    );
+                    previous_view = current_view;
+                }
             }
         }
     }
@@ -480,6 +713,7 @@ fn replay(case: &Case) -> String {
             {
                 let speed = step.telemetry.speed.map(|value| value.value.get());
                 remember_speed(&mut first_speed, &mut last_speed, speed);
+                remember_highest_abs_speed(&mut highest_abs_speed, speed);
                 seen_speed = speed.or(seen_speed);
                 log_step(
                     &mut output,
@@ -493,12 +727,8 @@ fn replay(case: &Case) -> String {
             }
         }
     }
-    // Both Begode captures contain historical Outbound probe traffic. Replay intentionally
-    // ignores it, and their remaining inbound bytes do not establish an identity by themselves.
     assert!(
-        verified_at.is_some()
-            || case.name == "falcon-begode-banner"
-            || case.name == "falcon-riding-60s",
+        verified_at.is_some(),
         "{} never verified a device",
         case.name
     );
@@ -513,15 +743,16 @@ fn replay(case: &Case) -> String {
                 .map(|identity| protocol(identity.protocol)),
             Some("vesc")
         );
-        // The real engine leaves speed and battery percentage absent for this protocol-only
-        // trace. Preserve those outputs instead of inferring Refloat geometry or telemetry.
+        // The realtime response in this capture decodes a real speed value; preserve it as
+        // observed rather than inferring wheel geometry or telemetry from the capture label.
     }
-    writeln!(output, "summary steps={steps} verified_at={} protocol={} vehicle={} speed_first={} speed_last={} voltage={} battery={} synthetic_retry_time_shift_ms={reconnect_time_shift}",
-        verified_at.map_or_else(|| "none".to_owned(), |v| v.to_string()),
+    writeln!(output, "summary steps={steps} skipped_steps={skipped_steps} verified_at={} protocol={} vehicle={} speed_first={} speed_last={} speed_highest_abs={} voltage={} battery={} synthetic_retry_time_shift_ms={reconnect_time_shift}",
+        if verification_times.is_empty() { "none".to_owned() } else { verification_times.iter().map(u64::to_string).collect::<Vec<_>>().join(",") },
         session.snapshot().identity.map_or("none", |i| protocol(i.protocol)),
         session.snapshot().identity.map_or("none", |i| vehicle(i.vehicle_kind())),
         first_speed.map_or_else(|| "none".to_owned(), format_speed),
         last_speed.map_or_else(|| "none".to_owned(), format_speed),
+        highest_abs_speed.map_or_else(|| "none".to_owned(), format_speed),
         last_field(&output, "voltage="),
         last_field(&output, "battery=" )).unwrap();
     output
@@ -537,10 +768,122 @@ fn first_link_input(
     }
 }
 
+fn output_signature(step: &cutout_protocols::DeviceConnectionStep) -> String {
+    step.result
+        .outputs
+        .iter()
+        .map(|output| match output {
+            SessionOutput::Transport(TransportAction::Subscribe { channel }) => {
+                format!("subscribe:{}", channel_hex(*channel))
+            }
+            SessionOutput::Transport(TransportAction::Write {
+                channel,
+                mode,
+                bytes,
+            }) => format!("write:{}:{mode:?}:{}", channel_hex(*channel), bytes.len()),
+            SessionOutput::Transport(TransportAction::Disconnect) => "disconnect".to_owned(),
+            SessionOutput::Event(event) => match event {
+                cutout_core::DeviceEvent::LinkUp(_) => "event:LinkUp".to_owned(),
+                cutout_core::DeviceEvent::LinkDown => "event:LinkDown".to_owned(),
+                cutout_core::DeviceEvent::Tick { .. } => "event:Tick".to_owned(),
+                cutout_core::DeviceEvent::Telemetry(_) => "event:Telemetry".to_owned(),
+                cutout_core::DeviceEvent::ReadOnlyResponse(_) => {
+                    "event:ReadOnlyResponse".to_owned()
+                }
+                cutout_core::DeviceEvent::ControlRefusal(_) => "event:ControlRefusal".to_owned(),
+                cutout_core::DeviceEvent::Diagnostics(_) => "event:Diagnostics".to_owned(),
+                cutout_core::DeviceEvent::DiagnosticError(_) => "event:DiagnosticError".to_owned(),
+            },
+            SessionOutput::NotificationIngest(_) => "notification_ingest".to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "One replay helper keeps captured and synthetic link loss behavior identical."
+)]
+fn drop_and_admit_retry(
+    session: &mut DeviceConnectionSession,
+    output: &mut String,
+    steps: &mut usize,
+    token: &cutout_core::ConnectionAttemptToken,
+    at: MonotonicTimestamp,
+    last_notification: Option<&(
+        cutout_core::GattChannel,
+        Option<cutout_core::GattChannel>,
+        Vec<u8>,
+    )>,
+    synthetic: bool,
+    case: &str,
+) -> (cutout_core::ConnectionAttemptToken, MonotonicTimestamp) {
+    session.link_down(token);
+    log_step(
+        output,
+        steps,
+        if synthetic {
+            "synthetic_link_down"
+        } else {
+            "link_down"
+        },
+        at,
+        session,
+        token,
+        None,
+    );
+    if let Some((channel, service, bytes)) = last_notification {
+        let rejected = session.ingest(
+            token,
+            &OwnedSessionInput::Notification {
+                channel: *channel,
+                service: *service,
+                bytes: bytes.clone(),
+                monotonic_ms: at,
+            },
+        );
+        log_step(
+            output,
+            steps,
+            "synthetic_stale_notification_rejected",
+            at,
+            session,
+            token,
+            None,
+        );
+        assert!(
+            rejected.is_none(),
+            "link-down must reject input with the old token"
+        );
+    }
+    let retry = session
+        .session_state_mut()
+        .connection
+        .request_retry(token, at, 0);
+    let retry = match retry {
+        cutout_core::ConnectionRetryDecision::Scheduled(retry) => retry,
+        other => panic!("{case} retry was not scheduled: {other:?}"),
+    };
+    let retry_at = retry.deadline();
+    let next = session
+        .admit_retry(retry.token(), retry_at)
+        .expect("admit retry at Rust deadline");
+    assert!(session.session_state_mut().connection.connected(&next));
+    (next, retry_at)
+}
+
 fn remember_speed(first: &mut Option<i32>, last: &mut Option<i32>, value: Option<i32>) {
     if let Some(value) = value {
         first.get_or_insert(value);
         *last = Some(value);
+    }
+}
+fn remember_highest_abs_speed(highest: &mut Option<i32>, value: Option<i32>) {
+    if let Some(value) = value {
+        let magnitude = value.abs();
+        if highest.is_none_or(|previous| magnitude > previous) {
+            *highest = Some(magnitude);
+        }
     }
 }
 fn format_speed(value: i32) -> String {
@@ -599,7 +942,19 @@ fn log_step(
                 SessionOutput::Transport(TransportAction::Disconnect) => {
                     outputs.push("disconnect".to_owned());
                 }
-                SessionOutput::Event(_) => outputs.push("event".to_owned()),
+                SessionOutput::Event(event) => outputs.push(format!(
+                    "event:{}",
+                    match event {
+                        cutout_core::DeviceEvent::LinkUp(_) => "LinkUp",
+                        cutout_core::DeviceEvent::LinkDown => "LinkDown",
+                        cutout_core::DeviceEvent::Tick { .. } => "Tick",
+                        cutout_core::DeviceEvent::Telemetry(_) => "Telemetry",
+                        cutout_core::DeviceEvent::ReadOnlyResponse(_) => "ReadOnlyResponse",
+                        cutout_core::DeviceEvent::ControlRefusal(_) => "ControlRefusal",
+                        cutout_core::DeviceEvent::Diagnostics(_) => "Diagnostics",
+                        cutout_core::DeviceEvent::DiagnosticError(_) => "DiagnosticError",
+                    }
+                )),
                 SessionOutput::NotificationIngest(_) => {
                     outputs.push("notification_ingest".to_owned());
                 }
