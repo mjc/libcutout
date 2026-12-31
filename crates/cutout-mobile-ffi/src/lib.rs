@@ -4,6 +4,7 @@
 
 #[macro_use]
 mod dto_macros;
+#[cfg(not(target_os = "ios"))]
 mod android_tls;
 mod battery_estimator;
 pub use battery_estimator::*;

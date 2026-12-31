@@ -19,7 +19,6 @@ workspace = true
 [dependencies]
 cutout-application = { path = "../cutout-application", version = "0.1.0" }
 cutout-camera = { path = "../cutout-camera", version = "0.1.0" }
-jni.workspace = true
 hex.workspace = true
 futures-util.workspace = true
 cutout-music = { path = "../cutout-music", version = "0.1.0" }
@@ -34,6 +33,9 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["net"] }
 uniffi = { workspace = true, features = ["tokio"] }
 uuid.workspace = true
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+jni.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 rustls-platform-verifier.workspace = true
