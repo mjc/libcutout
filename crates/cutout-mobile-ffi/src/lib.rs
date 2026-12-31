@@ -2757,7 +2757,7 @@ impl CutoutSessionStateHandle {
     /// Returns the current Rust-owned camera preview and recording state.
     #[must_use]
     pub fn camera_snapshot(&self) -> MobileCameraSnapshotDto {
-        self.lock_inner().session_state().camera().to_owned().into()
+        self.lock_inner().camera().to_owned().into()
     }
 
     /// Parses, validates, and retains the camera's read-only responses in one Rust operation.
@@ -2941,7 +2941,7 @@ impl CutoutSessionStateHandle {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .authorize_command(&requested_origin, command)?;
-        request.camera_session_token = inner.session_state().camera().token().into();
+        request.camera_session_token = inner.camera().token().into();
         Ok(request)
     }
 
@@ -2961,7 +2961,7 @@ impl CutoutSessionStateHandle {
         response: Vec<u8>,
     ) -> Result<MobileNovatekCommandOutcomeDto, MobileNovatekCommandCompletionError> {
         let inner = self.lock_inner();
-        if request.camera_session_token != inner.session_state().camera().token().into() {
+        if request.camera_session_token != inner.camera().token().into() {
             return Err(MobileNovatekCommandCompletionError::StaleSession);
         }
         self.novatek_session
@@ -2973,33 +2973,25 @@ impl CutoutSessionStateHandle {
     /// Captures an identity for asynchronous camera work.
     #[must_use]
     pub fn camera_session_token(&self) -> MobileCameraSessionTokenDto {
-        self.lock_inner().session_state().camera().token().into()
+        self.lock_inner().camera().token().into()
     }
 
     /// Returns whether asynchronous camera work still belongs to the lifecycle.
     #[must_use]
     pub fn camera_session_token_is_current(&self, token: MobileCameraSessionTokenDto) -> bool {
-        self.lock_inner()
-            .session_state()
-            .camera()
-            .is_current(token.into())
+        self.lock_inner().camera().is_current(token.into())
     }
 
     /// Captures an identity for asynchronous camera discovery work.
     #[must_use]
     pub fn camera_discovery_token(&self) -> MobileCameraDiscoveryTokenDto {
-        self.lock_inner()
-            .session_state()
-            .camera()
-            .discovery_token()
-            .into()
+        self.lock_inner().camera().discovery_token().into()
     }
 
     /// Returns whether discovery work still belongs to the current path epoch.
     #[must_use]
     pub fn camera_discovery_token_is_current(&self, token: MobileCameraDiscoveryTokenDto) -> bool {
         self.lock_inner()
-            .session_state()
             .camera()
             .is_discovery_current(token.into())
     }
@@ -3012,20 +3004,13 @@ impl CutoutSessionStateHandle {
     /// Captures an identity for asynchronous foreground preview work.
     #[must_use]
     pub fn camera_preview_token(&self) -> MobileCameraPreviewTokenDto {
-        self.lock_inner()
-            .session_state()
-            .camera()
-            .preview_token()
-            .into()
+        self.lock_inner().camera().preview_token().into()
     }
 
     /// Returns whether asynchronous work still belongs to the preview lifecycle.
     #[must_use]
     pub fn camera_preview_token_is_current(&self, token: MobileCameraPreviewTokenDto) -> bool {
-        self.lock_inner()
-            .session_state()
-            .camera()
-            .is_preview_current(token.into())
+        self.lock_inner().camera().is_preview_current(token.into())
     }
 
     /// Retires preview work without invalidating unrelated camera operations.
@@ -3097,7 +3082,6 @@ impl CutoutSessionStateHandle {
     #[must_use]
     pub fn camera_media_provenance(&self) -> Vec<MobileCameraMediaProvenanceDto> {
         self.lock_inner()
-            .session_state()
             .camera_provenance()
             .media()
             .iter()
@@ -3136,8 +3120,7 @@ impl CutoutSessionStateHandle {
         &self,
     ) -> Result<Option<Vec<u8>>, MobileRideSessionMarkerError> {
         self.lock_inner()
-            .session_state()
-            .ride_session
+            .ride_session()
             .marker()
             .map(|marker| marker.encode().map_err(Into::into))
             .transpose()
@@ -3170,7 +3153,7 @@ impl CutoutSessionStateHandle {
     /// Returns the current Rust-owned ride-session snapshot.
     #[must_use]
     pub fn ride_session_snapshot(&self) -> MobileRideSessionSnapshotDto {
-        (&self.lock_inner().session_state().ride_session).into()
+        self.lock_inner().ride_session().into()
     }
 
     /// Returns the selected device's Rust-owned phone alarm preferences.

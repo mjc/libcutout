@@ -50,8 +50,6 @@ impl CutoutSessionStateHandle {
             None
         } else {
             self.lock_inner()
-                .session_state()
-                .capture
                 .automatic_capture_to_finish()
                 .map(Into::into)
         })

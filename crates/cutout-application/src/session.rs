@@ -1,9 +1,11 @@
 //! Application-owned device session orchestration over the protocol state owner.
 
+mod app_state;
 mod battery_estimator;
 mod battery_setup;
 pub use battery_setup::*;
 
+use app_state::AppSessionState;
 use battery_estimator::BatteryEstimatorSessionState;
 #[cfg(feature = "test-support")]
 use cutout_core::SettingCompletionStrategy;
@@ -74,6 +76,7 @@ struct CockpitIdentity {
 #[derive(Debug, Default)]
 pub struct ApplicationDeviceSession {
     protocol: DeviceConnectionSession,
+    app: AppSessionState,
     battery: InstalledBattery,
     battery_estimator: BatteryEstimatorSessionState,
     cockpit_attempt: Option<ConnectionAttemptToken>,
@@ -87,6 +90,37 @@ impl ApplicationDeviceSession {
     #[must_use]
     pub fn session_state(&self) -> &CutoutSessionState {
         self.protocol.session_state()
+    }
+
+    /// Capture lifecycle for application-level coordination and native DTO projection.
+    #[must_use]
+    #[cfg(test)]
+    fn capture_lifecycle(&self) -> &cutout_core::CaptureSessionLifecycle {
+        &self.app.capture
+    }
+
+    /// External camera lifecycle for native DTO projection.
+    #[must_use]
+    pub fn camera(&self) -> &cutout_core::CameraSessionState {
+        &self.app.camera
+    }
+
+    /// Camera-media associations for native DTO projection.
+    #[must_use]
+    pub fn camera_provenance(&self) -> &cutout_core::CameraProvenanceState {
+        &self.app.camera_provenance
+    }
+
+    /// Logical ride lifecycle for native DTO projection.
+    #[must_use]
+    pub fn ride_session(&self) -> &RideSessionLifecycle {
+        &self.app.ride_session
+    }
+
+    /// Returns the generation of a pending automatic capture finish, if any.
+    #[must_use]
+    pub fn automatic_capture_to_finish(&self) -> Option<CaptureGeneration> {
+        self.app.capture.automatic_capture_to_finish()
     }
 
     /// Coordinate startup effects on the same session as connection admission.
@@ -759,7 +793,7 @@ impl ApplicationDeviceSession {
     /// Reads capture admission as one coherent value.
     #[must_use]
     pub fn capture_snapshot(&self) -> CaptureLifecycleSnapshot {
-        let capture = &self.protocol.session_state().capture;
+        let capture = &self.app.capture;
         CaptureLifecycleSnapshot {
             attempt: capture.snapshot(),
             can_start: capture.can_start(),
@@ -774,9 +808,12 @@ impl ApplicationDeviceSession {
         ownership: CaptureTransportOwnership,
         connection_attempt: Option<ConnectionAttemptToken>,
     ) -> Option<CaptureGeneration> {
-        self.protocol
-            .session_state_mut()
-            .begin_capture(origin, ownership, connection_attempt)
+        self.app.begin_capture(
+            origin,
+            ownership,
+            connection_attempt,
+            &self.protocol.session_state().connection,
+        )
     }
 
     /// Reads protocol identity for one connection attempt, including invalidated proof.
@@ -790,18 +827,12 @@ impl ApplicationDeviceSession {
 
     /// Admits recording after the native writer reports successful startup.
     pub fn capture_writer_started(&mut self, generation: CaptureGeneration) -> bool {
-        self.protocol
-            .session_state_mut()
-            .capture
-            .writer_started(generation)
+        self.app.capture.writer_started(generation)
     }
 
     /// Retains constructor failure for the matching writer generation.
     pub fn capture_writer_start_failed(&mut self, generation: CaptureGeneration) -> bool {
-        self.protocol
-            .session_state_mut()
-            .capture
-            .writer_start_failed(generation)
+        self.app.capture.writer_start_failed(generation)
     }
 
     /// Claims one manual finish operation before native code starts an asynchronous flush.
@@ -809,10 +840,7 @@ impl ApplicationDeviceSession {
         &mut self,
         generation: CaptureGeneration,
     ) -> Option<CaptureFinishToken> {
-        self.protocol
-            .session_state_mut()
-            .capture
-            .begin_finish(generation)
+        self.app.capture.begin_finish(generation)
     }
 
     /// Applies the durable flush receipt and returns the transport effect still owned here.
@@ -821,22 +849,18 @@ impl ApplicationDeviceSession {
         token: CaptureFinishToken,
         succeeded: bool,
     ) -> CaptureTransportRelease {
-        self.protocol
-            .session_state_mut()
-            .finish_capture_flush(token, succeeded)
+        self.app
+            .finish_capture_flush(token, succeeded, &self.protocol.session_state().connection)
     }
 
     /// Marks failed evidence without allowing later counters to clear it.
     pub fn capture_writer_failed(&mut self, generation: CaptureGeneration) -> bool {
-        self.protocol
-            .session_state_mut()
-            .capture
-            .writer_failed(generation)
+        self.app.capture.writer_failed(generation)
     }
 
     /// Detaches active capture ownership while the native writer completes.
     pub fn retire_capture_writer(&mut self, generation: CaptureGeneration) -> bool {
-        self.protocol.session_state_mut().capture.retire(generation)
+        self.app.capture.retire(generation)
     }
 
     /// Consumes one generation-fenced terminal receipt.
@@ -845,10 +869,7 @@ impl ApplicationDeviceSession {
         generation: CaptureGeneration,
         succeeded: bool,
     ) -> CaptureCompletionDisposition {
-        self.protocol
-            .session_state_mut()
-            .capture
-            .complete(generation, succeeded)
+        self.app.capture.complete(generation, succeeded)
     }
 
     /// Applies authoritative writer health, preserving Saving until its finish token resolves.
@@ -861,7 +882,7 @@ impl ApplicationDeviceSession {
         let Some(generation) = generation else {
             return CaptureWriteDecision::StaleFailure;
         };
-        let capture = &mut self.protocol.session_state_mut().capture;
+        let capture = &mut self.app.capture;
         let Some(attempt) = capture.snapshot() else {
             return CaptureWriteDecision::StaleFailure;
         };
@@ -917,53 +938,39 @@ impl ApplicationDeviceSession {
         generation: CaptureGeneration,
         record: CameraMediaProvenance,
     ) -> bool {
-        self.protocol
-            .session_state_mut()
-            .record_camera_media_provenance(generation, record)
+        self.app.record_camera_media_provenance(generation, record)
     }
 
     /// Clears camera-media associations.
     pub fn clear_camera_media_provenance(&mut self) {
-        self.protocol.session_state_mut().camera_provenance.clear();
+        self.app.camera_provenance.clear();
     }
 
     /// Advances the camera scan generation.
     pub fn advance_camera_discovery_generation(&mut self) {
-        self.protocol
-            .session_state_mut()
-            .camera_mut()
-            .advance_discovery_generation();
+        self.app.camera.advance_discovery_generation();
     }
     /// Advances the camera preview generation.
     pub fn advance_camera_preview_generation(&mut self) {
-        self.protocol
-            .session_state_mut()
-            .camera_mut()
-            .advance_preview_generation();
+        self.app.camera.advance_preview_generation();
     }
     /// Invalidates camera lifecycle tokens.
     pub fn invalidate_camera_lifecycle(&mut self) {
-        self.protocol.session_state_mut().camera_mut().invalidate();
+        self.app.camera.invalidate();
     }
     /// Records current preview state.
     pub fn observe_camera_preview(&mut self, state: CameraPreviewState) {
-        self.protocol
-            .session_state_mut()
-            .camera_mut()
-            .observe_preview(state);
+        self.app.camera.observe_preview(state);
     }
     /// Records current onboard recording state.
     pub fn observe_camera_onboard_recording(&mut self, state: CameraOnboardRecordingState) {
-        self.protocol
-            .session_state_mut()
-            .camera_mut()
-            .observe_onboard_recording(state);
+        self.app.camera.observe_onboard_recording(state);
     }
 
     /// Applies one ride-session event and commits its returned lifecycle state atomically.
     pub fn transition_ride_session(&mut self, input: RideSessionInput) -> RideSessionDecision {
-        let decision = self.protocol.session_state().ride_session.transition(input);
-        self.protocol.session_state_mut().ride_session = decision.state().clone();
+        let decision = self.app.ride_session.transition(input);
+        self.app.ride_session = decision.state().clone();
         decision
     }
 
@@ -973,7 +980,7 @@ impl ApplicationDeviceSession {
         marker: RideSessionMarker,
         restored_platform_identifier: Option<&str>,
     ) -> RideSessionRecovery {
-        let current = &self.protocol.session_state().ride_session;
+        let current = &self.app.ride_session;
         if current.marker().is_some() {
             return RideSessionRecovery {
                 state: current.clone(),
@@ -986,7 +993,7 @@ impl ApplicationDeviceSession {
             current.app_presence(),
         );
         let (state, effect) = decision.into_parts();
-        self.protocol.session_state_mut().ride_session = state.clone();
+        self.app.ride_session = state.clone();
         RideSessionRecovery { state, effect }
     }
 
@@ -1565,5 +1572,159 @@ mod tests {
                 .map(|attempt| attempt.stage),
             Some(CaptureStage::SaveFailed)
         );
+    }
+
+    fn camera_provenance(path: &str) -> CameraMediaProvenance {
+        CameraMediaProvenance::new(
+            cutout_core::CameraSourceKind::Fixture,
+            path,
+            42,
+            7,
+            "00:00:07",
+            "ride.pevcap",
+            cutout_core::CameraMediaCaptureTiming {
+                captured_at_monotonic: MonotonicTimestamp::new(100),
+                captured_at_wall_clock: cutout_core::WallClockUnixTimestamp::new(1_000),
+                clock_uncertainty: cutout_core::CameraClockUncertainty::Unknown,
+            },
+        )
+        .expect("valid fixture provenance")
+    }
+
+    fn application_values(
+        session: &ApplicationDeviceSession,
+    ) -> (
+        cutout_core::CaptureSessionLifecycle,
+        RideSessionLifecycle,
+        cutout_core::CameraSessionState,
+        cutout_core::CameraProvenanceState,
+    ) {
+        (
+            session.capture_lifecycle().clone(),
+            session.ride_session().clone(),
+            *session.camera(),
+            session.camera_provenance().clone(),
+        )
+    }
+
+    fn session_with_capture_ride_camera_and_provenance() -> (
+        ApplicationDeviceSession,
+        ConnectionAttemptToken,
+        CaptureGeneration,
+    ) {
+        let mut session = ApplicationDeviceSession::default();
+        session.begin_attempt("device-a".into(), MonotonicTimestamp::new(1));
+        let first_attempt = session
+            .snapshot()
+            .connection
+            .token
+            .expect("first attempt is current");
+        session.set_connection_intent(cutout_core::DeviceConnectionIntent::RecordOnly);
+
+        let capture_generation = session
+            .begin_capture(
+                CaptureOrigin::Manual,
+                CaptureTransportOwnership::CaptureOwned,
+                Some(first_attempt.clone()),
+            )
+            .expect("record-only capture is admitted");
+        assert!(session.capture_writer_started(capture_generation));
+        session.observe_camera_preview(CameraPreviewState::Live);
+        session.observe_camera_onboard_recording(CameraOnboardRecordingState::Recording);
+        assert!(session.record_camera_media_provenance(
+            capture_generation,
+            camera_provenance("/media/ride-1.mp4")
+        ));
+        session.transition_ride_session(RideSessionInput::Start {
+            identity: cutout_core::RideSessionIdentity::new_session("device-a".into()),
+        });
+        (session, first_attempt, capture_generation)
+    }
+
+    #[test]
+    fn application_state_survives_connection_changes_and_fences_old_capture_results() {
+        let (mut session, first_attempt, capture_generation) =
+            session_with_capture_ride_camera_and_provenance();
+        let expected = application_values(&session);
+
+        session.link_down(&first_attempt);
+        assert_eq!(
+            application_values(&session),
+            expected,
+            "link loss preserves app state"
+        );
+
+        let retry = match session.request_retry(&first_attempt, MonotonicTimestamp::new(10), 500) {
+            ConnectionRetryDecision::Scheduled(retry) => retry,
+            decision => panic!("expected retry admission, got {decision:?}"),
+        };
+        assert_eq!(
+            application_values(&session),
+            expected,
+            "retry scheduling preserves app state"
+        );
+        session
+            .admit_retry(retry.token(), retry.deadline())
+            .expect("scheduled retry is admitted");
+        assert_eq!(
+            application_values(&session),
+            expected,
+            "admitted retry preserves app state"
+        );
+
+        session.disconnect();
+        assert_eq!(
+            application_values(&session),
+            expected,
+            "disconnect preserves app state"
+        );
+
+        session.begin_attempt("device-b".into(), MonotonicTimestamp::new(20));
+        assert_eq!(
+            application_values(&session),
+            expected,
+            "new device preserves app state"
+        );
+
+        let finish = session
+            .begin_capture_finish(capture_generation)
+            .expect("active capture can finish");
+        assert_eq!(
+            session.finish_capture_flush(finish, true),
+            CaptureTransportRelease::WriterOnly
+        );
+        assert_eq!(
+            session.complete_capture_writer(capture_generation, true),
+            CaptureCompletionDisposition::CurrentAttempt
+        );
+
+        let next_generation = session
+            .begin_capture(
+                CaptureOrigin::Manual,
+                CaptureTransportOwnership::Borrowed,
+                None,
+            )
+            .expect("completed capture releases the writer slot");
+        assert_ne!(next_generation, capture_generation);
+        assert!(!session.record_camera_media_provenance(
+            capture_generation,
+            camera_provenance("/media/late-old-generation.mp4")
+        ));
+    }
+
+    #[test]
+    fn camera_observations_leave_the_ride_lifecycle_unchanged() {
+        let mut session = ApplicationDeviceSession::default();
+        let ride_session = session.ride_session().clone();
+
+        session.observe_camera_onboard_recording(CameraOnboardRecordingState::Recording);
+        session.observe_camera_preview(CameraPreviewState::Interrupted);
+
+        assert_eq!(session.ride_session(), &ride_session);
+        assert_eq!(
+            session.camera().onboard_recording(),
+            CameraOnboardRecordingState::Recording
+        );
+        assert_eq!(session.camera().preview(), CameraPreviewState::Interrupted);
     }
 }

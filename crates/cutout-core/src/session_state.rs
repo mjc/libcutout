@@ -1,10 +1,9 @@
 //! Rust-owned session-state root and typed state slices.
 
 use crate::{
-    BatteryPageMetadata, BatteryReadback, CameraMediaProvenance, CameraProvenanceState,
-    CameraSessionState, DeviceEvent, FirmwareInfo, GattFingerprint, MonotonicTimestamp,
-    ParserDiagnostics, ProtocolFamily, RawTelemetryReadback, ReadOnlyResponse,
-    RideSessionLifecycle, SessionOutput, TelemetryDelta, TelemetrySnapshot,
+    BatteryPageMetadata, BatteryReadback, DeviceEvent, FirmwareInfo, GattFingerprint,
+    MonotonicTimestamp, ParserDiagnostics, ProtocolFamily, RawTelemetryReadback, ReadOnlyResponse,
+    SessionOutput, TelemetryDelta, TelemetrySnapshot,
 };
 use arrayvec::ArrayVec;
 use bytes::Bytes;
@@ -14,18 +13,6 @@ use bytes::Bytes;
 pub struct CutoutSessionState {
     /// Attempt identity, deadline and protocol admission state.
     pub connection: crate::ConnectionAttemptLifecycle,
-
-    /// Writer-attempt and finish admission shared by capture and connection consumers.
-    pub capture: crate::CaptureSessionLifecycle,
-
-    /// Logical ride and Live Activity lifecycle state.
-    pub ride_session: RideSessionLifecycle,
-
-    /// External ride-camera state, independent of the ride lifecycle.
-    pub camera: CameraSessionState,
-
-    /// Bounded camera-media associations, kept separate from video bytes and ride capture data.
-    pub camera_provenance: CameraProvenanceState,
 
     /// Device identity state accumulated from discovery, protocol, and model evidence.
     pub identity: DeviceIdentityState,
@@ -49,46 +36,6 @@ pub struct CutoutSessionState {
 }
 
 impl CutoutSessionState {
-    /// Admits a capture and its transport-creation observation in this session owner.
-    pub fn begin_capture(
-        &mut self,
-        origin: crate::CaptureOrigin,
-        ownership: crate::CaptureTransportOwnership,
-        connection_attempt: Option<crate::ConnectionAttemptToken>,
-    ) -> Option<crate::CaptureGeneration> {
-        if connection_attempt
-            .as_ref()
-            .is_some_and(|token| !self.connection.is_current(token))
-        {
-            return None;
-        }
-        let admitted_token = match ownership {
-            crate::CaptureTransportOwnership::Borrowed => None,
-            crate::CaptureTransportOwnership::CaptureOwned => {
-                if self.connection.intent != DeviceConnectionIntent::RecordOnly {
-                    return None;
-                }
-                let token = connection_attempt?;
-                Some(token)
-            }
-        };
-        self.capture
-            .begin_with_transport(origin, ownership, admitted_token)
-    }
-
-    /// Completes a flush and returns only the transport cleanup effect still owned here.
-    pub fn finish_capture_flush(
-        &mut self,
-        token: crate::CaptureFinishToken,
-        succeeded: bool,
-    ) -> crate::CaptureTransportRelease {
-        self.capture.finish_flush_with_transport(
-            token,
-            succeeded,
-            self.connection.snapshot().token.as_ref(),
-        )
-    }
-
     /// An unresolved reconnect is still a recovery attempt. A recording
     /// borrowed from a live connection does not change that connection's intent.
     #[must_use]
@@ -143,37 +90,6 @@ impl CutoutSessionState {
             DeviceConnectionIntent::Reconnect => true,
             _ => false,
         }
-    }
-
-    /// Returns external ride-camera state without cloning the session root.
-    #[must_use]
-    pub const fn camera(&self) -> &CameraSessionState {
-        &self.camera
-    }
-
-    /// Returns mutable external ride-camera state to typed camera adapters.
-    #[must_use]
-    pub const fn camera_mut(&mut self) -> &mut CameraSessionState {
-        &mut self.camera
-    }
-
-    /// Returns bounded camera-media associations without cloning the session root.
-    #[must_use]
-    pub const fn camera_provenance(&self) -> &CameraProvenanceState {
-        &self.camera_provenance
-    }
-
-    /// Records one validated camera-media association for its active capture.
-    pub fn record_camera_media_provenance(
-        &mut self,
-        generation: crate::CaptureGeneration,
-        record: CameraMediaProvenance,
-    ) -> bool {
-        if !self.capture.admits_result(generation) {
-            return false;
-        }
-        self.camera_provenance.record_media(record);
-        true
     }
 
     /// Returns the current identity state without cloning the whole root.
@@ -1185,7 +1101,6 @@ pub struct SessionDiagnosticsState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CameraOnboardRecordingState, CameraPreviewState};
 
     #[test]
     fn bluetooth_service_uuid_normalizes_standard_and_custom_services() {
@@ -1782,26 +1697,6 @@ mod tests {
                 .iter()
                 .all(|observation| observation.samples.len() == 7)
         );
-    }
-
-    #[test]
-    fn camera_observations_leave_the_ride_lifecycle_unchanged() {
-        let mut state = CutoutSessionState::default();
-        let ride_session = state.ride_session.clone();
-
-        state
-            .camera_mut()
-            .observe_onboard_recording(CameraOnboardRecordingState::Recording);
-        state
-            .camera_mut()
-            .observe_preview(CameraPreviewState::Interrupted);
-
-        assert_eq!(state.ride_session, ride_session);
-        assert_eq!(
-            state.camera().onboard_recording(),
-            CameraOnboardRecordingState::Recording
-        );
-        assert_eq!(state.camera().preview(), CameraPreviewState::Interrupted);
     }
 
     #[test]
