@@ -1,14 +1,14 @@
 //! Retained camera evidence, command authorization and one-shot media operations.
 
+use cutout_camera::{
+    NovatekMediaDownloadAuthorizationError, NovatekMediaDownloadOperations,
+    NovatekMediaThumbnailError, NovatekR3V1Session, NovatekReadOnlySnapshot,
+    NovatekRecordingCommand, NovatekStillCaptureCommand,
+};
 use cutout_core::{
     CameraClockUncertainty, CameraMediaCaptureTiming as CoreCameraMediaCaptureTiming,
     CameraMediaProvenance as CoreCameraMediaProvenance, CameraSourceKind as CoreCameraSourceKind,
     MonotonicTimestamp, WallClockUnixTimestamp,
-};
-use cutout_protocols::{
-    NovatekMediaDownloadAuthorizationError, NovatekMediaDownloadOperations,
-    NovatekMediaThumbnailError, NovatekR3V1Session, NovatekReadOnlySnapshot,
-    NovatekRecordingCommand, NovatekStillCaptureCommand,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -266,17 +266,17 @@ impl NovatekCameraSessionState {
         }
 
         Ok(
-            match cutout_protocols::parse_command_response_for_id(
+            match cutout_camera::parse_command_response_for_id(
                 response,
                 request.command.expected_response_command_id(),
             ) {
-                Ok(cutout_protocols::NovatekCommandOutcome::Acknowledged) => {
+                Ok(cutout_camera::NovatekCommandOutcome::Acknowledged) => {
                     CameraCommandOutcome::Acknowledged
                 }
-                Ok(cutout_protocols::NovatekCommandOutcome::Refused { .. }) => {
+                Ok(cutout_camera::NovatekCommandOutcome::Refused { .. }) => {
                     CameraCommandOutcome::Refused
                 }
-                Ok(cutout_protocols::NovatekCommandOutcome::Unknown) | Err(_) => {
+                Ok(cutout_camera::NovatekCommandOutcome::Unknown) | Err(_) => {
                     CameraCommandOutcome::Unknown
                 }
             },

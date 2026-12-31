@@ -141,6 +141,15 @@ use persistence::{
 #[cfg(test)]
 use persistence::{CaptureMetadata, CaptureWriter};
 
+#[cfg(test)]
+use cutout_camera::NovatekCommandOutcome;
+use cutout_camera::{
+    H264FileSink, NovatekCapabilityError, NovatekConfiguration, NovatekConfigurationError,
+    NovatekHttpOrigin, NovatekMediaPathError, NovatekOriginError, NovatekProfileError,
+    NovatekR3V1Profile, NovatekR3V1Session, NovatekReadCommand, NovatekReadOnlySnapshot,
+    NovatekSessionError, NovatekStoragePresence, RtspError, RtspPreviewSession, VideoClockRate,
+    VideoConfiguration, VideoFrame, is_r3_pro_firmware, parse_read_only_snapshot,
+};
 use cutout_core::{
     ActivityProjectionState as CoreActivityProjectionState, Angle as CoreAngle,
     BatteryCurrent as CoreBatteryCurrent, BatteryLevel as CoreBatteryLevel,
@@ -197,20 +206,13 @@ use cutout_music::{
     MusicSnapshot as CoreMusicSnapshot, MusicTimelineOutcome as CoreMusicTimelineOutcome,
     MusicValidationError as CoreMusicValidationError,
 };
-#[cfg(test)]
-use cutout_protocols::NovatekCommandOutcome;
 use cutout_protocols::{
     BEGODE_DATA_CHANNEL, BEGODE_FALCON_REGISTRY_ENTRY, ConcreteSessionErrorDto,
-    ConcreteSessionStepResultDto, DeviceDetectionEvent, DeviceDetectionResolution, H264FileSink,
-    IdentityBannerEvidence, NOSFET_AERO_REGISTRY_ENTRY, NovatekCapabilityError,
-    NovatekConfiguration, NovatekConfigurationError, NovatekHttpOrigin, NovatekMediaPathError,
-    NovatekOriginError, NovatekProfileError, NovatekR3V1Profile, NovatekR3V1Session,
-    NovatekReadCommand, NovatekReadOnlySnapshot, NovatekSessionError, NovatekStoragePresence,
-    PendingProbe, ProtocolFamilyClassification, ProtocolFamilyState, ProtocolModelIdentityEvidence,
-    RtspError, RtspPreviewSession, StagedIdentityInput, StagedIdentityOutcome,
+    ConcreteSessionStepResultDto, DeviceDetectionEvent, DeviceDetectionResolution,
+    IdentityBannerEvidence, NOSFET_AERO_REGISTRY_ENTRY, PendingProbe, ProtocolFamilyClassification,
+    ProtocolFamilyState, ProtocolModelIdentityEvidence, StagedIdentityInput, StagedIdentityOutcome,
     VescBatteryType as CoreVescBatteryType, VescBoardProfile as CoreVescBoardProfile,
-    VideoClockRate, VideoConfiguration, VideoFrame, closest_known_model, identify_known_model,
-    is_r3_pro_firmware, parse_read_only_snapshot,
+    closest_known_model, identify_known_model,
 };
 use cutout_ride_maps as ride_maps;
 use libcutout_persistence as persistence;
@@ -618,7 +620,7 @@ impl From<&VideoConfiguration> for MobileCameraVideoConfigurationDto {
             codec: configuration.codec().as_str().to_owned(),
             width: dimensions.width(),
             height: dimensions.height(),
-            parameter_sets: cutout_protocols::parse_avcc_parameter_sets(configuration.extra_data())
+            parameter_sets: cutout_camera::parse_avcc_parameter_sets(configuration.extra_data())
                 .unwrap_or_default(),
         }
     }
@@ -1239,7 +1241,7 @@ pub fn mobile_novatek_read_command_target(command: MobileNovatekReadCommandDto) 
 pub fn mobile_novatek_media_download_target(
     path: String,
 ) -> Result<String, MobileNovatekMediaPathError> {
-    cutout_protocols::media_download_target(&path)
+    cutout_camera::media_download_target(&path)
         .map(|target| target.as_str().to_owned())
         .map_err(|error| match error {
             NovatekMediaPathError::InvalidRoot
@@ -1363,7 +1365,7 @@ fn parse_novatek_command_outcome(
     response: &[u8],
     expected_command_id: u16,
 ) -> Result<MobileNovatekCommandOutcomeDto, MobileNovatekParseError> {
-    let outcome = cutout_protocols::parse_command_response_for_id(response, expected_command_id)
+    let outcome = cutout_camera::parse_command_response_for_id(response, expected_command_id)
         .map_err(|_| MobileNovatekParseError::InvalidResponse)?;
     Ok(match outcome {
         NovatekCommandOutcome::Acknowledged => MobileNovatekCommandOutcomeDto::Acknowledged,
@@ -2799,7 +2801,7 @@ impl CutoutSessionStateHandle {
         configuration_response: Vec<u8>,
         storage_response: Vec<u8>,
     ) -> Result<MobileNovatekReadOnlySnapshotDto, MobileNovatekSessionError> {
-        let snapshot = cutout_protocols::parse_connection_snapshot(
+        let snapshot = cutout_camera::parse_connection_snapshot(
             &firmware_response,
             &live_view_response,
             &configuration_response,

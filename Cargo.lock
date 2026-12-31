@@ -772,6 +772,7 @@ name = "cutout-application"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "cutout-camera",
  "cutout-core",
  "cutout-music",
  "cutout-protocols",
@@ -804,6 +805,19 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "cutout-camera"
+version = "0.1.0"
+dependencies = [
+ "arrayvec",
+ "futures-util",
+ "quick-xml",
+ "retina",
+ "thiserror",
+ "tokio",
+ "url",
 ]
 
 [[package]]
@@ -856,6 +870,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "cutout-application",
+ "cutout-camera",
  "cutout-core",
  "cutout-music",
  "cutout-protocols",
@@ -898,18 +913,13 @@ dependencies = [
  "crc",
  "crc32fast",
  "cutout-core",
- "futures-util",
  "hex",
  "hex-literal",
  "proptest",
- "quick-xml",
- "retina",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "thiserror",
- "tokio",
- "url",
  "vesc",
 ]
 

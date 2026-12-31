@@ -18,6 +18,7 @@ workspace = true
 
 [dependencies]
 cutout-application = { path = "../cutout-application", version = "0.1.0" }
+cutout-camera = { path = "../cutout-camera", version = "0.1.0" }
 jni.workspace = true
 hex.workspace = true
 futures-util.workspace = true

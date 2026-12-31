@@ -2,7 +2,7 @@ use cutout_application::camera::{
     CameraCommand, CameraCommandCompletionError, CameraHttpOrigin,
     CameraMediaDownloadCompletionError, NovatekCameraSessionState,
 };
-use cutout_protocols::{NovatekHttpOrigin, NovatekR3V1Session, parse_read_only_snapshot};
+use cutout_camera::{NovatekHttpOrigin, NovatekR3V1Session, parse_read_only_snapshot};
 
 fn configure(state: &mut NovatekCameraSessionState) {
     let firmware =

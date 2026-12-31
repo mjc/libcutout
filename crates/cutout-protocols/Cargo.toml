@@ -22,16 +22,10 @@ bytes.workspace = true
 crc32fast.workspace = true
 crc.workspace = true
 cutout-core = { path = "../cutout-core", version = "0.1.0" }
-futures-util.workspace = true
-quick-xml.workspace = true
-retina.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net"] }
-url.workspace = true
 vesc.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["io-util", "test-util"] }
 hex-literal.workspace = true
 proptest.workspace = true
 serde_json.workspace = true
