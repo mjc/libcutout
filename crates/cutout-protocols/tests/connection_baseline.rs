@@ -619,23 +619,27 @@ fn replay(case: &Case) -> String {
                 }
             }
         }
+    }
+    if case.name.starts_with("falcon-") {
+        let current = token.as_ref().expect("attempt token");
         assert_eq!(
             session.snapshot().connection.readiness,
             ConnectionReadiness::Verified,
-            "Falcon riding should verify after all recorded and app-admitted probes expire"
+            "{} should verify after all recorded and app-admitted probes expire",
+            case.name
         );
-        // Replay all captured notifications after verification. Keep only state or output
-        // changes in this second pass, and count identical observations as skipped steps.
+        // Both captures verify too late to cover live telemetry, so replay all notifications
+        // again at later synthetic times. Keep only state or output changes in this second
+        // pass, and count identical observations as skipped steps.
+        let first_record_time = records.first().expect("capture has records").monotonic_ms;
+        let replay_start = previous_time.max(verified_at.expect("verification time")) + 1;
         let mut previous_view = String::new();
         for record in records
             .iter()
             .filter(|record| record.direction == PevcapDirection::Inbound)
         {
             let at = MonotonicTimestamp::new(
-                verified_at
-                    .expect("verification time")
-                    .saturating_add(1)
-                    .saturating_add(record.monotonic_ms.get()),
+                replay_start + record.monotonic_ms.get() - first_record_time.get(),
             );
             let _ = session.observe_for_attempt(
                 current,
@@ -732,9 +736,17 @@ fn replay(case: &Case) -> String {
         "{} never verified a device",
         case.name
     );
-    if case.name == "aero-veteran-live" {
-        assert!(first_speed.is_some(), "Aero must produce a speed value");
-    }
+    assert!(
+        first_speed.is_some(),
+        "{} never produced a speed",
+        case.name
+    );
+    assert_ne!(
+        last_field(&output, "voltage="),
+        "none",
+        "{} never produced a voltage",
+        case.name
+    );
     if case.name == "vesc-refloat-live" {
         assert_eq!(
             session

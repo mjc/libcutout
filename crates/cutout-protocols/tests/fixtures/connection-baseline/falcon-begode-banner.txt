@@ -27,4 +27,26 @@ step=0026 t=3595 input=notification_ingest readiness=verified protocol=begode ve
 step=0027 t=3750 input=notification_observe readiness=verified protocol=begode vehicle=euc outputs=[] wake=none speed=none voltage=none battery=none
 step=0028 t=3750 input=resolve_detection readiness=verified protocol=begode vehicle=euc outputs=[] wake=none speed=none voltage=none battery=none
 step=0029 t=3750 input=notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[notification_ingest] wake=none speed=none voltage=none battery=none
-summary steps=29 skipped_steps=40 verified_at=3442 protocol=begode vehicle=euc speed_first=none speed_last=none speed_highest_abs=none voltage=none battery=none synthetic_retry_time_shift_ms=0
+step=0030 t=3985 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[event:Telemetry,event:ReadOnlyResponse,notification_ingest,notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0031 t=4826 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0032 t=4854 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[event:Telemetry,event:ReadOnlyResponse,notification_ingest,notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0033 t=4880 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0034 t=4960 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[event:Telemetry,event:ReadOnlyResponse,event:ReadOnlyResponse,notification_ingest,notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0035 t=4987 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[event:Telemetry,notification_ingest,notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0036 t=5143 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0037 t=5171 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[event:Telemetry,event:ReadOnlyResponse,notification_ingest,notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0038 t=5195 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0039 t=5274 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[event:Telemetry,event:ReadOnlyResponse,event:ReadOnlyResponse,notification_ingest,notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0040 t=5300 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[event:Telemetry,notification_ingest,notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0041 t=5432 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0042 t=5484 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[event:Telemetry,event:ReadOnlyResponse,notification_ingest,notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0043 t=5512 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0044 t=5563 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[event:Telemetry,event:ReadOnlyResponse,event:ReadOnlyResponse,notification_ingest,notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0045 t=5616 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[event:Telemetry,notification_ingest,notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0046 t=5747 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0047 t=5775 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[event:Telemetry,event:ReadOnlyResponse,notification_ingest,notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0048 t=5826 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0049 t=5879 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[event:Telemetry,event:ReadOnlyResponse,event:ReadOnlyResponse,notification_ingest,notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0050 t=5905 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[event:Telemetry,notification_ingest,notification_ingest] wake=none speed=0 voltage=92895 battery=64
+step=0051 t=6060 input=synthetic_notification_ingest readiness=verified protocol=begode vehicle=euc outputs=[notification_ingest] wake=none speed=0 voltage=92895 battery=64
+summary steps=51 skipped_steps=44 verified_at=3442 protocol=begode vehicle=euc speed_first=0mmps speed_last=0mmps speed_highest_abs=0mmps voltage=92895 battery=64 synthetic_retry_time_shift_ms=0
