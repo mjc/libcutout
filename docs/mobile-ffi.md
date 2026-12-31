@@ -57,8 +57,8 @@ SecretSpec scopes live in `secretspec.toml` (`--profile development`, keyring pr
   - Optional selectors: `CUTOUT_IOS_DEVICE_UDID`, `CUTOUT_IOS_APP_BUNDLE_ID`, `CUTOUT_IOS_TEST_DESTINATION` (or `CUTOUT_IOS_SIMULATOR_DESTINATION`), `CUTOUT_DEVELOPER_DIR`.
 - **`android-release`** (used by `build:android-release` / `deploy:android-alpha`):
   - `CUTOUT_ANDROID_RELEASE_KEYSTORE` (default `~/.config/secrets/android-release.keystore`).
-  - `CUTOUT_ANDROID_RELEASE_KEY_ALIAS` (default `cutout-release`; Gradle also accepts `CUTOUT_ANDROID_RELEASE_KEYSTORE_ALIAS`).
-  - `CUTOUT_ANDROID_RELEASE_PASSWORD_FILE` (default `~/.config/secrets/android-release.password`; Gradle also accepts `CUTOUT_ANDROID_RELEASE_KEYSTORE_PASSWORD_FILE` or `CUTOUT_ANDROID_RELEASE_KEYSTORE_PASSWORD`).
+  - `CUTOUT_ANDROID_RELEASE_KEY_ALIAS` (default `cutout-release`).
+  - `CUTOUT_ANDROID_RELEASE_PASSWORD_FILE` (default `~/.config/secrets/android-release.password`; Gradle also accepts `CUTOUT_ANDROID_RELEASE_KEYSTORE_PASSWORD`).
   - Optional overrides: `CUTOUT_ANDROID_RELEASE_KEYSTORE_SHA256`, `CUTOUT_ANDROID_DOWNLOAD_HOST` (`tina`), `CUTOUT_ANDROID_DOWNLOAD_PATH` (`/var/lib/cutout-downloads/cutout-alpha.apk`), `CUTOUT_ANDROID_DOWNLOAD_URL` (`https://cutout.lol/downloads/cutout-alpha.apk`).
 - **Physical Android selection**: set `ANDROID_SERIAL` when multiple devices are attached (handled natively by Gradle `:connectedDebugAndroidTest` and `:installDebug`).
 
