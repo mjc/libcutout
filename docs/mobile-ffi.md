@@ -70,6 +70,6 @@ devenv shell -- secretspec set --profile development NAME --provider keyring
 
 ## Notes
 
-- Kotlin/Android session usage is exercised by `tests/mobile-ffi/shared/EucReplaySmoke.kt` and `tests/mobile-ffi/shared/MobileFfiSmoke.kt` against `crates/cutout-cli/fixtures/pevcap/aero-veteran-live.jsonl`.
+- Kotlin/Android session usage is exercised by `android/src/androidTest/java/lol/cutout/ffitest/EucReplaySmoke.kt` and `android/src/androidTest/java/lol/cutout/ffitest/MobileFfiSmoke.kt` against `crates/cutout-cli/fixtures/pevcap/aero-veteran-live.jsonl`.
 - Keep one ordered background owner per session handle and pass the original attempt token with every callback and receipt.
 - For settings lifecycle and open hardware gaps, see [settings-design-review.md](settings-design-review.md).
